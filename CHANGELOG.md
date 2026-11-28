@@ -1,5 +1,16 @@
 # 更新记录
 
+## 1.2.2 — 2026-11-28
+
+- 修复手机端与远端「最终结果」截断及部分任务无法显示结果的问题（Android + 服务端／连接器，覆盖 Codex、Claude Code 与 Antigravity）：
+  - **Antigravity 全文回填与 `2.36+` 守护进程同步**：当紧凑日志 `transcript.jsonl` 标记 `truncated_fields: ["content"]` 时，自动按匹配的 `step_index` 从同目录 `transcript_full.jsonl` 精确回填完整未压缩正文；接入本地守护进程 `ConversationService/ListConversations` 实时合并 AGY Hub 的最新运行状态、更新时间与标题，并在 SQLite 历史 `step_count` 滞后或尾部追加 `SYSTEM_MESSAGE` 时安全回溯最近一轮已完成的模型回复。
+  - **Claude Code 与 Codex 结果提取补全**：支持 Claude 4.5/4.6 会话以 `stop_reason: "stop_sequence"`（且不含 `tool_use` 块）收尾的最终回复提取，以及 Codex `response_item` 的 `final_answer` 阶段正文提取。
+  - **Android 任务详情阅读体验升级**：将默认直出阈值由 `12 行 / 600 字` 提升至 `64 行 / 3,600 字`，常规长度结果直接完整呈现；超长结果在阅读舱底部截断处同步提供醒目的胶囊按钮（`展开剩余全文（共 N 字） / 收起全文`），避免底部截断无提示。
+- 修复手机端发送回复失败或显示无法续接的问题（Codex `26.1120`、Claude Code、Antigravity 全工具适配）：
+  - **Antigravity ACP OAuth 刷新竞态重试与多工作区支持**：针对 `agy acp` 在 1 小时 OAuth 令牌过期后后台异步刷新密钥环期间 `session/resume` / `session/new` 短暂返回 `-32000`（`Authentication required`）的问题，增加有界退避重试；同时支持多文件夹工作区（`workspace_uris` 多根目录校验后取主目录）及无项目活跃会话续接。
+  - **Codex `26.1120` 与全权限会话安全续接**：支持将桌面端 `disabled` / `danger-full-access` 会话在手机续接时自动收窄至受控的 `workspace-write` + `untrusted` 用户单次确认沙盒；适配 Codex `26.1120` 新增的 `personality`、`reasoning_summary`、默认 `service_tier` 及多根目录 `runtimeWorkspaceRoots` 恢复校验。
+  - **Claude Code 自动权限模式安全收窄**：支持桌面端 `auto` / `bypassPermissions` 会话在手机交互续接时自动降级为 `default` 模式（通过 `stdio` 将危险操作交由手机／电脑单次确认，绝不透传免审参数）。
+
 ## 1.2.1 — 2026-11-28
 
 - 用量页 Antigravity 官方额度新增 **`5 小时 / 周额度`** 双周期切换与完整读取（Android、Windows、macOS + 服务端／远端连接器）：

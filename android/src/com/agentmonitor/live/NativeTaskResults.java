@@ -45,7 +45,8 @@ public final class NativeTaskResults {
     public static final int SAVE_DOCUMENT = 24;
     public static final int PICK_IMAGE = 26;
     public static final int VOICE_INPUT = 27;
-    private static final int PREVIEW_CHARACTERS = 600;
+    private static final int PREVIEW_CHARACTERS = 3600;
+    private static final int PREVIEW_LINES = 64;
     private static final long DRAFT_SAVE_DELAY_MS = 350;
     public interface Host {
         boolean connected();
@@ -154,7 +155,9 @@ public final class NativeTaskResults {
         resultCard.addView(title, wrap());
 
         expand = resultToggle("展开全文");
-        resultCard.addView(expand, wrap());
+        LinearLayout.LayoutParams expandSpace = new LinearLayout.LayoutParams(-2, -2);
+        expandSpace.topMargin = ui.dp(10);
+        resultCard.addView(expand, expandSpace);
 
         resultPod = ui.column();
         LinearLayout.LayoutParams podSpace = wrap();
@@ -167,8 +170,10 @@ public final class NativeTaskResults {
         resultPod.addView(resultText, wrap());
         resultCard.addView(resultPod, podSpace);
 
-        collapseAtEnd = resultToggle("收起全文");
-        resultCard.addView(collapseAtEnd, wrap());
+        collapseAtEnd = resultToggle("展开剩余全文");
+        LinearLayout.LayoutParams collapseSpace = new LinearLayout.LayoutParams(-2, -2);
+        collapseSpace.topMargin = ui.dp(10);
+        resultCard.addView(collapseAtEnd, collapseSpace);
         resultNote = ui.text("", 12.5f);
         resultNote.setTextColor(ui.warning);
         resultNote.setPadding(0, ui.dp(10), 0, 0);
@@ -365,8 +370,14 @@ public final class NativeTaskResults {
     private TextView resultToggle(String label) {
         TextView action = quietAction(label, null);
         action.setOnClickListener(this::toggleResult);
-        action.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        action.setPadding(0, ui.dp(12), 0, ui.dp(12)); action.setVisibility(View.GONE);
+        action.setTypeface(ui.medium);
+        action.setTextSize(13f);
+        action.setTextColor(ui.accent);
+        action.setGravity(Gravity.CENTER_VERTICAL);
+        action.setMinHeight(ui.dp(34));
+        action.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
+        action.setBackground(ui.borderedRipple(ui.soft, 12));
+        action.setVisibility(View.GONE);
         return action;
     }
     private ScrollView resultScroll() {
@@ -827,12 +838,16 @@ public final class NativeTaskResults {
     }
     private void renderText() {
         if (fullText.isEmpty()) return;
-        int end = NativeResultPreview.end(fullText, PREVIEW_CHARACTERS);
+        int end = NativeResultPreview.end(fullText, PREVIEW_CHARACTERS, PREVIEW_LINES);
         boolean longText = end < fullText.length();
-        setText(resultText, longText && !expanded ? fullText.substring(0, end) + "\n…" : fullText); resultText.setTextColor(ui.text);
-        expand.setVisibility(longText ? View.VISIBLE : View.GONE); setText(expand, expanded ? "收起全文" : "展开全文");
-        // Render the end control with the expanded text; no geometry from an unfinished layout is needed.
-        collapseAtEnd.setVisibility(longText && expanded ? View.VISIBLE : View.GONE);
+        setText(resultText, longText && !expanded ? fullText.substring(0, end) + "\n…" : fullText);
+        resultText.setTextColor(ui.text);
+        String totalLabel = "（共 " + fullText.length() + " 字）";
+        expand.setVisibility(longText ? View.VISIBLE : View.GONE);
+        setText(expand, expanded ? "收起全文" : "展开全文" + totalLabel);
+        // Show an explicit expand/collapse pill directly below the result box so truncated content is never missed.
+        collapseAtEnd.setVisibility(longText ? View.VISIBLE : View.GONE);
+        setText(collapseAtEnd, expanded ? "收起全文" : "展开剩余全文" + totalLabel);
     }
     private void setResultNote(String message) { setText(resultNote, message); resultNote.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE); }
     private void copy() {

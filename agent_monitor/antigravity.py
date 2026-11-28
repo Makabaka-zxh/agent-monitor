@@ -11,9 +11,12 @@ import json
 import os
 import re
 import sqlite3
+import ssl
 import stat
+import threading
 import time
 import unicodedata
+import urllib.request
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -26,7 +29,11 @@ _MAX_SIDE_BYTES = 64 * 1024 * 1024
 _MAX_WORKSPACE_CHARS = 8192
 _RESULT_FAST_TAIL = 64 * 1024
 _MAX_RESULT_READ_BYTES = 2 * 1024 * 1024
+_FULL_RESULT_TAILS = (256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024)
 _READ_TIMEOUT = 0.5
+_LIVE_CONVERSATIONS_TTL = 1.5
+_LIVE_CACHE_LOCK = threading.Lock()
+_LIVE_CACHE: tuple[float, dict[str, dict]] = (0.0, {})
 _MAX_GEN_METADATA_BLOB = 256 * 1024
 _MAX_GEN_METADATA_ROWS = 20_000
 _SCHEMA = "conversation_summaries"
@@ -162,30 +169,133 @@ def _display(value, cap: int) -> str:
     return " ".join(visible.split())[:cap]
 
 
+def _single_workspace_posix(uri: str) -> PurePosixPath | None:
+    if not isinstance(uri, str) or not uri.startswith("file:///") or any(ord(ch) < 32 for ch in uri):
+        return None
+    parts = urlsplit(uri)
+    if parts.netloc or parts.query or parts.fragment or re.search(r"%(?:2f|5c)", parts.path, re.IGNORECASE):
+        return None
+    decoded = unquote(parts.path, errors="strict")
+    if decoded.startswith("//") or "\\" in decoded or any(ord(ch) < 32 for ch in decoded):
+        return None
+    path = PurePosixPath(decoded)
+    if ".." in path.parts or (len(path.parts) == 2 and re.fullmatch(r"[a-zA-Z]:", path.name)):
+        return None
+    return path
+
+
 def _workspace_posix(raw) -> PurePosixPath | None:
     if not isinstance(raw, str) or len(raw) > _MAX_WORKSPACE_CHARS:
         return None
     try:
         values = json.loads(raw)
-        if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
+        if not isinstance(values, list) or not (1 <= len(values) <= 32):
             return None
-        # Only accept a single local file:/// URI. Remote URI hosts, query data,
-        # decoded separators and ambiguous relative paths are rejected.
-        uri = values[0]
-        if not uri.startswith("file:///") or any(ord(ch) < 32 for ch in uri):
-            return None
-        parts = urlsplit(uri)
-        if parts.netloc or parts.query or parts.fragment or re.search(r"%(?:2f|5c)", parts.path, re.IGNORECASE):
-            return None
-        decoded = unquote(parts.path, errors="strict")
-        if decoded.startswith("//") or "\\" in decoded or any(ord(ch) < 32 for ch in decoded):
-            return None
-        path = PurePosixPath(decoded)
-        if ".." in path.parts or (len(path.parts) == 2 and re.fullmatch(r"[a-zA-Z]:", path.name)):
-            return None
-        return path
+        # Validate every local file:/// URI in multi-folder workspaces; remote URI
+        # hosts, query data, decoded separators and ambiguous relative paths fail closed.
+        parsed: list[PurePosixPath] = []
+        for item in values:
+            path = _single_workspace_posix(item)
+            if path is None:
+                return None
+            parsed.append(path)
+        return parsed[0]
     except (ValueError, UnicodeError, RecursionError):
         return None
+
+
+def _fetch_live_conversations() -> dict[str, dict]:
+    """Query local Antigravity 2.36+ ConversationService for live AGY Hub metadata."""
+    try:
+        from .antigravity_quota import _NoRedirect, discover_local_language_servers
+        servers = discover_local_language_servers()
+    except Exception:
+        return {}
+    if not servers:
+        return {}
+    tls = ssl.create_default_context()
+    tls.check_hostname = False
+    tls.verify_mode = ssl.CERT_NONE
+    https_opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=tls))
+    http_opener = urllib.request.build_opener(_NoRedirect())
+    payload = b'{"pageSize":100,"includeArchived":false}'
+    for _pid, csrf, ports in servers[:4]:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Connect-Protocol-Version": "1",
+            "X-Codeium-Csrf-Token": csrf,
+            "x-antigravity-csrf-token": csrf,
+        }
+        # ConversationService is typically served on the HTTP daemon port (tail of ordered ports).
+        for port in (*reversed(ports[:8]),):
+            if not (0 < port <= 65535):
+                continue
+            for scheme, opener in (("http", http_opener), ("https", https_opener)):
+                url = f"{scheme}://127.0.0.1:{port}/product.v1.ConversationService/ListConversations"
+                req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+                try:
+                    with opener.open(req, timeout=0.45) as resp:
+                        if resp.status != 200:
+                            continue
+                        raw = json.loads(resp.read(1024 * 1024))
+                except Exception:
+                    continue
+                convs = raw.get("conversations") if isinstance(raw, dict) else None
+                if not isinstance(convs, list):
+                    continue
+                mapped: dict[str, dict] = {}
+                for item in convs[:200]:
+                    if not isinstance(item, dict):
+                        continue
+                    cid = item.get("id")
+                    if not isinstance(cid, str) or len(cid) != 36:
+                        continue
+                    try:
+                        if str(UUID(cid)) != cid:
+                            continue
+                    except ValueError:
+                        continue
+                    st = item.get("state") if isinstance(item.get("state"), dict) else {}
+                    ann = item.get("annotations") if isinstance(item.get("annotations"), dict) else {}
+                    meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+                    title = ann.get("title") if isinstance(ann.get("title"), str) and ann.get("title") else (
+                        st.get("summary") if isinstance(st.get("summary"), str) else ""
+                    )
+                    mapped[cid] = {
+                        "run_state": st.get("runState") if isinstance(st.get("runState"), str) else "",
+                        "update_time": st.get("updateTime") if isinstance(st.get("updateTime"), str) else "",
+                        "title": title[:360],
+                        "project_id": meta.get("projectId") if isinstance(meta.get("projectId"), str) else "",
+                    }
+                return mapped
+    return {}
+
+
+def _is_default_base(base: Path | str | None) -> bool:
+    if base is None:
+        return True
+    try:
+        target = os.path.normcase(os.path.abspath(str(Path(base).expanduser())))
+        default = os.path.normcase(os.path.abspath(str(Path.home() / ".gemini" / "antigravity")))
+        return target == default
+    except OSError:
+        return False
+
+
+def _live_conversations(base: Path | str | None) -> dict[str, dict]:
+    if not _is_default_base(base):
+        return {}
+    global _LIVE_CACHE
+    now_mono = time.monotonic()
+    with _LIVE_CACHE_LOCK:
+        cached_at, cached = _LIVE_CACHE
+        if cached and 0 <= now_mono - cached_at < _LIVE_CONVERSATIONS_TTL:
+            return cached
+    fresh = _fetch_live_conversations()
+    with _LIVE_CACHE_LOCK:
+        _LIVE_CACHE = (time.monotonic(), fresh)
+    return fresh
 
 
 def _project(raw) -> str:
@@ -216,16 +326,30 @@ def resolve_antigravity_session(session_id: str, *, base: Path | str | None = No
     try:
         if not isinstance(session_id, str) or len(session_id) != 36 or str(UUID(session_id)) != session_id:
             return None
+        root_base = _plain_directory(_base(base))
         rows = _read(base, 0, session_id=session_id, query=_SELECT_SESSION)
-        if len(rows) != 1:
+        live = _live_conversations(base)
+        live_entry = live.get(session_id)
+        cwd: Path | None = None
+        is_default = _is_default_base(base)
+        if len(rows) == 1:
+            workspace, source, killed = rows[0]
+            if source not in _LOCAL_SOURCES or type(killed) is not int or killed != 0:
+                return None
+            cwd = resolve_antigravity_workspace(workspace)
+            if cwd is None and is_default and workspace in ("", "[]") and live_entry is not None:
+                brain_fallback = root_base / "brain" / session_id
+                if brain_fallback.is_dir():
+                    cwd = _plain_directory(brain_fallback)
+        elif len(rows) == 0 and is_default and live_entry is not None:
+            brain_fallback = root_base / "brain" / session_id
+            if brain_fallback.is_dir():
+                cwd = _plain_directory(brain_fallback)
+        else:
             return None
-        workspace, source, killed = rows[0]
-        if source not in _LOCAL_SOURCES or type(killed) is not int or killed != 0:
-            return None
-        cwd = resolve_antigravity_workspace(workspace)
         if cwd is None:
             return None
-        conversations = _plain_directory(_base(base) / "conversations")
+        conversations = _plain_directory(root_base / "conversations")
         path = conversations / f"{session_id}.db"
         _file(path, size_limit=2**63 - 1)
         return path, cwd
@@ -240,10 +364,13 @@ def resolve_antigravity_deliverable_roots(session_id: str, *,
         if not isinstance(session_id, str) or len(session_id) != 36 or str(UUID(session_id)) != session_id:
             return None
         rows = _read(base, 0, session_id=session_id, query=_SELECT_SESSION)
-        if len(rows) != 1:
-            return None
-        workspace, source, killed = rows[0]
-        if source not in _LOCAL_SOURCES or type(killed) is not int or killed != 0:
+        live = _live_conversations(base)
+        workspace = "[]"
+        if len(rows) == 1:
+            workspace, source, killed = rows[0]
+            if source not in _LOCAL_SOURCES or type(killed) is not int or killed != 0:
+                return None
+        elif not (len(rows) == 0 and base is None and session_id in live):
             return None
         brain_candidate = _base(base) / "brain" / session_id
         brain_dir = _plain_directory(brain_candidate) if brain_candidate.exists() else None
@@ -266,6 +393,17 @@ def _status(native, not_idle, killed, updated, now, stale_seconds):
     return "unknown"
 
 
+def _live_status_override(live_entry: dict | None, updated: datetime, now: datetime, stale_seconds: int) -> str | None:
+    if not live_entry:
+        return None
+    run_state = live_entry.get("run_state")
+    if run_state == "RUN_STATE_IDLE":
+        return "idle"
+    if run_state == "RUN_STATE_RUNNING" and now - updated <= timedelta(seconds=stale_seconds):
+        return "running"
+    return None
+
+
 def scan_antigravity(*, base: Path | str | None = None, limit: int = 50,
                      now: datetime | None = None,
                      workspace_sink: dict | None = None) -> list[dict] | None:
@@ -274,11 +412,15 @@ def scan_antigravity(*, base: Path | str | None = None, limit: int = 50,
 
     limit = max(0, min(limit, _MAX_TASKS))
     try:
-        rows = _read(base, min(_MAX_TASKS * 3, limit * 3))
+        rows = _read(base, min(_MAX_TASKS * 3, max(limit * 3, 60)))
     except (OSError, sqlite3.Error, ValueError, OverflowError):
         return None
+    if limit == 0:
+        return []
     current = now if now is not None else collector.utc_now()
-    tasks = []
+    live = _live_conversations(base)
+    seen_ids: set[str] = set()
+    candidates: list[tuple[datetime, dict, Path | None, str]] = []
     for raw_id, title, stamp, workspace, status, source, not_idle, killed in rows:
         if source not in _LOCAL_SOURCES or not isinstance(raw_id, str) or len(raw_id) != 36:
             continue
@@ -288,20 +430,47 @@ def scan_antigravity(*, base: Path | str | None = None, limit: int = 50,
             continue
         if raw_id != identifier:
             continue
+        seen_ids.add(identifier)
+        live_entry = live.get(identifier)
         updated = collector._timestamp(stamp)
+        live_updated = collector._timestamp(live_entry.get("update_time")) if live_entry else None
+        if live_updated is not None and live_updated <= current + timedelta(seconds=60):
+            if updated is None or live_updated > updated:
+                updated = live_updated
         if updated is None or updated > current + timedelta(seconds=60):
             continue
-        status = _status(status, not_idle, killed, updated, current, collector.STALE_SECONDS)
-        label = _display(title, 120) or f"Antigravity 会话 {identifier[:8]}"
+        resolved_status = _status(status, not_idle, killed, updated, current, collector.STALE_SECONDS)
+        if type(killed) is int and killed == 0:
+            override = _live_status_override(live_entry, updated, current, collector.STALE_SECONDS)
+            if override is not None:
+                resolved_status = override
+        effective_title = (live_entry.get("title") if live_entry and live_entry.get("title") else title)
+        label = _display(effective_title, 120) or f"Antigravity 会话 {identifier[:8]}"
         cwd = resolve_antigravity_workspace(workspace)
         proj_id = collector.project_id_for_cwd(cwd) if cwd is not None else ""
-        task = collector._task("antigravity", identifier, label, status, updated, _project(workspace),
+        task = collector._task("antigravity", identifier, label, resolved_status, updated, _project(workspace),
                                project_id=proj_id)
+        candidates.append((updated, task, cwd, proj_id))
+    if _is_default_base(base) and live:
+        root_base = _base(base)
+        for identifier, live_entry in live.items():
+            if identifier in seen_ids:
+                continue
+            updated = collector._timestamp(live_entry.get("update_time"))
+            if updated is None or updated > current + timedelta(seconds=60):
+                continue
+            if not (root_base / "brain" / identifier).is_dir() and not (root_base / "conversations" / f"{identifier}.db").is_file():
+                continue
+            resolved_status = _live_status_override(live_entry, updated, current, collector.STALE_SECONDS) or "unknown"
+            label = _display(live_entry.get("title"), 120) or f"Antigravity 会话 {identifier[:8]}"
+            task = collector._task("antigravity", identifier, label, resolved_status, updated, "", project_id="")
+            candidates.append((updated, task, None, ""))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    tasks = []
+    for _updated, task, cwd, proj_id in candidates[:limit]:
         if cwd is not None and proj_id:
             collector._record_workspace(workspace_sink, proj_id, cwd, "antigravity", task["updated_at"])
         tasks.append(task)
-        if len(tasks) >= limit:
-            break
     return tasks
 
 
@@ -466,16 +635,42 @@ def _result_index(base, session_id, now):
     from . import collector
 
     rows = _read(base, 0, session_id=session_id)
-    if len(rows) != 1:
-        return None
-    stamp, status, source, not_idle, killed, count, user_step = rows[0]
-    updated = collector._timestamp(stamp)
-    if (source not in _LOCAL_SOURCES or not updated or updated > now + timedelta(seconds=60)
-            or _status(status, not_idle, killed, updated, now, collector.STALE_SECONDS) != "idle"
-            or type(count) is not int or count < 2 or type(user_step) is not int
-            or not -1 <= user_step < count - 1):
-        return None
-    return updated, count, user_step
+    live = _live_conversations(base)
+    live_entry = live.get(session_id)
+    if len(rows) == 1:
+        stamp, status, source, not_idle, killed, count, user_step = rows[0]
+        if source not in _LOCAL_SOURCES or type(killed) is not int or killed != 0:
+            return None
+        updated = collector._timestamp(stamp)
+        live_updated = collector._timestamp(live_entry.get("update_time")) if live_entry else None
+        has_live = False
+        if live_updated is not None and live_updated <= now + timedelta(seconds=60):
+            has_live = True
+            if updated is None or live_updated > updated:
+                updated = live_updated
+        if not updated or updated > now + timedelta(seconds=60):
+            return None
+        resolved_status = _status(status, not_idle, killed, updated, now, collector.STALE_SECONDS)
+        override = _live_status_override(live_entry, updated, now, collector.STALE_SECONDS)
+        if override is not None:
+            resolved_status = override
+            has_live = True
+        if resolved_status != "idle":
+            return None
+        if has_live:
+            norm_count = count if type(count) is int and count >= 0 else 0
+            norm_user = user_step if type(user_step) is int and -1 <= user_step < max(norm_count, 1) else -1
+            return updated, norm_count, norm_user, True
+        if (type(count) is not int or count < 2 or type(user_step) is not int
+                or not -1 <= user_step < count - 1):
+            return None
+        return updated, count, user_step, False
+    if len(rows) == 0 and _is_default_base(base) and live_entry is not None:
+        live_updated = collector._timestamp(live_entry.get("update_time"))
+        if (live_updated is not None and live_updated <= now + timedelta(seconds=60)
+                and _live_status_override(live_entry, live_updated, now, collector.STALE_SECONDS) == "idle"):
+            return live_updated, 0, -1, True
+    return None
 
 
 def _record_time(value):
@@ -503,6 +698,26 @@ def _last_explicit_input(lines, final_index):
     return None
 
 
+def _drifted_explicit_input(lines, final_index):
+    """Verify a monotonic suffix back to an explicit USER_INPUT when AGY Hub outgrew SQLite step_count."""
+    upper = final_index
+    for raw in reversed(lines[-512:]):
+        if not raw:
+            continue
+        step = json.loads(raw)
+        idx = step.get("step_index") if isinstance(step, dict) else None
+        if type(idx) is not int or idx < 0 or idx >= upper:
+            return None
+        upper = idx
+        if step.get("type") == "USER_INPUT" or step.get("source") == "USER_EXPLICIT":
+            text = step.get("content")
+            if (step.get("type") == "USER_INPUT" and step.get("source") == "USER_EXPLICIT"
+                    and step.get("status") == "DONE" and isinstance(text, str) and text.strip()):
+                return _record_time(step.get("created_at"))
+            return None
+    return None
+
+
 def _indexed_explicit_input(lines, user_step):
     for raw in reversed(lines[-512:]):
         if not raw:
@@ -518,37 +733,104 @@ def _indexed_explicit_input(lines, user_step):
     return False
 
 
-def _last_complete_record(file, size: int, count: int, user_step: int, *, include_turn_start: bool = False):
+def _last_complete_record(file, size: int, count: int, user_step: int, *,
+                          include_turn_start: bool = False, has_live: bool = False):
     for cap in (_RESULT_FAST_TAIL, _MAX_RESULT_READ_BYTES):
         start = max(0, size - cap)
         file.seek(start)
         tail = file.read(cap)
         if not tail.endswith(b"\n"):
             return None
-        line_at = tail.rfind(b"\n", 0, len(tail) - 1)
-        if line_at < 0 and start > 0:
-            continue
-        final = tail[line_at + 1:-1]
+        raw_lines = tail[:-1].split(b"\n")
+        complete = raw_lines[1:] if start > 0 else raw_lines
+        if not complete:
+            if start > 0:
+                continue
+            return None
+        # Skip trailing system-injected notifications appended after an idle model response.
+        target_pos = len(complete) - 1
+        while target_pos > 0:
+            candidate_obj = json.loads(complete[target_pos])
+            if isinstance(candidate_obj, dict) and candidate_obj.get("type") == "SYSTEM_MESSAGE":
+                target_pos -= 1
+                continue
+            break
+        final = complete[target_pos]
+        earlier = complete[:target_pos]
+        final_obj = json.loads(final)
+        final_idx = final_obj.get("step_index") if isinstance(final_obj, dict) else None
+        if type(final_idx) is not int or final_idx < 1:
+            return None
+        drifted = (count >= 2 and final_idx > count - 1) or (has_live and count < 2)
+        if drifted or (has_live and user_step < 0):
+            prompt_at = _drifted_explicit_input(earlier, final_idx)
+            if prompt_at is not None:
+                return final, prompt_at, True
+            if start > 0:
+                continue
+            return None
         if user_step >= 0:
             if not include_turn_start:
-                return final, None
-            if line_at >= 0:
-                earlier = tail[:line_at].split(b"\n")
-                found = _indexed_explicit_input(earlier[1:] if start else earlier, user_step)
+                return final, None, False
+            if earlier:
+                found = _indexed_explicit_input(earlier, user_step)
                 if found is not False:
-                    return final, found
+                    return final, found, False
                 if start > 0:
                     continue
-            return final, None
-        if line_at >= 0:
+            return final, None, False
+        if earlier:
             # For a truncated window never trust the first line, even if it
             # happens to look like JSON. Expand the bounded tail if necessary.
-            earlier = tail[:line_at].split(b"\n")
-            prompt_at = _last_explicit_input(earlier[1:] if start else earlier, count - 1)
+            prompt_at = _last_explicit_input(earlier, count - 1)
             if prompt_at is not None:
-                return final, prompt_at
+                return final, prompt_at, False
         if start == 0:
             return None
+    return None
+
+
+def _read_full_step_content(logs: Path, step_index: int) -> tuple[str, bool] | None:
+    """Recover untruncated model text from transcript_full.jsonl for an exact verified step_index."""
+    full_path = logs / "transcript_full.jsonl"
+    info = _file(full_path, missing=True, size_limit=2**63 - 1)
+    if info is None or info.st_size <= 0:
+        return None
+    with full_path.open("rb") as handle:
+        before = os.fstat(handle.fileno())
+        if _stamp(info) != _stamp(before):
+            return None
+        for cap in _FULL_RESULT_TAILS:
+            start = max(0, before.st_size - cap)
+            handle.seek(start)
+            chunk = handle.read(cap)
+            if _stamp(os.fstat(handle.fileno())) != _stamp(before):
+                return None
+            lines = chunk.splitlines()
+            if start > 0 and lines:
+                lines = lines[1:]
+            for raw in reversed(lines):
+                if not raw:
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or row.get("step_index") != step_index:
+                    continue
+                if (row.get("type") != "PLANNER_RESPONSE" or row.get("source") != "MODEL"
+                        or row.get("status") != "DONE" or row.get("tool_calls", []) != []):
+                    return None
+                content = row.get("content")
+                trunc = row.get("truncated_fields", [])
+                if not isinstance(content, str) or not isinstance(trunc, list):
+                    return None
+                cleaned = content.replace("\0", "")
+                if not cleaned.strip():
+                    return None
+                return cleaned, ("content" in trunc)
+            if start == 0:
+                break
     return None
 
 
@@ -565,7 +847,7 @@ def read_antigravity_result(session_id: str, *, base: Path | str | None = None,
         index = _result_index(base, session_id, now)
         if index is None:
             return None
-        updated, count, user_step = index
+        updated, count, user_step, has_live = index
         logs = _plain_directory(_base(base) / "brain" / session_id / ".system_generated" / "logs")
         path = logs / "transcript.jsonl"
         initial = _file(path, size_limit=2**63 - 1)
@@ -574,22 +856,31 @@ def read_antigravity_result(session_id: str, *, base: Path | str | None = None,
             if _stamp(initial) != _stamp(before):
                 return None
             latest = _last_complete_record(file, before.st_size, count, user_step,
-                                           include_turn_start=include_turn_start)
+                                           include_turn_start=include_turn_start, has_live=has_live)
             if _stamp(os.fstat(file.fileno())) != _stamp(before):
                 return None
         if latest is None:
             return None
-        raw_step, prompt_at = latest
+        raw_step, prompt_at, drifted = latest
         step = json.loads(raw_step)
         if (not isinstance(step, dict) or set(step) - _TEXT_STEP_FIELDS
                 or step.get("type") != "PLANNER_RESPONSE" or step.get("source") != "MODEL"
                 or step.get("status") != "DONE" or step.get("tool_calls", []) != []
                 or ("model" in step and not isinstance(step["model"], str))
-                or type(step.get("step_index")) is not int or step["step_index"] != count - 1
-                or step["step_index"] <= user_step):
+                or type(step.get("step_index")) is not int):
             return None
+        step_idx = step["step_index"]
+        if drifted:
+            if count >= 2 and step_idx < count - 1:
+                return None
+            if step_idx <= user_step and not has_live:
+                return None
+        else:
+            if step_idx != count - 1 or step_idx <= user_step:
+                return None
         stamp = _record_time(step.get("created_at"))
-        if not stamp or stamp > updated or (prompt_at is not None and prompt_at > stamp):
+        upper_bound = max(updated, now + timedelta(seconds=60)) if drifted else updated
+        if not stamp or stamp > upper_bound or (prompt_at is not None and prompt_at > stamp):
             return None
         text = step.get("content")
         truncated_fields = step.get("truncated_fields", [])
@@ -597,11 +888,16 @@ def read_antigravity_result(session_id: str, *, base: Path | str | None = None,
                 or not isinstance(truncated_fields, list)
                 or any(not isinstance(field, str) for field in truncated_fields)):
             return None
+        content_truncated = "content" in truncated_fields
+        if content_truncated:
+            recovered = _read_full_step_content(logs, step_idx)
+            if recovered is not None:
+                text, content_truncated = recovered
         if (_stamp(_file(path, size_limit=2**63 - 1)) != _stamp(before)
                 or _result_index(base, session_id, now) != index):
             return None
         text = text.replace("\0", "")
-        truncated = len(text) > MAX_RESULT_CHARS or "content" in truncated_fields
+        truncated = len(text) > MAX_RESULT_CHARS or content_truncated
         text = text[:MAX_RESULT_CHARS]
         completed_at = collector._iso(stamp)
         started_at = collector._iso(prompt_at) if include_turn_start and prompt_at is not None else ""

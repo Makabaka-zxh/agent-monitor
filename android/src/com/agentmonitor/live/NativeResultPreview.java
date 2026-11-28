@@ -10,7 +10,12 @@ public final class NativeResultPreview {
     private NativeResultPreview() { }
 
     public static int end(String text, int maxCharacters) {
+        return end(text, maxCharacters, MAX_LINES);
+    }
+
+    public static int end(String text, int maxCharacters, int maxLines) {
         int limit = Math.min(text.length(), Math.max(0, maxCharacters));
+        int lineLimit = Math.max(1, maxLines);
         int lineBreaks = 0, lastLineBreak = -1;
         boolean hasContent = false;
         for (int i = 0; i < limit; i++) {
@@ -23,7 +28,7 @@ public final class NativeResultPreview {
             if (ch == '\r' && next < text.length() && text.charAt(next) == '\n') next++;
             if (hasContent) {
                 lastLineBreak = i;
-                if (next < text.length() && ++lineBreaks == MAX_LINES) return i;
+                if (next < text.length() && ++lineBreaks == lineLimit) return i;
             }
             i = next - 1;
         }

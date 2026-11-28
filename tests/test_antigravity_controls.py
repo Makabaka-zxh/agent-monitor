@@ -365,6 +365,11 @@ class FakeAcpProcess:
                 return
             self.stdout.q.put({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
         elif method in {"session/resume", "session/new"}:
+            if self.scenario == "auth_refresh_race" and getattr(self, "_auth_attempts", 0) < 2:
+                self._auth_attempts = getattr(self, "_auth_attempts", 0) + 1
+                self.stdout.q.put({"jsonrpc": "2.0", "id": rid,
+                                   "error": {"code": -32000, "message": "Authentication required"}})
+                return
             payload = json.loads(json.dumps(ACP_RESUME_SAMPLE))
             if method == "session/new":
                 payload["sessionId"] = "99999999-9999-4999-8999-999999999999"
@@ -379,7 +384,7 @@ class FakeAcpProcess:
             self.stdout.q.put({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": opts}})
         elif method == "session/prompt":
             self._prompt_id = rid
-            if self.scenario == "plain":
+            if self.scenario in {"plain", "auth_refresh_race"}:
                 self.stdout.q.put({"jsonrpc": "2.0", "method": "session/update",
                                    "params": {"sessionId": SESSION, "update": {"sessionUpdate": "agent_message_chunk"}}})
                 self.stdout.q.put({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -468,6 +473,22 @@ def test_executor_catalog_lifecycle_locks_and_mode_guards(tmp_path):
     assert events[-1]["state"] == "failed" and events[-1]["error_code"] == "authentication_failed"
     assert "PRIVATE TOKEN" not in json.dumps(events[-1])
     assert failure_code_for_antigravity({"code": -32000}) == "authentication_failed"
+
+    # 4b. Transient -32000 on session/resume while keyringAuth refreshes OAuth retries and succeeds!
+    orig_delays = le._AGY_AUTH_REFRESH_DELAYS
+    le._AGY_AUTH_REFRESH_DELAYS = (0.01, 0.02, 0.02)
+    try:
+        events.clear()
+        ex_race = le.LocalReplyExecutor(events.append, resolver=resolver, executable_finder=finder,
+                                        process_factory=lambda a, c: factory(a, c, scenario="auth_refresh_race"),
+                                        interaction_handler=handler)
+        ex_race.start("cmd-auth-race", source_id, "Retry while token refreshes")
+        ex_race.runs["cmd-auth-race"].thread.join(timeout=5)
+        assert events[-1]["state"] == "succeeded"
+        race_methods = [m.get("method") for m in spawned[-1].sent if "method" in m]
+        assert race_methods.count("session/resume") == 3
+    finally:
+        le._AGY_AUTH_REFRESH_DELAYS = orig_delays
 
     # 5. Inert leftover -wal does not block an idle session, while an active open handle or rollback journal blocks as busy!
     wal = conv_db.with_name(conv_db.name + "-wal")

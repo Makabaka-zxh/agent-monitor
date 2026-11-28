@@ -113,6 +113,26 @@ def test_claude_only_end_turn_text_not_thinking_or_tools(reason):
     assert extract_final([record], "claude") is None
 
 
+def test_codex_final_answer_phase_and_claude_stop_sequence_without_tools():
+    codex_records = [
+        row("event_msg", {"type": "task_started"}, "2026-09-14T08:00:00.000Z"),
+        final("Detailed final_answer body\n\nSummary line", phase="final_answer", stamp="2026-09-14T08:00:05.000Z"),
+        row("event_msg", {"type": "task_complete", "last_agent_message": "Summary line"}, "2026-09-14T08:00:05.000Z"),
+    ]
+    codex_res = extract_final(codex_records, "codex")
+    assert codex_res is not None and codex_res["text"] == "Detailed final_answer body\n\nSummary line"
+
+    claude_records = [
+        {"type": "user", "timestamp": "2026-09-14T08:00:00Z", "message": {"content": "Summarize work"}},
+        {"type": "assistant", "timestamp": "2026-09-14T08:00:04Z", "message": {
+            "stop_reason": "stop_sequence",
+            "content": [{"type": "thinking", "thinking": "internal"}, {"type": "text", "text": "Completed Claude 4.6 answer."}],
+        }},
+    ]
+    claude_res = extract_final(claude_records, "claude")
+    assert claude_res is not None and claude_res["text"] == "Completed Claude 4.6 answer."
+
+
 def test_long_final_is_explicitly_truncated_and_partial_lines_are_not_consumed():
     record = final("文" * (MAX_RESULT_CHARS + 1))
     result = extract_final([record], "codex")

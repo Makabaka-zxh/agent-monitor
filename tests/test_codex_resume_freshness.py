@@ -110,3 +110,37 @@ def test_non_resume_changes_never_rebaseline(journal, monkeypatch, changed):
             runner._fresh_after_codex_resume(target, checkpoint, resumed)
     finally:
         runner.close()
+
+
+def test_codex_26_1120_optional_settings_and_disabled_profile_narrowing(journal, tmp_path):
+    target, resumed, event = journal
+    checkpoint = le._codex_resume_checkpoint(target)
+    resumed["serviceTier"] = None
+    parent_root = str(tmp_path.parent)
+    resumed["runtimeWorkspaceRoots"] = [parent_root, str(tmp_path)]
+    settings = event["payload"]["thread_settings"]
+    settings["service_tier"] = "default"
+    settings["personality"] = "friendly"
+    settings["reasoning_summary"] = "detailed"
+    settings["runtime_workspace_roots"] = [parent_root, str(tmp_path)]
+    settings["collaboration_mode"] = {
+        "mode": "default",
+        "settings": {
+            "model": resumed["model"],
+            "reasoning_effort": resumed["reasoningEffort"],
+            "developer_instructions": "# Collaboration Mode: Default",
+        },
+    }
+    append(target.path, event)
+    fresh = replace(target, stamp=le._stamp(target.path))
+    assert le._codex_resume_metadata(target, fresh, checkpoint, resumed) is True
+
+    envs = [{"environmentId": "local", "cwd": str(tmp_path), "runtimeWorkspaceRoots": [parent_root, str(tmp_path)]}]
+    assert le._codex_local_approval_environment(envs, tmp_path) is True
+
+    narrowed_disabled = le._permission_profile({"permission_profile": {"type": "disabled"}}, tmp_path)
+    narrowed_danger = le._permission_profile({"sandbox_policy": {"type": "danger-full-access"}}, tmp_path)
+    assert narrowed_disabled == narrowed_danger
+    assert narrowed_disabled["network"] == {"enabled": False}
+    assert narrowed_disabled["filesystem"][str(tmp_path)] == "write"
+    assert narrowed_disabled["filesystem"][":root"] == "read"

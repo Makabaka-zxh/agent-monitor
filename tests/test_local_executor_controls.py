@@ -270,9 +270,8 @@ def test_discovery_does_not_require_idle_session_or_replayable_permissions(targe
     assert not any(row.get('method') in {'turn/start', 'thread/resume'} or row.get('type') == 'user' for row in child.requests)
 
 
-@pytest.mark.parametrize('mode', ['manual', 'auto', 'bypassPermissions'])
-def test_unsupported_claude_permission_mode_does_not_start_process(target, mode):
-    row = json.loads(target.path.read_text()); row['permissionMode'] = mode
+def test_unsupported_claude_permission_mode_does_not_start_process(target):
+    row = json.loads(target.path.read_text()); row['permissionMode'] = 'manual'
     target.path.write_text(json.dumps(row)+'\n')
     children, events = [], []
     done = threading.Event()
@@ -285,6 +284,26 @@ def test_unsupported_claude_permission_mode_does_not_start_process(target, mode)
     assert done.wait(2)
     executor.close()
     assert children == [] and events[-1]['error_code'] == 'permissions'
+
+
+@pytest.mark.parametrize('mode', ['auto', 'bypassPermissions'])
+def test_claude_auto_and_bypass_modes_narrow_to_interactive_default(target, mode):
+    row = json.loads(target.path.read_text()); row['permissionMode'] = mode
+    target.path.write_text(json.dumps(row)+'\n')
+    children, events = [], []
+    done = threading.Event()
+    def emit(value):
+        events.append(value)
+        if value['state'] != 'running': done.set()
+    executor = le.LocalReplyExecutor(emit, interaction_handler=Handler(),
+        **options(target, 'claude', children, 'approval'))
+    executor.start('command-1', 'claude:'+SESSION, 'synthetic')
+    assert done.wait(4)
+    executor.close()
+    assert events[-1]['state'] == 'succeeded'
+    argv = children[0].argv
+    assert argv[argv.index('--permission-mode') + 1] == 'default'
+    assert mode not in argv and 'bypassPermissions' not in argv
 
 
 @pytest.mark.parametrize('tool', ['codex', 'claude'])

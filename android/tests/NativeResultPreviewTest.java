@@ -17,7 +17,11 @@ public final class NativeResultPreviewTest {
         expect(599, NativeResultPreview.end("字".repeat(599) + "😀后续", 600));
         expect(599, NativeResultPreview.end("字".repeat(599) + "e\u0301后续", 600));
         expect(0, NativeResultPreview.end(shortResult, 0));
-        System.out.println("NativeResultPreviewTest passed: 9 checks");
+        String fortyLines = "• 条目总结\n".repeat(40);
+        expect(fortyLines.length(), NativeResultPreview.end(fortyLines, 3600, 64));
+        String seventyLines = "• 条目总结\n".repeat(70);
+        expect("• 条目总结\n".length() * 63 + "• 条目总结".length(), NativeResultPreview.end(seventyLines, 3600, 64));
+        System.out.println("NativeResultPreviewTest passed: 11 checks");
     }
 
     private static void expect(int want, int actual) {

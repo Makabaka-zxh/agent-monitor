@@ -89,8 +89,18 @@ def _codex_local_approval_environment(environments, cwd):
     if not isinstance(env, dict) or set(env) != {"environmentId", "cwd", "runtimeWorkspaceRoots"}:
         return False
     roots = env.get("runtimeWorkspaceRoots")
-    return (env.get("environmentId") == "local" and _codex_approval_path(env.get("cwd"), cwd)
-            and isinstance(roots, list) and len(roots) == 1 and _codex_approval_path(roots[0], cwd))
+    return (
+        env.get("environmentId") == "local"
+        and _codex_approval_path(env.get("cwd"), cwd)
+        and isinstance(roots, list)
+        and 1 <= len(roots) <= 16
+        and all(
+            isinstance(r, str) and bool(r) and "\x00" not in r
+            and Path(r).is_absolute() and ".." not in Path(r).parts
+            for r in roots
+        )
+        and any(_codex_approval_path(r, cwd) for r in roots)
+    )
 
 
 def _stamp(path: Path) -> tuple:
@@ -220,11 +230,31 @@ def supported_tools() -> list[str]:
     return [tool for tool in ("codex", "claude", "antigravity") if find_executable(tool)]
 
 
+def _workspace_write_filesystem(cwd: Path, extra_roots=()) -> dict:
+    filesystem = {":root": "read"}
+    for root in (str(cwd), *extra_roots):
+        if not isinstance(root, str) or not Path(root).is_absolute() or any(c in root for c in "*?\x00\r\n"):
+            raise ExecutionIssue("permissions")
+        if root.startswith(("\\\\", "//")):
+            raise ExecutionIssue("permissions")
+        filesystem[root] = "write"
+        for protected in (".git", ".agents", ".codex"):
+            filesystem[str(Path(root) / protected)] = "read"
+    filesystem[":tmpdir"] = "write"
+    filesystem[":slash_tmp"] = "write"
+    return filesystem
+
+
 def _permission_profile(context: dict, cwd: Path) -> dict:
-    """Translate only understood local access entries; retain read-only carveouts."""
+    """Translate only understood local access entries; narrow full-access desktop sessions to workspace-write."""
     profile = context.get("permission_profile")
     filesystem = {}
     if isinstance(profile, dict):
+        if profile.get("type") == "disabled":
+            if set(profile) - {"type"}:
+                raise ExecutionIssue("permissions")
+            filesystem = _workspace_write_filesystem(cwd)
+            return {"filesystem": filesystem, "network": {"enabled": False}}
         if profile.get("type") != "managed" or profile.get("network") not in {"restricted", "enabled"}:
             raise ExecutionIssue("permissions")
         fs = profile.get("file_system")
@@ -266,23 +296,26 @@ def _permission_profile(context: dict, cwd: Path) -> dict:
             filesystem[key] = min((previous, access), key=lambda x: rank[x]) if previous else access
     else:
         policy = context.get("sandbox_policy")
-        if not isinstance(policy, dict) or policy.get("type") not in {"read-only", "workspace-write"}:
+        if not isinstance(policy, dict) or policy.get("type") not in {"read-only", "workspace-write", "danger-full-access"}:
             raise ExecutionIssue("permissions")
         if set(policy) - {"type", "writable_roots", "network_access", "exclude_tmpdir_env_var", "exclude_slash_tmp"}:
             raise ExecutionIssue("permissions")
-        filesystem[":root"] = "read"
-        if policy["type"] == "workspace-write":
-            roots = [str(cwd), *policy.get("writable_roots", [])]
-            for root in roots:
-                if not isinstance(root, str) or not Path(root).is_absolute() or any(c in root for c in "*?\x00\r\n"):
-                    raise ExecutionIssue("permissions")
-                filesystem[root] = "write"
-                for protected in (".git", ".agents", ".codex"):
-                    filesystem[str(Path(root) / protected)] = "read"
-            if not policy.get("exclude_tmpdir_env_var", False):
-                filesystem[":tmpdir"] = "write"
-            if not policy.get("exclude_slash_tmp", False):
-                filesystem[":slash_tmp"] = "write"
+        if policy["type"] == "danger-full-access":
+            filesystem = _workspace_write_filesystem(cwd)
+        else:
+            filesystem[":root"] = "read"
+            if policy["type"] == "workspace-write":
+                roots = [str(cwd), *policy.get("writable_roots", [])]
+                for root in roots:
+                    if not isinstance(root, str) or not Path(root).is_absolute() or any(c in root for c in "*?\x00\r\n"):
+                        raise ExecutionIssue("permissions")
+                    filesystem[root] = "write"
+                    for protected in (".git", ".agents", ".codex"):
+                        filesystem[str(Path(root) / protected)] = "read"
+                if not policy.get("exclude_tmpdir_env_var", False):
+                    filesystem[":tmpdir"] = "write"
+                if not policy.get("exclude_slash_tmp", False):
+                    filesystem[":slash_tmp"] = "write"
     if not filesystem:
         raise ExecutionIssue("permissions")
     return {"filesystem": filesystem, "network": {"enabled": False}}
@@ -368,18 +401,40 @@ def _codex_resume_metadata(target, fresh, checkpoint, resumed):
                 or payload["type"] != "thread_settings_applied" or payload["thread_id"] != target.session_id):
             return False
         settings = payload["thread_settings"]
-        bindings = {"model": "model", "model_provider_id": "modelProvider", "service_tier": "serviceTier",
+        bindings = {"model": "model", "model_provider_id": "modelProvider",
                     "approval_policy": "approvalPolicy", "approvals_reviewer": "approvalsReviewer",
-                    "reasoning_effort": "reasoningEffort", "collaboration_mode": "collaborationMode",
-                    "disabled_plugin_ids": "disabledPluginIds"}
-        if (not isinstance(settings, dict) or set(settings) != set(bindings) | {
-                "cwd", "runtime_workspace_roots", "permission_profile", "requested_approvals_reviewer",
-                "active_permission_profile"}
+                    "reasoning_effort": "reasoningEffort", "disabled_plugin_ids": "disabledPluginIds"}
+        required_keys = set(bindings) | {
+            "service_tier", "collaboration_mode", "cwd", "runtime_workspace_roots",
+            "permission_profile", "requested_approvals_reviewer", "active_permission_profile",
+        }
+        optional_bindings = {"personality": "personality", "reasoning_summary": "reasoningSummary"}
+        if (not isinstance(settings, dict)
+                or not (required_keys <= set(settings) <= (required_keys | set(optional_bindings)))
                 or any(settings[k] != resumed.get(v) for k, v in bindings.items())
                 or settings["requested_approvals_reviewer"] != "user" or settings["approval_policy"] != "untrusted"
                 or settings["approvals_reviewer"] != "user" or not isinstance(settings["cwd"], str)
                 or not _same_path(settings["cwd"], target.cwd)):
             return False
+        tier, echo_tier = settings["service_tier"], resumed.get("serviceTier")
+        if tier != echo_tier and not (tier == "default" and echo_tier is None):
+            return False
+        cm, echo_cm = settings["collaboration_mode"], resumed.get("collaborationMode")
+        if cm != echo_cm:
+            if not (isinstance(cm, dict) and isinstance(echo_cm, dict)
+                    and cm.get("mode") == echo_cm.get("mode") == "default"
+                    and isinstance(cm.get("settings"), dict) and isinstance(echo_cm.get("settings"), dict)
+                    and cm["settings"].get("model") == echo_cm["settings"].get("model")
+                    and cm["settings"].get("reasoning_effort") == echo_cm["settings"].get("reasoning_effort")
+                    and echo_cm["settings"].get("developer_instructions") is None):
+                return False
+        for opt_k, opt_rk in optional_bindings.items():
+            if opt_k in settings:
+                opt_val = settings[opt_k]
+                if opt_val is not None and not isinstance(opt_val, str):
+                    return False
+                if opt_rk in resumed and resumed[opt_rk] is not None and opt_val != resumed[opt_rk]:
+                    return False
         # The app-server response can serialize `extends: null`; the journal
         # omits it. This child uses a fresh profile with no inherited settings.
         active = resumed.get("activePermissionProfile")
@@ -458,17 +513,30 @@ def _posix_sqlite_locked(path: Path, offset: int, length: int) -> bool:
 
 
 def _antigravity_locked(base_dir: Path, session_id: str, conv_db: Path) -> bool:
-    """Detect active Desktop/CLI writers via OS open handles, SQLite locks, or presence lock."""
+    """Detect active Desktop/CLI writers via ConversationService runState, SQLite locks, or presence lock."""
     if conv_db.with_name(conv_db.name + "-journal").exists():
         return True
-    if os.name == "nt":
-        for candidate in (conv_db, conv_db.with_name(conv_db.name + "-wal"), conv_db.with_name(conv_db.name + "-shm")):
-            if _win_file_in_use(candidate):
+    live_idle = False
+    try:
+        from .antigravity import _live_conversations
+        live_entry = _live_conversations(base_dir).get(session_id)
+        if live_entry:
+            run_state = live_entry.get("run_state")
+            if run_state == "RUN_STATE_IDLE":
+                live_idle = True
+            elif run_state:
                 return True
-    else:
-        if (_posix_sqlite_locked(conv_db, 1073741824, 512)
-                or _posix_sqlite_locked(conv_db.with_name(conv_db.name + "-shm"), 0, 128)):
-            return True
+    except Exception:
+        pass
+    if not live_idle:
+        if os.name == "nt":
+            for candidate in (conv_db, conv_db.with_name(conv_db.name + "-wal"), conv_db.with_name(conv_db.name + "-shm")):
+                if _win_file_in_use(candidate):
+                    return True
+        else:
+            if (_posix_sqlite_locked(conv_db, 1073741824, 512)
+                    or _posix_sqlite_locked(conv_db.with_name(conv_db.name + "-shm"), 0, 128)):
+                return True
     lock_path = base_dir / "presence" / f"{session_id}.lock"
     if not lock_path.exists():
         return False
@@ -560,7 +628,11 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
             task = next((t for t in (scanned or []) if t.get("id") == source_id), None)
         else:
             snapshot = collector.collect_snapshot(include_output=False)
-            task = next((t for t in snapshot["tasks"] if t["id"] == source_id and t.get("status_source") == "hook"), None)
+            task = next(
+                (t for t in snapshot["tasks"]
+                 if t["id"] == source_id and (t.get("status_source") == "hook" or t.get("status") in INACTIVE)),
+                None,
+            )
         if not task or task.get("id") != source_id or task.get("tool") != resolved.tool:
             raise ExecutionIssue("unknown")
         if task.get("status") not in INACTIVE:
@@ -636,13 +708,21 @@ def _toml(value) -> str:
     raise ValueError("Unsupported profile value")
 
 
+def _effective_claude_interactive_mode(original_mode: str | None) -> str | None:
+    # Safely narrow unattended desktop modes (auto / bypassPermissions) to default
+    # so interactive continuations route every dangerous tool approval to phone/desktop.
+    if original_mode in {"auto", "bypassPermissions"}:
+        return "default"
+    return original_mode
+
+
 def _command(target: _Target, *, interactive=False, settings=None) -> tuple[list[str], str | None]:
     if target.tool == "antigravity":
         base_dir = _antigravity_base_dir(target.path)
         return [target.executable, "acp", "--gemini-dir", str(base_dir.parent),
                 "--app-data-dir", base_dir.name, "--cli_dir_name", "antigravity-cli", "--disable-telemetry"], None
     if target.tool == "claude":
-        mode = target.claude_original_mode if interactive else target.claude_mode
+        mode = _effective_claude_interactive_mode(target.claude_original_mode) if interactive else target.claude_mode
         if mode not in ({"default", "plan", "dontAsk", "acceptEdits"} if interactive else {"plan", "dontAsk"}):
             raise ExecutionIssue("permissions")
         session_flag = "--session-id" if target.is_new else "--resume"
@@ -867,6 +947,37 @@ def _reject_request(transport, message):
         response["error"] = {"code": -32601, "message": "Interactive requests require the desktop client"}
     transport.send(response)
     raise ExecutionIssue("approval")
+
+
+_AGY_AUTH_REFRESH_DELAYS = (1.0, 1.8, 2.5, 3.5)
+
+
+def _antigravity_session_rpc(transport, start_id: int, method: str, params: dict, *, error_mapper=None) -> tuple[dict, int]:
+    """Send session/resume or session/new, retrying transient -32000 while keyringAuth refreshes OAuth."""
+    rpc_id = start_id
+    for attempt in range(len(_AGY_AUTH_REFRESH_DELAYS) + 1):
+        transport.send({"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params})
+        while True:
+            message = transport.next()
+            _reject_request(transport, message)
+            if message.get("id") != rpc_id:
+                continue
+            if "error" in message:
+                err = message.get("error")
+                code = error_mapper(err) if error_mapper else failure_code_for_antigravity(err)
+                is_auth_race = isinstance(err, dict) and err.get("code") == -32000
+                if is_auth_race and attempt < len(_AGY_AUTH_REFRESH_DELAYS):
+                    wait_until = time.monotonic() + _AGY_AUTH_REFRESH_DELAYS[attempt]
+                    while time.monotonic() < wait_until:
+                        transport.check()
+                        time.sleep(min(0.1, max(0.0, wait_until - time.monotonic())))
+                    rpc_id += 1
+                    break
+                raise ExecutionIssue(code or "failed", "failed")
+            if not isinstance(message.get("result"), dict):
+                raise ExecutionIssue("protocol", "uncertain")
+            return message["result"], rpc_id + 1
+    raise ExecutionIssue("authentication_failed", "failed")
 
 
 def _rpc_response(transport, wanted, pending=None, *, error_mapper=None):
@@ -1469,9 +1580,10 @@ class LocalReplyExecutor:
         _rpc_response(transport, 1, error_mapper=failure_code_for_antigravity)
         if is_new:
             self._directory_current(target)
-            transport.send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {
-                "cwd": str(target.cwd), "mcpServers": []}})
-            resumed = _rpc_response(transport, 2, error_mapper=failure_code_for_antigravity)
+            resumed, next_rpc_id = _antigravity_session_rpc(
+                transport, 2, "session/new", {"cwd": str(target.cwd), "mcpServers": []},
+                error_mapper=failure_code_for_antigravity,
+            )
             new_sid = resumed.get("sessionId")
             try:
                 valid_sid = isinstance(new_sid, str) and str(uuid.UUID(new_sid)) == new_sid.lower()
@@ -1483,9 +1595,11 @@ class LocalReplyExecutor:
             transcript = (base_dir / "brain" / target.session_id / ".system_generated" / "logs" / "transcript.jsonl")
             self._record_created(run, target.source_id)
         else:
-            transport.send({"jsonrpc": "2.0", "id": 2, "method": "session/resume", "params": {
-                "sessionId": target.session_id, "cwd": str(target.cwd), "mcpServers": []}})
-            resumed = _rpc_response(transport, 2, error_mapper=failure_code_for_antigravity)
+            resumed, next_rpc_id = _antigravity_session_rpc(
+                transport, 2, "session/resume",
+                {"sessionId": target.session_id, "cwd": str(target.cwd), "mcpServers": []},
+                error_mapper=failure_code_for_antigravity,
+            )
             if resumed.get("sessionId") != target.session_id:
                 raise ExecutionIssue("protocol", "uncertain")
         modes = resumed.get("modes")
@@ -1510,7 +1624,7 @@ class LocalReplyExecutor:
             self._directory_current(target)
         else:
             self._fresh_after_antigravity_resume(target, transcript_stamp)
-        rpc_id = 3
+        rpc_id = next_rpc_id
         if not self.interaction_handler and mode == "accept-edits":
             _antigravity_set_config(transport, rpc_id, target.session_id, "mode", "default")
             rpc_id += 1
@@ -1616,7 +1730,8 @@ class LocalReplyExecutor:
             if session is not None and session != target.session_id: raise ExecutionIssue("protocol", "uncertain")
             if message.get("type") == "system" and message.get("subtype") == "init":
                 if session != target.session_id: raise ExecutionIssue("protocol", "uncertain")
-                if message.get("permissionMode") != target.claude_original_mode: raise ExecutionIssue("permissions")
+                expected_mode = _effective_claude_interactive_mode(target.claude_original_mode)
+                if message.get("permissionMode") != expected_mode: raise ExecutionIssue("permissions")
                 # init.model is an observation, not an echo of the CLI's model
                 # alias. Do not abort an already-started turn for a valid alias
                 # resolution, or infer a mapping/applied effort from this field.
@@ -1897,17 +2012,17 @@ def discover_reply_catalog(source_id, *, resolver=resolve_local_session, project
                 "protocolVersion": 1, "clientInfo": {"name": "agent_monitor_capabilities", "version": "1"},
                 "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}})
             _rpc_response(transport, 1)
-            transport.send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {
-                "cwd": str(spawn_cwd), "mcpServers": []}})
-            created = _rpc_response(transport, 2)
+            created, close_rpc_id = _antigravity_session_rpc(
+                transport, 2, "session/new", {"cwd": str(spawn_cwd), "mcpServers": []},
+            )
             probe_session_id = created.get("sessionId") if isinstance(created.get("sessionId"), str) else None
             if not probe_session_id:
                 return None
             rows, reported_model, reported_effort = antigravity_catalog_rows(created)
             try:
-                transport.send({"jsonrpc": "2.0", "id": 3, "method": "session/close",
+                transport.send({"jsonrpc": "2.0", "id": close_rpc_id, "method": "session/close",
                                 "params": {"sessionId": probe_session_id}})
-                _rpc_response(transport, 3)
+                _rpc_response(transport, close_rpc_id)
                 graceful_close = True
             except ExecutionIssue:
                 pass

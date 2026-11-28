@@ -90,12 +90,16 @@ def extract_final(records: list[dict], tool: str) -> dict | None:
             if record.get("type") == "event_msg" and kind in {"task_started", "turn_started", "user_message"}:
                 started = stamp
             if (record.get("type") == "response_item" and kind == "message"
-                    and payload.get("role") == "assistant" and payload.get("phase") == "final"):
+                    and payload.get("role") == "assistant" and payload.get("phase") in {"final", "final_answer"}):
                 text = final_text(payload.get("content"))
             elif record.get("type") == "event_msg" and kind in {"task_complete", "turn_complete"}:
                 value = payload.get("last_agent_message")
-                # Do not replace a detailed final record with its duplicate.
-                if isinstance(value, str) and value and (not result or value != result["text"]):
+                # Do not replace a detailed final record from the same turn with its duplicate or summary.
+                same_turn_subset = bool(
+                    result and started and result.get("started_at") == collector._iso(started)
+                    and isinstance(value, str) and value in result["text"]
+                )
+                if isinstance(value, str) and value and (not result or (value != result["text"] and not same_turn_subset)):
                     text = final_text(value)
         elif tool == "claude":
             message = record.get("message")
@@ -107,8 +111,18 @@ def extract_final(records: list[dict], tool: str) -> dict | None:
                         isinstance(block, dict) and block.get("type") in {"text", "image"} for block in blocks)
                         and not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks)):
                     started = stamp
-            if record.get("type") == "assistant" and message.get("stop_reason") == "end_turn":
-                text = final_text(message.get("content"))
+            if record.get("type") == "assistant":
+                stop_reason = message.get("stop_reason")
+                content = message.get("content")
+                has_tool_call = isinstance(content, list) and any(
+                    isinstance(block, dict) and (
+                        block.get("type") in {"tool_use", "server_tool_use", "mcp_tool_use"}
+                        or str(block.get("type", "")).endswith("_tool_use")
+                    )
+                    for block in content
+                )
+                if stop_reason == "end_turn" or (stop_reason == "stop_sequence" and not has_tool_call):
+                    text = final_text(content)
         if text.strip() and stamp:
             truncated = len(text) > MAX_RESULT_CHARS
             text = text[:MAX_RESULT_CHARS]

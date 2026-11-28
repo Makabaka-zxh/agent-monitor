@@ -224,3 +224,45 @@ def test_collect_and_read_result_follow_output_opt_in(tmp_path, monkeypatch):
     assert result["completed_at"] == exposed["tasks"][0]["final_result_at"]
     assert result["text"] == "Only the final answer. potential-report.txt"
     assert result["files"] == []
+
+
+def test_compacted_transcript_recovers_full_text_and_handles_hub_drift_and_multifolder(tmp_path):
+    from agent_monitor.antigravity import resolve_antigravity_workspace
+
+    # 1. Multi-folder workspace resolves primary folder and still fails closed if any entry is remote.
+    ws1 = tmp_path / "primary_ws"
+    ws2 = tmp_path / "secondary_ws"
+    ws1.mkdir()
+    ws2.mkdir()
+    u1, u2 = ws1.as_uri(), ws2.as_uri()
+    assert resolve_antigravity_workspace(json.dumps([u1, u2])) == ws1
+    assert resolve_antigravity_workspace(json.dumps([u1, "file://remote-host/share"])) is None
+
+    # 2. Compacted transcript_full.jsonl recovery + AGY Hub drifted step_index + trailing SYSTEM_MESSAGE.
+    fixture(tmp_path, row(step_count=3, last_user_input_step_index=0, last_modified_time="2026-01-11T10:01:30Z"))
+    full_answer = "开头摘要。\n" + ("完整详细分析段落内容。\n" * 400) + "结尾结论。"
+    compact_answer = "开头摘要。\n...[truncated 4000 chars]...\n结尾结论。"
+    compact_records = [
+        {"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE",
+         "created_at": "2026-01-11T10:00:00Z", "content": "first"},
+        {"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+         "created_at": "2026-01-11T10:01:29Z", "content": "old answer"},
+        {"step_index": 5, "type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE",
+         "created_at": "2026-01-11T10:05:00Z", "content": "second prompt"},
+        {"step_index": 8, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+         "created_at": "2026-01-11T10:05:25Z", "content": compact_answer, "truncated_fields": ["content"]},
+        {"step_index": 9, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "status": "DONE",
+         "created_at": "2026-01-11T10:05:26Z", "content": "system note"},
+    ]
+    tr_path = write_transcript(tmp_path, compact_records)
+    full_path = tr_path.with_name("transcript_full.jsonl")
+    full_records = [
+        compact_records[2],
+        {"step_index": 8, "type": "PLANNER_RESPONSE", "source": "MODEL", "status": "DONE",
+         "created_at": "2026-01-11T10:05:25Z", "content": full_answer, "truncated_fields": []},
+    ]
+    full_path.write_bytes(b"".join((json.dumps(rec) + "\n").encode() for rec in full_records))
+    recovered = read_antigravity_result(SESSION, base=tmp_path)
+    assert recovered is not None
+    assert recovered["text"] == full_answer
+    assert recovered["truncated"] is False

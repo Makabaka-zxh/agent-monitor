@@ -679,6 +679,8 @@ def _claude_session(path: Path, *, include_output: bool = False,
     latest: datetime | None = None
     latest_prompt: datetime | None = None
     latest_prompt_id = ""
+    turn_finished_assistant = False
+    inferred_status = "unknown"
     for record in (head + tail if gap else tail):
         if record.get("isSidechain") is True:
             continue
@@ -698,6 +700,27 @@ def _claude_session(path: Path, *, include_output: bool = False,
         # Metadata, assistant output and tool results can be flushed *after*
         # Stop; the official hook protocol explicitly documents that lag.
         message = record.get("message")
+        if kind == "user":
+            turn_finished_assistant = False
+            inferred_status = "unknown"
+        elif kind == "assistant" and isinstance(message, dict):
+            content = message.get("content")
+            has_tool_call = isinstance(content, list) and any(
+                isinstance(block, dict) and (
+                    block.get("type") in {"tool_use", "server_tool_use", "mcp_tool_use"}
+                    or str(block.get("type", "")).endswith("_tool_use")
+                )
+                for block in content
+            )
+            if message.get("stop_reason") in {"end_turn", "stop_sequence"} and not has_tool_call:
+                turn_finished_assistant = True
+            else:
+                turn_finished_assistant = False
+                inferred_status = "unknown"
+        elif turn_finished_assistant and (
+            kind == "last-prompt" or (kind == "system" and record.get("subtype") == "stop_hook_summary")
+        ):
+            inferred_status = "idle"
         if kind == "user" and stamp and isinstance(message, dict) and not any(
             record.get(flag) for flag in ("isMeta", "isCompactSummary", "isVisibleInTranscriptOnly", "toolUseResult")
         ):
@@ -709,10 +732,10 @@ def _claude_session(path: Path, *, include_output: bool = False,
                 latest_prompt = stamp
                 latest_prompt_id = _text(record.get("promptId") or record.get("prompt_id"), 160)
     updated = latest or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    # assistant.stop_reason=end_turn can precede later tool work / hook blocking.
-    # Plain transcripts deliberately never claim the current run is complete.
+    # assistant.stop_reason=end_turn alone can precede later tool work / hook blocking;
+    # only post-turn stop_hook_summary / last-prompt markers establish idle without hooks.
     proj_id = project_id_for_cwd(raw_cwd)
-    task = _task("claude", session, title, "unknown", updated, project, project_id=proj_id)
+    task = _task("claude", session, title, inferred_status, updated, project, project_id=proj_id)
     if proj_id and raw_cwd:
         _record_workspace(workspace_sink, proj_id, raw_cwd, "claude", task["updated_at"])
     _add_final_preview(task, tail, "claude", include_output)
@@ -1042,7 +1065,7 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
         # Bound the extra work on every heartbeat. Older local results are
         # still readable on demand without a prior discovery pass.
         desktop_results = [task for task in published
-                           if task["tool"] == "antigravity" and task["status"] == "idle"][:8]
+                           if task["tool"] == "antigravity" and task["status"] == "idle"][:24]
         for task in desktop_results:
             final = read_antigravity_result(task["id"].removeprefix("antigravity:"), base=antigravity_home)
             if final:
