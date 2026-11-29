@@ -95,11 +95,11 @@ public final class NativeNavigationPolicyTest {
 
     private static void directionalTransitions() {
         String[][] branches = {
-                {"tasks", "task"}, {"account", "settings"}, {"settings", "settings-appearance"},
-                {"settings-appearance", "settings-background"}, {"settings", "settings-notifications"},
-                {"settings", "settings-support"}, {"settings", "settings-security"},
-                {"account", "devices"}, {"devices", "device"}, {"devices", "pairing"},
-                {"pairing", "pairing-confirm"}, {"account", "profile"}, {"account", "sync"}, {"account", "sync-diagnostics"},
+                {"tasks", "task"}, {"account", "settings-appearance"}, {"account", "settings-live"},
+                {"settings-appearance", "settings-background"}, {"account", "settings-notifications"},
+                {"account", "settings-support"}, {"settings-support", "sync-diagnostics"}, {"account", "settings-security"},
+                {"account", "devices"}, {"devices", "device"}, {"account", "pairing"},
+                {"pairing", "pairing-confirm"}, {"account", "profile"}, {"account", "sync"},
                 {"account", "sessions"}, {"device", "task"}
         };
         for (String[] branch : branches) {
@@ -163,9 +163,11 @@ public final class NativeNavigationPolicyTest {
         expectBack("settings", "", "account", "");
         expectBack("devices", "", "account", "");
         expectBack("device", "", "devices", "");
-        expectBack("pairing", "", "devices", "");
+        expectBack("pairing", "", "account", "");
+        expectBack("pairing", "devices", "devices", "");
         expectBack("pairing-confirm", "", "pairing", "");
-        for (String child : new String[]{"profile", "sync", "sync-diagnostics", "sessions"}) expectBack(child, "", "account", "");
+        expectBack("sync-diagnostics", "", "settings-support", "");
+        for (String child : new String[]{"profile", "sync", "sessions"}) expectBack(child, "", "account", "");
         check(!NativeNavigationPolicy.rootPage("task"), "task detail is never a root");
         check("tasks".equals(NativeNavigationPolicy.tabForPage("task", "")), "task-list and notification detail belong to Tasks");
         expectBack("task", "", "tasks", "");
@@ -192,9 +194,10 @@ public final class NativeNavigationPolicyTest {
 
     private static void settingsHierarchyAndRestoration() {
         String[][] sheets = {
-                {"settings-appearance", "display", "privacy"},
-                {"settings-notifications", "notifications", "background", "alerts"},
-                {"settings-support", "system-help"},
+                {"settings-appearance"},
+                {"settings-live", "display", "privacy", "notifications", "system-help"},
+                {"settings-notifications", "background", "alerts"},
+                {"settings-support"},
                 {"settings-security"}
         };
         for (String[] branch : sheets) {
@@ -204,7 +207,7 @@ public final class NativeNavigationPolicyTest {
             check("account".equals(NativeNavigationPolicy.tabForPage(restoredPage, "stale-computer")), "settings restores the My Account tab regardless of stale computer ancestry");
             check(!NativeNavigationPolicy.settingsTitle(restoredPage).isEmpty(), "each settings route has its own heading");
             check(NativeNavigationPolicy.settingsHelp(restoredPage).contains("\n"), "each settings route has readable help with real line breaks");
-            expectBack(restoredPage, "stale-computer", "settings", "");
+            expectBack(restoredPage, "stale-computer", "account", "");
             expectBack("settings", "stale-computer", "account", "");
             for (int index = 1; index < branch.length; index++) {
                 String sheet = branch[index];

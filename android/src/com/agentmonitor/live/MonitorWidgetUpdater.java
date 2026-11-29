@@ -90,26 +90,21 @@ public final class MonitorWidgetUpdater {
         }
     }
 
-    public static synchronized void cacheWorkbench(Context context, JSONObject workbench, String expectedToken) {
+    public static void cacheWorkbench(Context context, JSONObject workbench, String expectedToken) {
         if (context == null || workbench == null || expectedToken == null || expectedToken.isEmpty()) return;
-        Context app = context.getApplicationContext();
-        String activeToken = connectedToken(app);
-        if (activeToken.isEmpty() || !activeToken.equals(expectedToken)) return;
-        String account = sha256(activeToken);
-        reconcileAccountCache(app, account);
-        long now = System.currentTimeMillis();
-        cachePrefs(app).edit()
-                .putString("account", account)
-                .putString("workbench", workbench.toString())
-                .putLong("workbench_at", now)
-                .putLong("updated_at", now)
-                .apply();
-        refreshAll(app);
+        final Context app = context.getApplicationContext();
+        final String serialized = workbench.toString();
+        REFRESH_EXECUTOR.execute(() -> writeCachedPayload(app, "workbench", "workbench_at", serialized, expectedToken));
     }
 
-    public static synchronized void cacheUsage(Context context, JSONObject usage, String expectedToken) {
+    public static void cacheUsage(Context context, JSONObject usage, String expectedToken) {
         if (context == null || usage == null || expectedToken == null || expectedToken.isEmpty()) return;
-        Context app = context.getApplicationContext();
+        final Context app = context.getApplicationContext();
+        final String serialized = usage.toString();
+        REFRESH_EXECUTOR.execute(() -> writeCachedPayload(app, "usage", "usage_at", serialized, expectedToken));
+    }
+
+    private static synchronized void writeCachedPayload(Context app, String key, String timeKey, String serialized, String expectedToken) {
         String activeToken = connectedToken(app);
         if (activeToken.isEmpty() || !activeToken.equals(expectedToken)) return;
         String account = sha256(activeToken);
@@ -117,11 +112,11 @@ public final class MonitorWidgetUpdater {
         long now = System.currentTimeMillis();
         cachePrefs(app).edit()
                 .putString("account", account)
-                .putString("usage", usage.toString())
-                .putLong("usage_at", now)
+                .putString(key, serialized)
+                .putLong(timeKey, now)
                 .putLong("updated_at", now)
                 .apply();
-        refreshAll(app);
+        if (hasAnyInstances(app)) refreshAll(app);
     }
 
     public static boolean hasAnyInstances(Context context) {

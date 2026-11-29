@@ -15,7 +15,8 @@ public final class NativeWorkbenchPolicy {
             case "account": case "profile": case "sync": case "sessions": return PageRead.ACCOUNT;
             // Browsing local settings or local sync diagnostics must not broaden request scope.
             case "sync-diagnostics":
-            case "settings": case "settings-appearance": case "settings-notifications":
+            case "settings": case "settings-appearance": case "settings-background":
+            case "settings-live": case "settings-notifications":
             case "settings-support": case "settings-security": return PageRead.NONE;
             // Pairing has its own explicit create/details requests, not account data.
             default: return PageRead.NONE;

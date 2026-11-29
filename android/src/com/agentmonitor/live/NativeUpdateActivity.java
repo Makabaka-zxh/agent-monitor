@@ -70,13 +70,20 @@ public final class NativeUpdateActivity extends Activity {
             }
         };
         root.setBackground(ui.background());
-        NativeSystemBars bars = NativeSystemBars.attach(getWindow(), root, ui.headerTopColor(), ui.bg);
+        NativeSystemBars bars = NativeSystemBars.attach(getWindow(), root, ui.headerTopColor(), ui.bg).setImmersive(true);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             bars.onInsets(insets);
+            int topInset, leftInset, rightInset, bottomInset;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-            } else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                topInset = safe.top; leftInset = safe.left; rightInset = safe.right; bottomInset = safe.bottom;
+            } else {
+                topInset = insets.getSystemWindowInsetTop(); leftInset = insets.getSystemWindowInsetLeft();
+                rightInset = insets.getSystemWindowInsetRight(); bottomInset = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(leftInset, 0, rightInset, 0);
+            pageHeader.setPadding(ui.dp(6), topInset + ui.dp(6), ui.dp(18), ui.dp(4));
+            content.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), bottomInset + ui.dp(24));
             return insets;
         });
         content = ui.column(); content.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(24)); scroll.addView(content);

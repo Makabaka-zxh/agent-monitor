@@ -17,6 +17,18 @@ public final class NativeAppearancePolicy {
             default: return "云白";
         }
     }
+    public static String glassStyle(String value) {
+        if ("subtle".equals(value) || "clear".equals(value)) return value;
+        return "balanced";
+    }
+    public static String[] glassStyles() { return new String[]{"subtle", "balanced", "clear"}; }
+    public static String glassStyleLabel(String style) {
+        switch (glassStyle(style)) {
+            case "subtle": return "柔和";
+            case "clear": return "通透";
+            default: return "标准";
+        }
+    }
     public static int background(String mode, boolean dark) {
         switch (mode(mode)) {
             case "sand": return dark ? 0xff171513 : 0xfff3efe7;

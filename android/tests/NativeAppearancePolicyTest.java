@@ -38,9 +38,21 @@ public final class NativeAppearancePolicyTest {
         check("settings-background".equals(NativeNavigationPolicy.safePage("settings-background")), "background page restores after appearance recreation");
         check("account".equals(NativeNavigationPolicy.tabForPage("settings-background", "")), "background stays in My branch");
         check("settings-appearance".equals(NativeNavigationPolicy.backTarget("settings-background", "").page), "third level returns to appearance");
+        check("account".equals(NativeNavigationPolicy.backTarget("settings-appearance", "").page), "appearance returns directly to account");
+        check("account".equals(NativeNavigationPolicy.backTarget("settings-live", "").page), "live settings returns directly to account");
         check("应用背景".equals(NativeNavigationPolicy.settingsTitle("settings-background")), "background page has distinct title");
+        check("外观与显示".equals(NativeNavigationPolicy.settingsTitle("settings-appearance")), "appearance page has distinct title");
+        check("实况通知".equals(NativeNavigationPolicy.settingsTitle("settings-live")), "live page has distinct title");
         check(NativeNavigationPolicy.settingsSheetParent("background").equals("settings-notifications"), "existing background execution help unchanged");
+        check(NativeNavigationPolicy.settingsSheetParent("display").equals("settings-live"), "live presentation sheet belongs to settings-live");
+        check(NativeNavigationPolicy.settingsSheetParent("privacy").equals("settings-live"), "lockscreen privacy sheet belongs to settings-live");
         check(NativeNavigationPolicy.settingsSheetParent("bing").isEmpty(), "background selection does not authorize settings sheets");
+        check("balanced".equals(NativeAppearancePolicy.glassStyle(null)), "null glass style defaults to balanced");
+        check("balanced".equals(NativeAppearancePolicy.glassStyle("invalid")), "invalid glass style defaults to balanced");
+        for (String style : NativeAppearancePolicy.glassStyles()) {
+            check(style.equals(NativeAppearancePolicy.glassStyle(style)), "known glass style round-trips");
+            check(!NativeAppearancePolicy.glassStyleLabel(style).isEmpty(), "glass style has label");
+        }
         System.out.println("NativeAppearancePolicyTest: " + checks + " checks passed");
     }
 }

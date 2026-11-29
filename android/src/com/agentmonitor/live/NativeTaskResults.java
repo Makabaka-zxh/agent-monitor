@@ -121,7 +121,7 @@ public final class NativeTaskResults {
         attentionView = interactive ? controls.view : ui.column();
 
         LinearLayout resultCard = ui.card();
-        resultCard.setBackground(ui.specularCard(ui.surface, 20, 0, false));
+        resultCard.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
         resultCard.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
 
         LinearLayout title = ui.row();

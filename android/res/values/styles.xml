@@ -1,8 +1,8 @@
 <resources>
   <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-    <item name="android:fontFamily">sans</item><item name="android:colorAccent">#356555</item>
-    <item name="android:windowLightStatusBar">true</item><item name="android:statusBarColor">#F3F4F3</item>
-    <item name="android:navigationBarColor">#F3F4F3</item><item name="android:windowLightNavigationBar">true</item>
-    <item name="android:windowActionModeOverlay">true</item><item name="android:windowBackground">#F3F4F3</item>
+    <item name="android:fontFamily">sans</item><item name="android:colorAccent">#2D4B6B</item>
+    <item name="android:windowLightStatusBar">true</item><item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item><item name="android:windowLightNavigationBar">true</item>
+    <item name="android:windowActionModeOverlay">true</item><item name="android:windowBackground">#F2F3F7</item>
   </style>
 </resources>

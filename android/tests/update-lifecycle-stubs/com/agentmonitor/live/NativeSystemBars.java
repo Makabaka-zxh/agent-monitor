@@ -6,6 +6,9 @@ final class NativeSystemBars {
     static NativeSystemBars attach(Window window,View root,int topColor,int bottomColor) {
         return new NativeSystemBars();
     }
+    NativeSystemBars setImmersive(boolean immersive) {
+        return this;
+    }
     void onInsets(WindowInsets insets) {
     }
 }

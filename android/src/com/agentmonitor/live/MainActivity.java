@@ -64,6 +64,7 @@ public final class MainActivity extends Activity {
     private NativeUi ui;
     private NativeSystemBars systemBars;
     private NativeBingWallpaper bingWallpaper;
+    private static NativeBingWallpaper.Result cachedBingResult;
     private NativeBingWallpaper.Result wallpaperResult;
     private NativeAppearancePage appearancePage;
     private final LiveActivitySettings liveSettings = new LiveActivitySettings(this, view -> { if (ui != null) ui.applyFont(view); });
@@ -72,6 +73,7 @@ public final class MainActivity extends Activity {
     private NativeGlassNavigation bottomBar;
     private View fixedBottomAction;
     private int listBaseBottomPadding;
+    private int statusInsetTop, navInsetBottom;
     private boolean imeVisible;
     private boolean overlayHeader;
     private boolean integratedHeader;
@@ -80,6 +82,7 @@ public final class MainActivity extends Activity {
     private float compactTitleAlpha;
     private float expandedTitleAlpha;
     private int expandedRootOpening;
+    private long workspaceEnteredElapsed;
     private String renderedPage = "", currentSettingsSheet = "", pendingSettingsSheet = "";
     private Dialog settingsSheetDialog;
     private View pageRule;
@@ -102,8 +105,7 @@ public final class MainActivity extends Activity {
     private TextView taskSearchSummary;
     private TextView expandedRootTitle, taskSearchAffordanceLabel;
     private View taskSearchAffordance, heroSearchButton;
-    private LinearLayout taskHeroCard, expandedRootActions, expandedRootRow;
-    private TextView telemetryCallsign;
+    private LinearLayout taskHeroCard, expandedRootActions;
     private String taskHeroStyleKey = "";
     private TextView[] taskSourcePills;
     private TextView taskHeadingTitle;
@@ -195,21 +197,42 @@ public final class MainActivity extends Activity {
             workbenchHeaderScroll = saved.getInt("workbench_header_scroll", 0);
             taskInfoExpanded = saved.getBoolean("task_info_expanded", false);
         }
-        root = ui.column(); root.setBackground(ui.background());
+        root = ui.column();
+        if ("bing".equals(ui.backgroundMode) && cachedBingResult != null && cachedBingResult.bitmap != null && !cachedBingResult.bitmap.isRecycled()) {
+            wallpaperResult = cachedBingResult;
+            ui.setWallpaperBitmap(cachedBingResult.bitmap);
+            root.setBackground(new NativeAppBackground(ui.bg, ui.dark, cachedBingResult.bitmap));
+        } else {
+            root.setBackground(ui.background());
+        }
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(ui.bg));
-        systemBars = NativeSystemBars.attach(getWindow(), root, ui.headerTopColor(), ui.bg);
+        systemBars = NativeSystemBars.attach(getWindow(), root, ui.bg, ui.bg).setImmersive(true);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             systemBars.onInsets(insets);
+            int leftInset, rightInset, imeBottom;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 imeVisible = insets.isVisible(WindowInsets.Type.ime());
-                int safeBottom = Math.max(bars.bottom, insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom);
-                view.setPadding(bars.left, bars.top, bars.right, Math.max(safeBottom, insets.getInsets(WindowInsets.Type.ime()).bottom));
+                imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                statusInsetTop = bars.top;
+                navInsetBottom = Math.max(bars.bottom, insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom);
+                leftInset = bars.left;
+                rightInset = bars.right;
             } else {
-                imeVisible = insets.getSystemWindowInsetBottom() > ui.dp(160);
-                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                statusInsetTop = insets.getSystemWindowInsetTop();
+                imeBottom = insets.getSystemWindowInsetBottom();
+                imeVisible = imeBottom > ui.dp(160);
+                navInsetBottom = imeVisible ? insets.getStableInsetBottom() : imeBottom;
+                leftInset = insets.getSystemWindowInsetLeft();
+                rightInset = insets.getSystemWindowInsetRight();
             }
+            view.setPadding(leftInset, 0, rightInset, imeVisible ? imeBottom : 0);
+            if (pageHeader != null) {
+                pageHeader.setPadding(0, statusInsetTop, 0, 0);
+            }
+            expandedRootOpening = -1;
             updateNavigationInsets();
+            if (stage != null) stage.requestLayout();
             return insets;
         });
         pageHeader = ui.column();
@@ -272,6 +295,7 @@ public final class MainActivity extends Activity {
     private boolean accountPage() { return NativeWorkbenchPolicy.pageRead(page) == NativeWorkbenchPolicy.PageRead.ACCOUNT; }
     private void loadCurrentPage() {
         if (!workspacePage()) handler.removeCallbacks(refreshWorkspace);
+        else workspaceEnteredElapsed = SystemClock.elapsedRealtime();
         NativeWorkbenchPolicy.loadPage(page, visible, !loadedToken.isEmpty(), this::scheduleSnapshot, () -> {
             if (!usageBusy) { nextUsage = 0; fetchUsage(); }
         }, this::fetchAccount);
@@ -454,7 +478,6 @@ public final class MainActivity extends Activity {
         usageSummary = value; usageFailed = false;
         MonitorWidgetUpdater.cacheUsage(this, value, loadedToken);
         if (nativeUsage != null) nativeUsage.update(usageSummary, usageBusy, false);
-        updateTelemetryCockpit();
     }
     private void fetchUsage() {
         if (!visible || !page.equals("usage") || loadedToken.isEmpty() || usageBusy || SystemClock.elapsedRealtime() < apiCooldownUntil) return;
@@ -469,8 +492,11 @@ public final class MainActivity extends Activity {
     }
     private void navigate(String destination, String id) {
         pendingTaskSearchFocus = null; pendingSettingsSheet = "";
-        savePosition(); captureDraft(); if (destination.equals("task")) taskReturnDevice = page.equals("device") ? selectedId : "";
+        savePosition(); captureDraft();
+        if (destination.equals("task")) taskReturnDevice = page.equals("device") ? selectedId : "";
+        else if (destination.equals("pairing")) taskReturnDevice = page.equals("devices") ? "devices" : "";
         page = safePage(destination); selectedId = id == null ? "" : id; pageEpoch++; actionRevision++; cancelDuration(); clearNotificationRequest();
+        if (workspacePage()) workspaceEnteredElapsed = SystemClock.elapsedRealtime();
         showPage(true); loadCurrentPage();
     }
     private void savePosition() {
@@ -515,10 +541,9 @@ public final class MainActivity extends Activity {
         cancelSearchAnimation();
         if (taskSearchPanel != null) pageHeader.removeView(taskSearchPanel);
         taskSearchInput = null; taskSearchClear = null; taskSearchSummary = null; taskSearchPanel = null; taskSearchToggle = null;
-        expandedRootTitle = null; expandedRootOpening = 0; taskSearchAffordance = null; taskSearchAffordanceLabel = null; heroSearchButton = null;
-        telemetryCallsign = null;
+        expandedRootTitle = null; expandedRootOpening = -1; taskSearchAffordance = null; taskSearchAffordanceLabel = null; heroSearchButton = null;
         taskSourcePills = null;
-        taskHeroCard = null; taskHeroStyleKey = ""; expandedRootActions = null; expandedRootRow = null;
+        taskHeroCard = null; taskHeroStyleKey = ""; expandedRootActions = null;
         UsageAlerts.dismissSettings(this); liveSettings.dismiss(); currentSettingsSheet = ""; settingsSheetDialog = null;
         if (helpDialog != null && (loadedToken.isEmpty() || !pageKey().equals(helpPage))) dismissHelp();
         dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissNewTaskSheet();
@@ -584,7 +609,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0, -2, 1);
         headingParams.gravity = Gravity.CENTER_VERTICAL; titleBar.addView(titleHeading, headingParams);
-        if (page.equals("tasks") || page.equals("devices") || page.equals("account") || page.equals("usage")) {
+        if (page.equals("tasks") || page.equals("devices") || page.equals("usage")) {
             titleActions = ui.headerActions();
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-2, -2);
             actionParams.gravity = Gravity.CENTER_VERTICAL; actionParams.leftMargin = ui.dp(12); titleBar.addView(titleActions, actionParams);
@@ -597,8 +622,6 @@ public final class MainActivity extends Activity {
                     addTitleAction(ui.headerIconButton("plus", "新建远程任务", () -> showNewTaskSheet("")));
                     taskSearchToggle = ui.headerIconButton("search", "展开搜索", () -> setTaskSearchExpanded(!taskSearchExpanded, true));
                     addTitleAction(taskSearchToggle); updateSearchToggle();
-                } else if (page.equals("account")) {
-                    addTitleAction(ui.headerIconButton("settings", "打开设置", () -> navigate("settings", "")));
                 }
             }
         } else if (page.equals("task")) {
@@ -611,7 +634,8 @@ public final class MainActivity extends Activity {
         switch (page) {
             case "tasks": buildTasks(); break; case "devices": buildDevices(); break; case "task": buildTask(); break; case "device": buildDevice(); break;
             case "account": buildAccount(); break;
-            case "settings": case "settings-appearance": case "settings-background": case "settings-notifications": case "settings-support": case "settings-security": buildSettings(); break;
+            case "settings": case "settings-appearance": case "settings-background": case "settings-live":
+            case "settings-notifications": case "settings-support": case "settings-security": buildSettings(); break;
             case "profile": buildProfile(); break; case "sync": buildSync(); break; case "sync-diagnostics": buildSyncDiagnostics(); break; case "sessions": buildSessions(); break; case "usage": buildUsage(); break;
             case "pairing": buildPairing(); break; case "pairing-confirm": buildPairingConfirm(); break; default: break;
         }
@@ -623,35 +647,14 @@ public final class MainActivity extends Activity {
     private boolean usesCollapsingTitle() { return page.equals("tasks") || page.equals("usage") || page.equals("account"); }
     private void addExpandedRootTitle(LinearLayout column) {
         setVerticalPadding(column, 0, column.getPaddingBottom());
-        LinearLayout hero = ui.column();
-        hero.setGravity(Gravity.CENTER);
         TextView heading = ui.heading(pageTitle(), 34);
         heading.setGravity(Gravity.CENTER);
-        heading.setPadding(ui.dp(24), 0, ui.dp(24), 0);
-        hero.addView(heading, wrap());
-        if (page.equals("tasks")) {
-            telemetryCallsign = ui.text("", 13.5f, false);
-            telemetryCallsign.setTextColor(ui.muted);
-            telemetryCallsign.setGravity(Gravity.CENTER);
-            telemetryCallsign.setSingleLine(true);
-            telemetryCallsign.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            telemetryCallsign.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(2));
-            telemetryCallsign.setClickable(true);
-            telemetryCallsign.setFocusable(true);
-            telemetryCallsign.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-            telemetryCallsign.setOnClickListener(v -> {
-                if (expandedRootRow != null && expandedRootRow.getAlpha() < 0.25f) return;
-                ui.tickHaptic(v);
-                if (NativeWorkbenchOverview.waitingCount(snapshot, stale()) > 0) showPendingTasksSheet();
-                else navigate("devices", "");
-            });
-            hero.addView(telemetryCallsign, wrap());
-            updateTelemetryCockpit();
-        }
+        heading.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        heading.setPadding(ui.dp(16), 0, ui.dp(16), 0);
         expandedRootActions = null;
-        expandedRootRow = hero;
         expandedRootTitle = heading;
-        column.addView(hero, wrap());
+        column.addView(heading, wrap());
+        updateExpandedRootSpacing(false);
         updateCollapsingTitle(0);
     }
     private View buildThumbIconAction(String iconName, String contentDesc, Runnable action) {
@@ -670,21 +673,17 @@ public final class MainActivity extends Activity {
     }
     private void updateExpandedRootSpacing(boolean pinned) {
         if (!integratedHeader || expandedRootTitle == null) return;
-        if (expandedRootRow != null) {
-            int nextVis = pinned ? View.GONE : View.VISIBLE;
-            if (expandedRootRow.getVisibility() != nextVis) expandedRootRow.setVisibility(nextVis);
-        }
+        int nextVis = pinned ? View.GONE : View.VISIBLE;
+        if (expandedRootTitle.getVisibility() != nextVis) expandedRootTitle.setVisibility(nextVis);
         if (pinned) return;
-        int extraToolbarPadding = 2 * ui.dp(8) - titleBar.getPaddingTop() - titleBar.getPaddingBottom();
-        int unpaintedClearance = extraToolbarPadding + titleBar.getMeasuredHeight() + pageRule.getLayoutParams().height;
-        int opening = Math.max(0, ui.dp(page.equals("tasks") ? 18 : 22) + unpaintedClearance);
-        if (expandedRootOpening == opening) return;
-        expandedRootOpening = opening;
-        int heroDp = page.equals("tasks") ? 124 : 118;
-        int textInsets = ui.dp(24) + ui.dp(24) + opening;
-        View target = expandedRootRow != null ? expandedRootRow : expandedRootTitle;
-        target.setMinimumHeight(ui.dp(heroDp) + opening);
-        setVerticalPadding(target, textInsets / 2, textInsets - textInsets / 2);
+        int topSafe = Math.max(statusInsetTop, ui.dp(24));
+        int viewingHeight = ui.dp(196);
+        int totalHeight = topSafe + viewingHeight;
+        if (expandedRootOpening == totalHeight) return;
+        expandedRootOpening = totalHeight;
+        expandedRootTitle.setMinHeight(totalHeight);
+        // Center the 34sp title precisely in the upper viewing window below the status bar (with 6dp optical lift).
+        setVerticalPadding(expandedRootTitle, topSafe, ui.dp(12));
     }
     private void updateListTitle(ListView target) {
         if (list != target || expandedRootTitle == null || target.getChildCount() == 0) return;
@@ -713,23 +712,21 @@ public final class MainActivity extends Activity {
     }
     private void updateCollapsingTitle(int offset) {
         if (expandedRootTitle == null || title == null) return;
-        View heroTarget = expandedRootRow != null ? expandedRootRow : expandedRootTitle;
-        int extent = heroTarget.getHeight() - expandedRootOpening;
-        if (extent <= 0) extent = heroTarget.getMinimumHeight() - expandedRootOpening;
-        float progress = Math.max(0f, Math.min(1f, offset / (float) Math.max(1, extent)));
+        int collapseSpan = ui.dp(136);
+        float progress = Math.max(0f, Math.min(1f, offset / (float) Math.max(1, collapseSpan)));
         boolean motion = ui.motionEnabled();
-        compactTitleAlpha = motion ? ramp(progress, .10f, .57f) : progress < .32f ? 0f : 1f;
+        compactTitleAlpha = motion ? ramp(progress, .12f, .62f) : progress < .35f ? 0f : 1f;
         expandedTitleAlpha = motion ? 1f - ramp(progress, .05f, .55f) : 1f - compactTitleAlpha;
         updateIntegratedHeader();
     }
     private boolean headerNeedsClearance() {
-        return (taskSearchPanel != null && taskSearchPanel.getVisibility() == View.VISIBLE)
-                || headerMeta.getVisibility() == View.VISIBLE;
+        return taskSearchPanel != null && taskSearchPanel.getVisibility() == View.VISIBLE;
     }
     private void updateHeaderSurface() {
         opaqueCompactHeader = ui.reducedTransparencyEnabled();
         compactHeaderSurface = ui.compactHeaderMaterial(opaqueCompactHeader);
         pageHeader.setBackground(compactHeaderSurface);
+        pageHeader.setPadding(0, statusInsetTop, 0, 0);
         if (integratedHeader) updateIntegratedHeader();
         systemBars.setColors(integratedHeader ? ui.bg : ui.headerTopColor(), ui.bg);
     }
@@ -756,9 +753,6 @@ public final class MainActivity extends Activity {
             expandedRootTitle.setImportantForAccessibility(compactOwnsHeading ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             expandedRootTitle.setAlpha(expandedTitleAlpha);
         }
-        if (expandedRootRow != null) {
-            expandedRootRow.setAlpha(expandedTitleAlpha);
-        }
         if (expandedRootActions != null) {
             expandedRootActions.setAlpha(expandedTitleAlpha);
             expandedRootActions.setVisibility(compactOwnsControls ? View.INVISIBLE : View.VISIBLE);
@@ -773,7 +767,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
         params.gravity = Gravity.CENTER_VERTICAL; (titleActions == null ? titleBar : titleActions).addView(action, params);
     }
-    private String pageTitle() { String settings = NativeNavigationPolicy.settingsTitle(page); if (!settings.isEmpty()) return settings; switch (page) { case "tasks": return "工作台"; case "devices": return "我的电脑"; case "account": return "我的"; case "profile": return "个人资料"; case "sync": return "个人同步"; case "sync-diagnostics": return "同步诊断"; case "sessions": return "登录设备"; case "usage": return "用量"; case "pairing": return "添加电脑"; case "pairing-confirm": return "确认电脑"; case "device": return "电脑详情"; default: return "任务详情"; } }
+    private String pageTitle() { String settings = NativeNavigationPolicy.settingsTitle(page); if (!settings.isEmpty()) return settings; switch (page) { case "tasks": return "工作台"; case "devices": return "我的电脑"; case "account": return "我的"; case "profile": return "个人资料"; case "sync": return "结果同步"; case "sync-diagnostics": return "同步链路诊断"; case "sessions": return "登录设备"; case "usage": return "用量"; case "pairing": return "添加电脑"; case "pairing-confirm": return "确认电脑"; case "device": return "电脑详情"; default: return "任务详情"; } }
     private void buildNavigation() {
         bottomBar.setSelected(NativeNavigationPolicy.tabForPage(page, taskReturnDevice), true);
         updateNavigationInsets();
@@ -781,7 +775,11 @@ public final class MainActivity extends Activity {
     private boolean hidesBottomNavigation() {
         return "task".equals(page) && fixedBottomAction != null;
     }
-    private int navigationClearance() { return loadedToken.isEmpty() || imeVisible || hidesBottomNavigation() ? 0 : ui.dp(96); }
+    private int navigationClearance() {
+        if (loadedToken.isEmpty() || imeVisible) return 0;
+        int bottomSafe = navInsetBottom;
+        return hidesBottomNavigation() ? bottomSafe : (bottomSafe + ui.dp(92));
+    }
     private void updateNavigationInsets() {
         if (bottomBar == null) return;
         boolean show = !loadedToken.isEmpty() && !imeVisible && !hidesBottomNavigation();
@@ -789,12 +787,21 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bottomBar.getLayoutParams();
         int available = stage.getWidth() > 0 ? stage.getWidth() : getResources().getDisplayMetrics().widthPixels;
         int width = Math.min(ui.dp(320), Math.max(ui.dp(168), available - ui.dp(48)));
-        if (params.width != width) { params.width = width; bottomBar.setLayoutParams(params); }
+        int bottomMargin = (imeVisible ? 0 : navInsetBottom) + ui.dp(8);
+        if (params.width != width || params.bottomMargin != bottomMargin) {
+            params.width = width;
+            params.bottomMargin = bottomMargin;
+            bottomBar.setLayoutParams(params);
+        }
     }
     private void updateContentPadding(int top) {
         int clearance = navigationClearance();
-        if (scroll != null) setVerticalPadding(scroll, top, fixedBottomAction != null ? ui.dp(16) : clearance);
-        if (fixedBottomAction != null) setVerticalPadding(fixedBottomAction, fixedBottomAction.getPaddingTop(), "task".equals(page) ? 0 : (ui.dp(8) + clearance));
+        int bottomSafe = imeVisible ? 0 : navInsetBottom;
+        if (scroll != null) setVerticalPadding(scroll, top, fixedBottomAction != null ? ui.dp(16) : (clearance + ui.dp(12)));
+        if (fixedBottomAction != null) {
+            int actionBottom = "task".equals(page) ? Math.max(ui.dp(10), bottomSafe + ui.dp(4)) : (ui.dp(8) + clearance);
+            setVerticalPadding(fixedBottomAction, fixedBottomAction.getPaddingTop(), actionBottom);
+        }
         if (list != null) setVerticalPadding(list, top, listBaseBottomPadding + (fixedBottomAction == null ? clearance : 0));
     }
     private static void setVerticalPadding(View view, int top, int bottom) {
@@ -804,7 +811,7 @@ public final class MainActivity extends Activity {
     }
     private LinearLayout content() {
         ScrollView view = new ScrollView(this); view.setFillViewport(false); view.setClipToPadding(false); view.setVerticalScrollBarEnabled(false);
-        LinearLayout column = ui.column(); column.setPadding(ui.dp(20), ui.dp(overlayHeader && usesCollapsingTitle() ? 4 : overlayHeader ? 10 : 16), ui.dp(20), ui.dp(28)); view.addView(column); body.addView(view, new FrameLayout.LayoutParams(-1, -1)); scroll = view; pageColumn = column;
+        LinearLayout column = ui.column(); column.setPadding(ui.dp(16), ui.dp(overlayHeader && usesCollapsingTitle() ? 0 : overlayHeader ? 10 : 16), ui.dp(16), ui.dp(24)); view.addView(column, new FrameLayout.LayoutParams(-1, -2)); body.addView(view, new FrameLayout.LayoutParams(-1, -1)); scroll = view; pageColumn = column;
         if (overlayHeader && usesCollapsingTitle()) {
             addExpandedRootTitle(column);
             view.setOnScrollChangeListener((v, x, y, oldX, oldY) -> { if (scroll == view) updateCollapsingTitle(y); });
@@ -977,65 +984,6 @@ public final class MainActivity extends Activity {
         if ("codex".equals(key)) return "Codex";
         if ("antigravity".equals(key)) return "Antigravity";
         return "全部";
-    }
-    private void updateTelemetryCockpit() {
-        if (telemetryCallsign == null || !page.equals("tasks")) return;
-        boolean isStale = stale();
-        JSONArray comps = devices();
-        int onlineCount = 0;
-        Map<String, JSONObject> onlineDevices = new HashMap<>();
-        for (int i = 0; i < comps.length(); i++) {
-            JSONObject c = comps.optJSONObject(i);
-            if (c != null && c.optBoolean("online")) {
-                onlineCount++;
-                onlineDevices.put(c.optString("id"), c);
-            }
-        }
-        int runningCount = 0, waitingCount = 0, errorCount = 0;
-        if (!isStale && snapshot != null) {
-            JSONArray allTasks = tasks();
-            for (int i = 0; i < allTasks.length(); i++) {
-                JSONObject t = allTasks.optJSONObject(i);
-                if (t == null || t.optBoolean("archived")) continue;
-                JSONObject dev = onlineDevices.get(t.optString("device_id"));
-                if (dev == null) continue;
-                String code = NativePages.status(t, dev, false);
-                if ("waiting".equals(code)) waitingCount++;
-                else if ("running".equals(code)) runningCount++;
-                else if ("error".equals(code)) errorCount++;
-            }
-        }
-
-        String callsignText;
-        int callsignColor = ui.muted;
-        boolean emphasize = false;
-        if (snapshot == null) {
-            callsignText = failed ? "连接暂不可用 · 点按查看" : "正在连接工作台…";
-            if (failed) { callsignColor = ui.gateAmber; emphasize = true; }
-        } else if (isStale) {
-            callsignText = "连接中断 · 显示上次记录";
-        } else if (waitingCount > 0) {
-            callsignText = waitingCount + " 项待你处理 · 点按查看";
-            callsignColor = ui.gateAmber;
-            emphasize = true;
-        } else if (runningCount > 0) {
-            callsignText = onlineCount + " 台电脑在线 · " + runningCount + " 项执行中";
-        } else if (errorCount > 0) {
-            callsignText = onlineCount + " 台电脑在线 · " + errorCount + " 项需留意";
-            callsignColor = ui.errCoral;
-            emphasize = true;
-        } else if (onlineCount > 0) {
-            callsignText = onlineCount + " 台电脑在线";
-        } else {
-            callsignText = "暂无在线电脑 · 点按配对";
-        }
-
-        if (!android.text.TextUtils.equals(telemetryCallsign.getText(), callsignText)) {
-            telemetryCallsign.setText(callsignText);
-        }
-        telemetryCallsign.setTextColor(callsignColor);
-        telemetryCallsign.setTypeface(emphasize ? ui.medium : ui.regular);
-        telemetryCallsign.setContentDescription(callsignText);
     }
     private void addTaskSearchAffordance(LinearLayout filters) {
         LinearLayout action = ui.row();
@@ -1979,7 +1927,6 @@ public final class MainActivity extends Activity {
                 bindDevPreviewSection(devicePreviewSection, false, null, device);
             }
         }
-        if (page.equals("tasks")) updateTelemetryCockpit();
         if (taskPendingEntry != null) {
             int waitingCount = NativeWorkbenchOverview.waitingCount(snapshot, stale());
             if (waitingCount > 0) {
@@ -2042,8 +1989,10 @@ public final class MainActivity extends Activity {
     }
     private void updateConnection() {
         if (connection == null) return;
-        boolean coolingDown = SystemClock.elapsedRealtime() < apiCooldownUntil;
-        String message = NativeScreenPolicy.connectionMessage(stale(), failed, snapshotBusy, coolingDown);
+        long now = SystemClock.elapsedRealtime();
+        boolean coolingDown = now < apiCooldownUntil;
+        boolean recentlyEntered = workspaceEnteredElapsed > 0 && (now - workspaceEnteredElapsed) < 5000L && !failed;
+        String message = recentlyEntered ? "" : NativeScreenPolicy.connectionMessage(stale(), failed, snapshotBusy, coolingDown);
         boolean show = !loadedToken.isEmpty() && workspacePage() && snapshot != null && !message.isEmpty();
         connection.setVisibility(show ? View.VISIBLE : View.GONE);
         int warningVisibility = show ? View.VISIBLE : View.GONE;
@@ -2150,22 +2099,21 @@ public final class MainActivity extends Activity {
         addAccountSection(column, "设备与同步", menuGroup(
                 modernMenuRowWithValueView("monitor", ui.text, "我的电脑", "", accountDevicesValue, () -> navigate("devices", "")),
                 modernMenuRow("scan", ui.text, "添加电脑", "", "", () -> navigate("pairing", "")),
-                modernMenuRowWithValueView("cloud", ui.text, "个人同步", "", accountSyncValue, () -> navigate("sync", "")),
+                modernMenuRowWithValueView("cloud", ui.text, "结果同步", "", accountSyncValue, () -> navigate("sync", "")),
                 modernMenuRowWithValueView("shield", ui.text, "登录设备", "", accountSessionsValue, () -> navigate("sessions", ""))));
 
-        String diagLatency = syncDiagnosticsSample != null && syncDiagnosticsSample.lastRefreshMs >= 0
-                ? NativeSyncDiagnostics.formatDuration(syncDiagnosticsSample.lastRefreshMs).replaceAll("\\s*\\([^)]*\\)$", "") : "";
-        addAccountSection(column, "设置与支持", menuGroup(
-                modernMenuRow("palette", ui.text, "显示与隐私", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
-                modernMenuRow("bell", ui.text, "通知与提醒", "", "", () -> navigate("settings-notifications", "")),
-                modernMenuRow("bolt", ui.text, "同步诊断", "", diagLatency, () -> navigate("sync-diagnostics", "")),
-                modernMenuRow("link", ui.text, "连接与适配", "", "", () -> navigate("settings-support", "")),
-                modernMenuRow("refresh", ui.text, "应用更新", "", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))));
+        String appearanceSummary = (ui.liquidGlass ? "液态玻璃 · " : "") + NativeAppearancePolicy.label(ui.backgroundMode);
+        String liveSummary = !TrackingService.trackedId.isEmpty() ? "追踪中" : "";
+        addAccountSection(column, "应用设置", menuGroup(
+                modernMenuRow("palette", ui.text, "外观与显示", "", appearanceSummary, () -> navigate("settings-appearance", "")),
+                modernMenuRow("bell", ui.text, "实况通知", "", liveSummary, () -> navigate("settings-live", "")),
+                modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
+                modernMenuRow("link", ui.text, "服务与关于", "", installedVersionLabel(), () -> navigate("settings-support", ""))));
 
         LinearLayout.LayoutParams secLp = wrap();
         secLp.topMargin = ui.dp(16);
         column.addView(menuGroup(
-                modernMenuRow("logout", ui.errCoral, "账号与安全", "", "", () -> navigate("settings-security", ""))), secLp);
+                modernMenuRow("logout", ui.errCoral, "退出当前手机", "", "", () -> confirm("退出 Monitor？", "这台手机会断开账号连接，并结束当前实况\n电脑上的任务不受影响", "退出", this::logout))), secLp);
 
         updateAccountHeader();
     }
@@ -2183,12 +2131,20 @@ public final class MainActivity extends Activity {
     private void addAccountSection(LinearLayout column, String label, View group) {
         TextView heading = ui.text(label, 13, false);
         heading.setTypeface(ui.medium);
-        heading.setTextColor(ui.muted);
+        styleWallpaperCaption(heading);
         heading.setPaddingRelative(ui.dp(16), 0, ui.dp(16), 0);
         LinearLayout.LayoutParams section = wrap();
         section.topMargin = ui.dp(18); section.bottomMargin = ui.dp(8);
         column.addView(heading, section);
         column.addView(group, wrap());
+    }
+    private void styleWallpaperCaption(TextView view) {
+        if ("bing".equals(ui.backgroundMode)) {
+            view.setTextColor(ui.dark ? 0xFFE6ECF4 : 0xFF1F2833);
+            view.setShadowLayer(ui.dp(5), 0, ui.dp(1), ui.dark ? 0xCC000000 : 0xB0FFFFFF);
+        } else {
+            view.setTextColor(ui.muted);
+        }
     }
     private View modernMenuRow(String icon, int tint, String label, String subtitle, String rightValue, Runnable action) {
         TextView valueView = rightValue == null || rightValue.isEmpty() ? null : ui.tabular(rightValue, 14f, false);
@@ -2318,54 +2274,181 @@ public final class MainActivity extends Activity {
                 if (wallpaperResult != null) appearancePage.show(wallpaperResult);
                 break;
             case "settings-appearance":
-                settingsSection(column, "应用外观");
-                column.addView(menuGroup(modernMenuRow("palette", ui.text, "应用背景", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-background", ""))), wrap());
+                settingsSection(column, "卡片材质");
+                column.addView(buildLiquidGlassControlCard(), wrap());
                 column.addView(ui.space(20));
-                settingsSection(column, "实况展示");
-                column.addView(menuGroup(
-                        modernMenuRow("bell", ui.text, "显示内容与样式", "", "", () -> showSettingsSheet("display")),
-                        modernMenuRow("shield", ui.text, "锁屏隐私", "", "", () -> showSettingsSheet("privacy"))), wrap());
-                if (Build.VERSION.SDK_INT >= 36) {
+                settingsSection(column, "画布与壁纸");
+                column.addView(menuGroup(modernMenuRow("palette", ui.text, "应用背景", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-background", ""))), wrap());
+                settingsNote(column, "开启后全部页面卡片切换为通透流光材质，可随时关闭恢复纯色卡片");
+                break;
+            case "settings-live":
+                if (!TrackingService.trackedId.isEmpty()) {
+                    settingsSection(column, "当前追踪");
+                    column.addView(menuGroup(modernMenuRow("close", ui.errCoral, "停止实况通知跟踪", "", "", () -> {
+                        TrackingService.requestStop(this, TrackingService.generation);
+                        savePosition(); showPage(false);
+                    })), wrap());
                     column.addView(ui.space(20));
-                    column.addView(menuGroup(modernMenuRow("settings", ui.text, "系统实况设置", "", "", () -> liveSettings.openPromotionSettings())), wrap());
                 }
-                settingsNote(column, "显示内容与锁屏隐私分别独立保存，切换背景不会重置你的偏好");
+                settingsSection(column, "实况展示与隐私");
+                column.addView(menuGroup(
+                        modernMenuRow("bell", ui.text, "实况内容与样式", "自定义通知栏与焦点实况展示信息", "", () -> showSettingsSheet("display")),
+                        modernMenuRow("shield", ui.text, "锁屏隐私保护", "控制锁屏界面是否隐藏任务具体内容", "", () -> showSettingsSheet("privacy"))), wrap());
+                column.addView(ui.space(20));
+                settingsSection(column, "通知通道与系统适配");
+                if (Build.VERSION.SDK_INT >= 36) {
+                    column.addView(menuGroup(
+                            modernMenuRow("settings", ui.text, "通知渠道与开关", "", "", () -> showSettingsSheet("notifications")),
+                            modernMenuRow("bolt", ui.text, "系统级实况权限", "", "", () -> liveSettings.openPromotionSettings()),
+                            modernMenuRow("devices", ui.text, "澎湃焦点通知与适配指南", "", "", () -> showSettingsSheet("system-help"))), wrap());
+                } else {
+                    column.addView(menuGroup(
+                            modernMenuRow("settings", ui.text, "通知渠道与开关", "", "", () -> showSettingsSheet("notifications")),
+                            modernMenuRow("devices", ui.text, "澎湃焦点通知与适配指南", "", "", () -> showSettingsSheet("system-help"))), wrap());
+                }
                 break;
             case "settings-notifications":
-                settingsSection(column, "通知与运行");
+                settingsSection(column, "额度与后台");
                 column.addView(menuGroup(
-                        modernMenuRow("bell", ui.text, "通知权限与实况", "", "", () -> showSettingsSheet("notifications")),
-                        modernMenuRow("bolt", ui.text, "后台运行", "", "", () -> showSettingsSheet("background"))), wrap());
-                column.addView(ui.space(20)); settingsSection(column, "额度与用量");
-                column.addView(menuGroup(modernMenuRow("usage", ui.text, "用量提醒", "", "", () -> showSettingsSheet("alerts"))), wrap());
+                        modernMenuRow("usage", ui.text, "官方额度提醒", "当官方额度接近耗尽时发送本地提醒", "", () -> showSettingsSheet("alerts")),
+                        modernMenuRow("bolt", ui.text, "后台运行与保活", "省电策略白名单与后台连接建议", "", () -> showSettingsSheet("background"))), wrap());
                 break;
-            case "settings-support":
-                settingsSection(column, "连接");
-                column.addView(menuGroup(modernMenuRow("link", ui.text, "服务器地址", "", "", this::showServerSettings)), wrap());
-                column.addView(ui.space(20)); settingsSection(column, "系统与版本");
+            case "settings-support": {
+                String diagLatency = syncDiagnosticsSample != null && syncDiagnosticsSample.lastRefreshMs >= 0
+                        ? NativeSyncDiagnostics.formatDuration(syncDiagnosticsSample.lastRefreshMs).replaceAll("\\s*\\([^)]*\\)$", "") : "";
+                settingsSection(column, "连接与诊断");
                 column.addView(menuGroup(
-                        modernMenuRow("devices", ui.text, "系统适配与帮助", "", "", () -> showSettingsSheet("system-help")),
-                        modernMenuRow("refresh", ui.text, "应用更新", "", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))), wrap());
+                        modernMenuRow("link", ui.text, "服务器地址", "", "", this::showServerSettings),
+                        modernMenuRow("bolt", ui.text, "同步链路诊断", "", diagLatency, () -> navigate("sync-diagnostics", ""))), wrap());
+                column.addView(ui.space(20));
+                settingsSection(column, "版本");
+                column.addView(menuGroup(
+                        modernMenuRow("refresh", ui.text, "检查应用更新", "", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))), wrap());
                 break;
+            }
             case "settings-security":
                 settingsSection(column, "当前手机");
                 column.addView(menuGroup(modernMenuRow("logout", ui.errCoral, "退出登录", "", "", () -> confirm("退出 Monitor？", "这台手机会断开账号连接，并结束当前实况\n电脑上的任务不受影响", "退出", this::logout))), wrap());
                 settingsNote(column, "退出仅断开当前手机连接，电脑上正在运行的任务与本地记录不受影响");
                 break;
             default:
-                settingsSection(column, "偏好设置");
+                settingsSection(column, "应用设置");
                 column.addView(menuGroup(
-                        modernMenuRow("palette", ui.text, "显示与隐私", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
-                        modernMenuRow("bell", ui.text, "通知与提醒", "", "", () -> navigate("settings-notifications", "")),
-                        modernMenuRow("link", ui.text, "连接与适配", "", installedVersionLabel(), () -> navigate("settings-support", "")),
-                        modernMenuRow("logout", ui.errCoral, "账号与安全", "", "", () -> navigate("settings-security", ""))), wrap());
-                String ver = installedVersionLabel();
-                if (!ver.isEmpty()) settingsNote(column, "Monitor · " + ver);
+                        modernMenuRow("palette", ui.text, "外观与显示", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
+                        modernMenuRow("bell", ui.text, "实况通知", "", "", () -> navigate("settings-live", "")),
+                        modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
+                        modernMenuRow("link", ui.text, "服务与关于", "", installedVersionLabel(), () -> navigate("settings-support", ""))), wrap());
                 break;
         }
     }
+    private View buildLiquidGlassControlCard() {
+        LinearLayout card = ui.column();
+        card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        card.setPadding(ui.dp(18), ui.dp(15), ui.dp(18), ui.dp(15));
+
+        LinearLayout toggleRow = ui.row();
+        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout words = ui.column();
+        TextView heading = ui.text("液态玻璃效果", 16f, true);
+        ui.applyControlSpacing(heading);
+        words.addView(heading, wrap());
+        TextView sub = ui.text("与底部导航栏一致的通透折射与流光边", 12.5f, false);
+        sub.setTextColor(ui.muted);
+        LinearLayout.LayoutParams subLp = wrap(); subLp.topMargin = ui.dp(3);
+        words.addView(sub, subLp);
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, -2, 1);
+        wLp.setMarginEnd(ui.dp(12));
+        toggleRow.addView(words, wLp);
+
+        Switch glassSwitch = new Switch(this);
+        glassSwitch.setShowText(false);
+        glassSwitch.setMinHeight(ui.dp(48));
+        glassSwitch.setContentDescription("液态玻璃效果");
+        glassSwitch.setChecked(ui.liquidGlass);
+        glassSwitch.setThumbTintList(new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{ui.accent, ui.muted}));
+        glassSwitch.setTrackTintList(new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{NativeUi.withAlpha(ui.accent, ui.dark ? 90 : 65), ui.line}));
+
+        final LinearLayout styleContainer = ui.column();
+        styleContainer.setVisibility(ui.liquidGlass ? View.VISIBLE : View.GONE);
+
+        View sep = new View(this);
+        sep.setBackgroundColor(ui.line);
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
+        sepLp.topMargin = ui.dp(14);
+        sepLp.bottomMargin = ui.dp(12);
+        styleContainer.addView(sep, sepLp);
+
+        TextView styleLabel = ui.text("玻璃通透度", 13.5f, false);
+        styleLabel.setTextColor(ui.muted);
+        styleContainer.addView(styleLabel, wrap());
+        styleContainer.addView(ui.space(8));
+
+        LinearLayout styleRow = ui.row();
+        styleRow.setBackground(ui.rounded(ui.soft, 14));
+        styleRow.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        final String[] styles = NativeAppearancePolicy.glassStyles();
+        final TextView[] styleButtons = new TextView[styles.length];
+        Runnable syncStyleButtons = () -> {
+            for (int i = 0; i < styles.length; i++) {
+                boolean active = styles[i].equals(ui.glassStyle);
+                TextView btn = styleButtons[i];
+                btn.setSelected(active);
+                btn.setTypeface(active ? ui.medium : ui.regular);
+                btn.setTextColor(active ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
+                btn.setBackground(ui.ripple(active ? ui.text : Color.TRANSPARENT, 10));
+            }
+        };
+        for (int i = 0; i < styles.length; i++) {
+            final String sKey = styles[i];
+            TextView btn = ui.text(NativeAppearancePolicy.glassStyleLabel(sKey), 13.5f, false);
+            btn.setGravity(Gravity.CENTER);
+            btn.setMinHeight(ui.dp(36));
+            btn.setClickable(true);
+            btn.setFocusable(true);
+            btn.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            btn.setOnClickListener(v -> {
+                if (sKey.equals(ui.glassStyle)) return;
+                ui.tickHaptic(v);
+                ui.glassStyle = sKey;
+                NativeAppearancePreferences.setGlassStyle(this, sKey);
+                syncStyleButtons.run();
+                invalidateAllCards(root);
+            });
+            styleButtons[i] = btn;
+            styleRow.addView(btn, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        syncStyleButtons.run();
+        styleContainer.addView(styleRow, wrap());
+
+        glassSwitch.setOnCheckedChangeListener((button, checked) -> {
+            ui.tickHaptic(button);
+            ui.liquidGlass = checked;
+            NativeAppearancePreferences.setLiquidGlass(this, checked);
+            styleContainer.setVisibility(checked ? View.VISIBLE : View.GONE);
+            invalidateAllCards(root);
+        });
+        toggleRow.addView(glassSwitch, new LinearLayout.LayoutParams(-2, -2));
+
+        card.addView(toggleRow, wrap());
+        card.addView(styleContainer, wrap());
+        return card;
+    }
+    private static void invalidateAllCards(View view) {
+        if (view == null) return;
+        if (view.getBackground() != null) view.getBackground().invalidateSelf();
+        view.invalidate();
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) invalidateAllCards(group.getChildAt(i));
+        }
+    }
     private void settingsNote(LinearLayout column, String value) {
-        TextView note = ui.body(value.trim(), 13); note.setTextColor(ui.muted);
+        TextView note = ui.body(value.trim(), 13);
+        styleWallpaperCaption(note);
         LinearLayout.LayoutParams params = wrap(); params.topMargin = ui.dp(14); params.leftMargin = ui.dp(4); params.rightMargin = ui.dp(4); column.addView(note, params);
     }
     private void refreshWallpaper() {
@@ -2373,8 +2456,11 @@ public final class MainActivity extends Activity {
         if (bingWallpaper == null) bingWallpaper = new NativeBingWallpaper(getApplicationContext());
         bingWallpaper.load(result -> {
             if (!visible || isFinishing() || isDestroyed() || !"bing".equals(ui.backgroundMode)) return;
+            cachedBingResult = result;
             wallpaperResult = result;
+            ui.setWallpaperBitmap(result.bitmap);
             root.setBackground(new NativeAppBackground(ui.bg, ui.dark, result.bitmap));
+            invalidateAllCards(root);
             if (bottomBar != null) bottomBar.refreshBackdrop();
             if (appearancePage != null) appearancePage.show(result);
         });
@@ -2403,8 +2489,10 @@ public final class MainActivity extends Activity {
         handler.post(() -> { if (visible && samePage(revision)) showSettingsSheet(key); });
     }
     private void settingsSection(LinearLayout column, String label) {
-        TextView heading = ui.text(label, 12, true); heading.setTextColor(ui.muted);
-        heading.setPadding(ui.dp(4), 0, 0, 0); column.addView(heading, wrap()); column.addView(ui.space(10));
+        TextView heading = ui.text(label, 13, false);
+        heading.setTypeface(ui.medium);
+        styleWallpaperCaption(heading);
+        heading.setPadding(ui.dp(14), 0, 0, 0); column.addView(heading, wrap()); column.addView(ui.space(8));
     }
     private ImageView avatar(String value, int size) {
         ImageView image = new ImageView(this); image.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(size), ui.dp(size))); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setBackground(ui.rounded(ui.soft, size / 2f)); image.setClipToOutline(true); image.setContentDescription("头像"); bindAvatar(image, value); return image;

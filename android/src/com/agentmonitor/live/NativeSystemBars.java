@@ -63,6 +63,28 @@ public final class NativeSystemBars {
         root.requestApplyInsets();
     }
 
+    /** Enable full immersive transparent system bars (no opaque top/bottom blocks), keeping icon contrast control. */
+    public NativeSystemBars setImmersive(boolean immersive) {
+        protection.immersive = immersive;
+        protection.invalidateSelf();
+        if (immersive && Build.VERSION.SDK_INT >= 28) {
+            try {
+                WindowManager.LayoutParams lp = window.getAttributes();
+                if (lp != null) {
+                    int desired = Build.VERSION.SDK_INT >= 30
+                            ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                            : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    if (lp.layoutInDisplayCutoutMode != desired) {
+                        lp.layoutInDisplayCutoutMode = desired;
+                        window.setAttributes(lp);
+                    }
+                }
+            } catch (Throwable ignored) { /* Synthetic test doubles may not implement getAttributes. */ }
+        }
+        applyAppearance();
+        return this;
+    }
+
     /** Supply the header/base surface colors, never a color sampled from a private image. */
     public void setColors(int statusColor, int navigationColor) {
         protection.statusColor = NativeSystemBarPolicy.opaque(statusColor);
@@ -131,8 +153,10 @@ public final class NativeSystemBars {
     private static final class Protection extends Drawable {
         final Paint paint = new Paint();
         int statusColor, navigationColor, top, left, right, bottom;
+        boolean immersive;
 
         @Override public void draw(Canvas canvas) {
+            if (immersive) return;
             int width = getBounds().width(), height = getBounds().height();
             paint.setColor(navigationColor);
             canvas.drawRect(0, 0, Math.min(left, width), height, paint);

@@ -15,7 +15,8 @@ public final class NativeNavigationPolicy {
         switch (page) {
             case "tasks": case "task": case "usage": case "account":
             case "devices": case "device": case "profile": case "sync": case "sync-diagnostics": case "sessions": case "settings":
-            case "settings-appearance": case "settings-background": case "settings-notifications": case "settings-support": case "settings-security":
+            case "settings-appearance": case "settings-background": case "settings-live":
+            case "settings-notifications": case "settings-support": case "settings-security":
             case "pairing": case "pairing-confirm": return page;
             default: return "tasks";
         }
@@ -84,11 +85,15 @@ public final class NativeNavigationPolicy {
             case "tasks": case "usage": case "account": return null;
             case "task": return validReturnDevice(taskReturnDevice)
                     ? new BackTarget("device", taskReturnDevice) : new BackTarget("tasks", "");
-            case "device": case "pairing": return new BackTarget("devices", "");
+            case "device": return new BackTarget("devices", "");
+            case "pairing": return "devices".equals(taskReturnDevice)
+                    ? new BackTarget("devices", "") : new BackTarget("account", "");
             case "pairing-confirm": return new BackTarget("pairing", "");
             case "settings-background": return new BackTarget("settings-appearance", "");
-            case "settings-appearance": case "settings-notifications": case "settings-support": case "settings-security":
-                return new BackTarget("settings", "");
+            case "sync-diagnostics": return new BackTarget("settings-support", "");
+            case "settings-appearance": case "settings-live": case "settings-notifications":
+            case "settings-support": case "settings-security": case "settings":
+                return new BackTarget("account", "");
             default: return new BackTarget("account", "");
         }
     }
@@ -97,9 +102,8 @@ public final class NativeNavigationPolicy {
     public static String settingsSheetParent(String sheet) {
         if (sheet == null) return "";
         switch (sheet) {
-            case "display": case "privacy": return "settings-appearance";
-            case "notifications": case "background": case "alerts": return "settings-notifications";
-            case "system-help": return "settings-support";
+            case "display": case "privacy": case "notifications": case "system-help": return "settings-live";
+            case "background": case "alerts": return "settings-notifications";
             default: return "";
         }
     }
@@ -115,10 +119,11 @@ public final class NativeNavigationPolicy {
         if (page == null) return "";
         switch (page) {
             case "settings": return "设置";
-            case "settings-appearance": return "显示与隐私";
+            case "settings-appearance": return "外观与显示";
             case "settings-background": return "应用背景";
-            case "settings-notifications": return "通知与提醒";
-            case "settings-support": return "连接与适配";
+            case "settings-live": return "实况通知";
+            case "settings-notifications": return "提醒与后台";
+            case "settings-support": return "服务与关于";
             case "settings-security": return "账号与安全";
             default: return "";
         }
@@ -127,11 +132,12 @@ public final class NativeNavigationPolicy {
     public static String settingsHelp(String page) {
         if (page == null) return "";
         switch (page) {
-            case "settings": return "按显示、通知、连接和账号分类管理\n选择分类后，再进入具体设置\n\n原有设置会保留，打开页面不会改变配置";
-            case "settings-appearance": return "应用背景管理纯色与每日壁纸\n显示内容管理实况预览与信息密度\n锁屏隐私单独管理是否公开任务详情";
-            case "settings-background": return "背景只影响 Monitor 内的显示\n\n选择 Bing 每日壁纸后，联网获取可用的当日图片\n离线时沿用缓存，图片署名可在此查看";
-            case "settings-notifications": return "分别管理通知权限、后台运行和用量提醒\n\n打开系统设置不会自动授予权限；提醒仍使用原有规则";
-            case "settings-support": return "查看当前设备的系统适配帮助，或管理服务器地址和应用更新\n\n切换服务器仍需确认，已有连接不会在浏览页面时改变";
+            case "settings": return "按外观、实况通知、提醒与后台、服务与关于分类管理\n选择分类后进入对应设置\n\n原有配置会自动保留";
+            case "settings-appearance": return "管理液态玻璃卡片开关、通透度调节与应用背景画布\n背景与卡片材质仅作用于 Monitor 应用内";
+            case "settings-background": return "背景只影响 Monitor 内的显示\n\n选择 Bing 每日壁纸后，联网获取当日高清风景\n离线时沿用缓存，图片署名可在此查看";
+            case "settings-live": return "集中管理实况通知样式、锁屏隐私保护、通知通道权限与系统焦点通知适配\n打开系统设置不会自动授予权限";
+            case "settings-notifications": return "分别管理官方额度提醒与后台运行保活建议\n提醒在本地按真实官方额度触发";
+            case "settings-support": return "管理个人服务器地址、查看三段同步链路耗时或检查应用更新\n切换服务器前会再次确认";
             case "settings-security": return "退出登录会断开当前手机并结束实况\n电脑上的任务不受影响\n\n退出前仍会要求确认";
             default: return "";
         }
