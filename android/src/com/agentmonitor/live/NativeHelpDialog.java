@@ -33,7 +33,7 @@ public final class NativeHelpDialog extends Dialog {
 
         LinearLayout content = ui.column();
         content.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(20));
-        content.setBackground(ui.bordered(ui.surface, 26));
+        content.setBackground(ui.specularCard(ui.surface, 28, 0, false));
 
         View dragHandle = new View(activity);
         dragHandle.setBackground(ui.rounded(ui.line, 2));

@@ -64,6 +64,18 @@ def test_config_requires_explicit_local_opt_in_and_strict_bounded_file(tmp_path,
     constructor.assert_not_called()
 
 
+def test_config_accepts_explicit_supported_version_and_rejects_unknown_version(tmp_path, monkeypatch):
+    constructor = MagicMock()
+    monkeypatch.setattr(usage_service, "ClaudeCliQuotaReader", constructor)
+    save_config(tmp_path, config(tmp_path, version="2.1.330"))
+    assert _claude_quota_reader(tmp_path, True) is constructor.return_value
+    constructor.assert_called_once_with(tmp_path / "claude.exe", "a" * 64, enabled=True, version="2.1.330")
+    constructor.reset_mock()
+    save_config(tmp_path, config(tmp_path, version="2.1.999"))
+    assert _claude_quota_reader(tmp_path, True) is None
+    constructor.assert_not_called()
+
+
 def test_disabled_service_starts_no_reader_or_executor(tmp_path, monkeypatch):
     save_config(tmp_path, config(tmp_path))
     constructor = MagicMock()

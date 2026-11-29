@@ -25,6 +25,7 @@ from .usage_statusline import decode, safe_path
 
 
 SUPPORTED_VERSION = "2.1.281"
+SUPPORTED_VERSIONS = frozenset({"2.1.220", "2.1.281", "2.1.330"})
 MIN_INTERVAL = 300
 MAX_BACKOFF = 3600
 TOTAL_TIMEOUT = 45
@@ -463,7 +464,7 @@ class ClaudeCliQuotaReader:
     def _pin(self, deadline):
         path = self.executable
         if (path is None or not path.is_absolute() or path.suffix.lower() != ".exe"
-                or self.version != SUPPORTED_VERSION
+                or self.version not in SUPPORTED_VERSIONS
                 or not re.fullmatch(r"[0-9a-f]{64}", self.expected_sha256)):
             return "invalid_pin", None
         if not safe_path(path):
@@ -513,7 +514,8 @@ class ClaudeCliQuotaReader:
         version = self._invoke(["--version"], deadline)
         if version.error:
             return ClaudeQuotaRead(version.error)
-        if version.returncode != 0 or version.stdout.strip() != b"2.1.281 (Claude Code)":
+        expected_banner = f"{self.version} (Claude Code)".encode("ascii")
+        if version.returncode != 0 or version.stdout.strip() != expected_banner:
             return ClaudeQuotaRead("version_mismatch")
         self.last_phase = "auth"
         auth = self._invoke([*SESSION_SAFETY_ARGS, "auth", "status", "--json"], deadline)

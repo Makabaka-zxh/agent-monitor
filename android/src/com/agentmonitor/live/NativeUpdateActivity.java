@@ -101,9 +101,23 @@ public final class NativeUpdateActivity extends Activity {
         if (content == null || ui == null) return;
         main.removeCallbacks(retryTick);
         content.removeAllViews(); progressView = null; retryView = null; networkButtons.clear();
-        LinearLayout current = ui.card(); current.addView(ui.text("Monitor", 26, true)); current.addView(ui.space(10));
-        current.addView(ui.text(installed == null ? "当前版本未知" : "当前版本 " + installed.name, 17)); content.addView(current, wrap());
-        content.addView(ui.space(20));
+        LinearLayout current = ui.card();
+        LinearLayout heroRow = ui.row();
+        heroRow.setGravity(Gravity.CENTER_VERTICAL);
+        heroRow.addView(ui.monitorBrand(46), new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)));
+        LinearLayout heroWords = ui.column();
+        heroWords.addView(ui.text("Monitor", 22, true), wrap());
+        TextView verLabel = ui.tabular(installed == null ? "当前版本未知" : "当前版本 v" + installed.name, 13.5f, false);
+        verLabel.setTypeface(ui.regular);
+        verLabel.setTextColor(ui.muted);
+        LinearLayout.LayoutParams vlLp = wrap(); vlLp.topMargin = ui.dp(4);
+        heroWords.addView(verLabel, vlLp);
+        LinearLayout.LayoutParams hwLp = new LinearLayout.LayoutParams(0, -2, 1);
+        hwLp.setMarginStart(ui.dp(14));
+        heroRow.addView(heroWords, hwLp);
+        current.addView(heroRow, wrap());
+        content.addView(current, wrap());
+        content.addView(ui.space(18));
         String heading = state == State.CHECKING ? "正在检查更新" : state == State.DOWNLOADING ? "正在下载更新"
                 : state == State.VERIFYING ? "正在校验安装包" : state == State.READY ? "可以安装了"
                 : state == State.CURRENT ? "已是最新版本" : state == State.INSTALLED ? "已包含这次更新" : state == State.AVAILABLE ? "发现新版本"

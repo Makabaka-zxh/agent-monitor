@@ -200,9 +200,19 @@ def _finalize_projects(sink: dict, *, limit: int = 24) -> tuple[list[dict], dict
     return projects, by_path
 
 
+_ACTIVE_STATE_DIR: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "_active_state_dir", default=None
+)
+
+
 def state_directory() -> Path:
     custom = os.environ.get("AGENT_MONITOR_STATE_DIR")
-    return Path(custom).expanduser() if custom else Path(__file__).resolve().parents[1] / "state"
+    if custom:
+        return Path(custom).expanduser()
+    scoped = _ACTIVE_STATE_DIR.get()
+    if scoped is not None:
+        return scoped
+    return Path(__file__).resolve().parents[1] / "state"
 
 
 def _json_lines(data: bytes) -> list[dict[str, Any]]:
@@ -681,7 +691,23 @@ def _claude_session(path: Path, *, include_output: bool = False,
     latest_prompt_id = ""
     turn_finished_assistant = False
     inferred_status = "unknown"
-    for record in (head + tail if gap else tail):
+    if gap:
+        for record in head:
+            if record.get("isSidechain") is True:
+                continue
+            session = _text(record.get("sessionId"), 160) or session
+            if isinstance(record.get("cwd"), str) and record["cwd"]:
+                raw_cwd = record["cwd"]
+                project = project_name(raw_cwd) or project
+            kind = record.get("type")
+            if kind == "custom-title":
+                title = _text(record.get("customTitle")) or title
+            elif kind == "ai-title" and not title:
+                title = _text(record.get("aiTitle"))
+            stamp = _timestamp(record.get("timestamp"))
+            if stamp and (latest is None or stamp > latest):
+                latest = stamp
+    for record in tail:
         if record.get("isSidechain") is True:
             continue
         session = _text(record.get("sessionId"), 160) or session
@@ -696,9 +722,8 @@ def _claude_session(path: Path, *, include_output: bool = False,
         stamp = _timestamp(record.get("timestamp"))
         if stamp and (latest is None or stamp > latest):
             latest = stamp
-        # Only an actual new user prompt invalidates a prior lifecycle hook.
-        # Metadata, assistant output and tool results can be flushed *after*
-        # Stop; the official hook protocol explicitly documents that lag.
+        # Only an actual new user prompt in the active tail window invalidates
+        # a prior lifecycle hook. Never use an old prompt from head across a gap.
         message = record.get("message")
         if kind == "user":
             turn_finished_assistant = False
@@ -940,6 +965,7 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
     claude_home = Path(claude_home).expanduser() if claude_home is not None else Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
     now = utc_now()
     tasks: dict[str, dict] = {}
+    task_paths: dict[str, Path] = {}
     extra_codex: set[str] = set()
     claude_prompts: dict[str, dict] = {}
     workspace_sink: dict = {}
@@ -969,6 +995,7 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
                             claude_prompts[task["id"]] = prompt
                     if task and (task["id"] not in tasks or tasks[task["id"]]["updated_at"] < task["updated_at"]):
                         tasks[task["id"]] = task
+                        task_paths[task["id"]] = path
                 except _CodexCandidateSkipped as exc:
                     if exc.subagent:
                         vacated += 1
@@ -995,6 +1022,7 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
                 remaining -= 1
                 if task is not None and task["id"] not in tasks:
                     tasks[task["id"]] = task
+                    task_paths[task["id"]] = path
                     extra_codex.add(task["id"])
             detail = f"发现 {count} 个日志；常规解析最近 {len(files)} 个，每个最多 256 KB。"
             if tool == "claude":
@@ -1025,12 +1053,14 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
             if existing:
                 prompt = claude_prompts.get(hook["id"], {})
                 prompt_time = prompt.get("prompt_at")
+                hook_time = _timestamp(hook["updated_at"])
                 same_prompt = bool(hook_prompt and hook_prompt == prompt.get("prompt_id"))
                 if hook_prompt and prompt.get("prompt_id") and not same_prompt:
-                    continue
+                    if hook["status"] not in {"running", "waiting"} or not prompt_time or not hook_time or prompt_time >= hook_time:
+                        continue
                 # New prompts invalidate missed hooks; late writes within the same
                 # prompt and unrelated metadata must not erase authoritative state.
-                if not same_prompt and prompt_time and prompt_time > _timestamp(hook["updated_at"]):
+                if not same_prompt and prompt_time and hook_time and prompt_time > hook_time:
                     continue
                 hook["title"] = existing["title"]
                 hook["output"] = existing["output"]
@@ -1062,14 +1092,34 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
     published = _published_tasks(tasks, limit, extra_codex)
     if include_output:
         from .antigravity import read_antigravity_result
+        from .task_results import cached_extended_final
         # Bound the extra work on every heartbeat. Older local results are
         # still readable on demand without a prior discovery pass.
         desktop_results = [task for task in published
                            if task["tool"] == "antigravity" and task["status"] == "idle"][:24]
-        for task in desktop_results:
-            final = read_antigravity_result(task["id"].removeprefix("antigravity:"), base=antigravity_home)
+        if desktop_results:
+            from .antigravity import _live_conversations
+            ag_live = _live_conversations(antigravity_home)
+            for task in desktop_results:
+                final = read_antigravity_result(task["id"].removeprefix("antigravity:"),
+                                                base=antigravity_home, _live=ag_live)
+                if final:
+                    task.update(final_result_id=final["result_id"], final_result_at=final["completed_at"])
+        deep_candidates = [task for task in published
+                           if task["tool"] in {"claude", "codex"} and not task.get("final_result_id")
+                           and task["id"] in task_paths][:24]
+        for task in deep_candidates:
+            tpath = task_paths[task["id"]]
+            try:
+                if tpath.stat().st_size <= MAX_LOG_BYTES:
+                    continue
+            except OSError:
+                continue
+            final = cached_extended_final(tpath, task["tool"])
             if final:
-                task.update(final_result_id=final["result_id"], final_result_at=final["completed_at"])
+                task.update(output=final["text"][:OUTPUT_CHAR_LIMIT],
+                            final_result_id=final["result_id"],
+                            final_result_at=final["completed_at"])
     projects, projects_by_path = _finalize_projects(workspace_sink)
     result = {
         "tasks": published,

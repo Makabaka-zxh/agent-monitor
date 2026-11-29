@@ -15,4 +15,6 @@ public class TextView extends View {
     }
     public void setTextIsSelectable(boolean x) {
     }
+    public void setTypeface(Object t) {
+    }
 }

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .antigravity_quota import read_antigravity_quota
-from .usage_claude_cli import MAX_LIMITS, ClaudeCliQuotaReader
+from .usage_claude_cli import MAX_LIMITS, SUPPORTED_VERSIONS, ClaudeCliQuotaReader
 from .usage_ledger import SHANGHAI, UsageLedger, read_claude_quota_file
 from .usage_statusline import atomic_write, decode, safe_path
 
@@ -52,13 +52,22 @@ def _claude_quota_reader(state_dir, enabled):
         if len(raw) > 4096:
             return None
         data = decode(raw)
-        if not isinstance(data, dict) or set(data) != {"enabled", "executable", "expected_sha256"} or data["enabled"] is not True:
+        allowed_keys = {"enabled", "executable", "expected_sha256"}
+        has_version = isinstance(data, dict) and "version" in data
+        if has_version:
+            allowed_keys = allowed_keys | {"version"}
+        if not isinstance(data, dict) or set(data) != allowed_keys or data["enabled"] is not True:
             return None
         executable, expected = data["executable"], data["expected_sha256"]
         if (not isinstance(executable, str) or not executable or len(executable) > 2048
                 or any(ord(char) < 32 for char in executable) or not Path(executable).is_absolute()
                 or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected)):
             return None
+        if has_version:
+            ver = data["version"]
+            if not isinstance(ver, str) or ver not in SUPPORTED_VERSIONS:
+                return None
+            return ClaudeCliQuotaReader(Path(executable), expected.lower(), enabled=True, version=ver)
         return ClaudeCliQuotaReader(Path(executable), expected.lower(), enabled=True)
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         return None  # No inferred path, credentials, fallback executable or raw diagnostics.

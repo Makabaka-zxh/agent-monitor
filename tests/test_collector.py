@@ -898,6 +898,33 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(len(list(self.state.rglob("*.json"))), 4)
             self.assertEqual(collector.collect_snapshot(self.codex, self.claude)["tasks"][0]["status"], "running")
 
+    def test_large_claude_session_gap_preserves_live_hook_and_extended_final(self):
+        t0 = self.now - timedelta(hours=2)
+        t1 = self.now - timedelta(minutes=30)
+        t2 = self.now - timedelta(seconds=10)
+        blob = "x" * (120 * 1024)
+        records = [
+            {"type": "user", "sessionId": "claude-big", "cwd": str(self.base), "timestamp": collector._iso(t0),
+             "promptId": "prompt-initial", "message": {"content": "initial prompt"}},
+            {"type": "custom-title", "sessionId": "claude-big", "timestamp": collector._iso(t0), "customTitle": "Big Claude Session"},
+            {"type": "assistant", "sessionId": "claude-big", "timestamp": collector._iso(t1),
+             "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Previous completed turn answer."}]}},
+            {"type": "api-request-blob", "sessionId": "claude-big", "hash": "b1", "message": {"blob": blob}},
+            {"type": "api-request-blob", "sessionId": "claude-big", "hash": "b2", "message": {"blob": blob}},
+            {"type": "api-request-blob", "sessionId": "claude-big", "hash": "b3", "message": {"blob": blob}},
+        ]
+        self.write(records, session="claude-big", tool="claude")
+        with patch.object(claude_hook, "utc_now", return_value=t2):
+            claude_hook.record_event({"hook_event_name": "PostToolUse", "session_id": "claude-big", "prompt_id": "prompt-current"})
+        with patch.object(collector, "utc_now", return_value=self.now):
+            snap = collector.collect_snapshot(self.codex, self.claude, include_output=True)
+        task = next(t for t in snap["tasks"] if t["id"] == "claude:claude-big")
+        self.assertEqual(task["status"], "running")
+        self.assertEqual(task["status_source"], "hook")
+        self.assertEqual(task["title"], "Big Claude Session")
+        self.assertEqual(task["output"], "Previous completed turn answer.")
+        self.assertTrue(bool(task["final_result_id"]))
+
 
 class HookInstallerTests(unittest.TestCase):
     def setUp(self):

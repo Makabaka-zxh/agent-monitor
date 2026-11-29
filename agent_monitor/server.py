@@ -262,11 +262,16 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
     def collect_once(codex_growth):
         nonlocal local_id
         try:
+            from . import collector as _collector_mod
             from .collector import collect_snapshot
             if local_id is None:
                 local_id = store.ensure_local(platform.node() or "这台电脑", platform.system())
-            snapshot = collect_snapshot(include_output=store.preferences()["sync_output"], codex_growth=codex_growth,
-                                        codex_primary_backfill=True)
+            _state_tok = _collector_mod._ACTIVE_STATE_DIR.set(state_dir)
+            try:
+                snapshot = collect_snapshot(include_output=store.preferences()["sync_output"], codex_growth=codex_growth,
+                                            codex_primary_backfill=True, include_runtime=True, public_url=public_url)
+            finally:
+                _collector_mod._ACTIVE_STATE_DIR.reset(_state_tok)
             if isinstance(snapshot, dict) and "projects" in snapshot and "dev_ports" not in snapshot:
                 from .dev_previews import discover_dev_ports, discover_preview_hosts
                 from .task_results import resolve_local_project

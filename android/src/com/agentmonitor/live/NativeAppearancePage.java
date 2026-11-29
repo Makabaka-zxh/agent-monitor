@@ -42,9 +42,9 @@ public final class NativeAppearancePage {
 
     private View option(String mode, Select select) {
         boolean selected = mode.equals(ui.backgroundMode), bing = mode.equals("bing");
-        LinearLayout row = ui.row(); row.setMinimumHeight(ui.dp(76));
-        row.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
-        row.setBackground(ui.borderedRipple(ui.surface, 20));
+        LinearLayout row = ui.row(); row.setMinimumHeight(ui.dp(74));
+        row.setPadding(ui.dp(16), ui.dp(13), ui.dp(16), ui.dp(13));
+        row.setBackground(ui.specularCardRipple(ui.surface, 20, selected ? ui.accent : 0, selected));
         View swatch = new View(ui.activity);
         if (bing) {
             android.graphics.drawable.GradientDrawable gradient = new android.graphics.drawable.GradientDrawable(
@@ -57,7 +57,13 @@ public final class NativeAppearancePage {
         if (bing) { TextView subtitle = ui.text("每天一张，离线保留上次图片", 12); subtitle.setTextColor(ui.muted);
             LinearLayout.LayoutParams sub = wrap(); sub.topMargin = ui.dp(5); words.addView(subtitle, sub); }
         LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(0, -2, 1); text.leftMargin = ui.dp(14); text.rightMargin = ui.dp(10); row.addView(words, text);
-        TextView check = ui.text(selected ? "已选" : "", 12, true); check.setTextColor(ui.accent); row.addView(check);
+        TextView check = ui.text(selected ? "当前使用" : "", 12, true);
+        if (selected) {
+            check.setTextColor(ui.accent);
+            check.setPaddingRelative(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
+            check.setBackground(ui.rounded(NativeUi.withAlpha(ui.accent, ui.dark ? 40 : 20), 9));
+        }
+        row.addView(check);
         words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.setSelected(selected); row.setFocusable(true); row.setContentDescription(NativeAppearancePolicy.label(mode) + (selected ? "，已选择" : ""));

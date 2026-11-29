@@ -50,7 +50,7 @@ final class LivePresentationSheet extends Dialog {
         };
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(20));
-        panel.setBackground(ui.bordered(ui.surface, 26)); panel.setClipToOutline(true);
+        panel.setBackground(ui.specularCard(ui.surface, 28, 0, false)); panel.setClipToOutline(true);
 
         View dragHandle = new View(activity);
         dragHandle.setBackground(ui.rounded(ui.line, 2));

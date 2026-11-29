@@ -182,6 +182,39 @@ def _windows_exe(path: Path) -> str | None:
     return None
 
 
+def _claude_desktop_cli() -> str | None:
+    """Resolve Claude Desktop's bundled Claude Code console binary when PATH has none."""
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata or not Path(appdata).is_absolute():
+        return None
+    base = Path(appdata) / "Claude" / "claude-code"
+    if not _unlinked(base) or not base.is_dir():
+        return None
+    best: tuple[tuple[int, ...], str] | None = None
+    try:
+        for ver_dir in base.iterdir():
+            if not ver_dir.is_dir() or not _unlinked(ver_dir):
+                continue
+            m = re.fullmatch(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,5})", ver_dir.name)
+            if not m:
+                continue
+            ver_tuple = tuple(int(part) for part in m.groups())
+            direct = _windows_exe(ver_dir / "claude.exe")
+            if direct and _unlinked(Path(direct)):
+                if best is None or ver_tuple > best[0]:
+                    best = (ver_tuple, direct)
+                continue
+            for sub in ver_dir.iterdir():
+                if not sub.is_dir() or not _unlinked(sub) or not re.fullmatch(r"[0-9a-f]{8,40}", sub.name):
+                    continue
+                found = _windows_exe(sub / "claude.exe")
+                if found and _unlinked(Path(found)) and (best is None or ver_tuple > best[0]):
+                    best = (ver_tuple, found)
+    except OSError:
+        return None
+    return best[1] if best else None
+
+
 def find_executable(tool: str) -> str | None:
     """Resolve native executables, never execute a Windows shell/npm shim."""
     if tool not in {"codex", "claude", "antigravity"}:
@@ -223,7 +256,11 @@ def find_executable(tool: str) -> str | None:
             found = _windows_exe(candidate)
             if found:
                 return found
-    return _codex_store_cli() if tool == "codex" else None
+    if tool == "codex":
+        return _codex_store_cli()
+    if tool == "claude":
+        return _claude_desktop_cli()
+    return None
 
 
 def supported_tools() -> list[str]:
@@ -655,13 +692,14 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
             if _antigravity_locked(_antigravity_base_dir(resolved.path), resolved.session_id, resolved.path):
                 raise ExecutionIssue("busy")
         else:
-            _, rows, _ = collector._read_window(resolved.path, max_bytes=1024 * 1024)
-            modes = [row["permissionMode"] for row in rows if "permissionMode" in row]
+            head, rows, gap = collector._read_window(resolved.path, max_bytes=1024 * 1024)
+            scan_rows = (head + rows) if gap else rows
+            modes = [row["permissionMode"] for row in scan_rows if "permissionMode" in row]
             if not modes or modes[-1] not in {"plan", "manual", "default", "dontAsk", "auto", "acceptEdits", "bypassPermissions"}:
                 raise ExecutionIssue("permissions")
             claude_mode = "plan" if modes[-1] == "plan" else "dontAsk"
             original_mode = modes[-1]
-            observed_models = [r.get("message", {}).get("model") for r in rows
+            observed_models = [r.get("message", {}).get("model") for r in scan_rows
                                if isinstance(r.get("message"), dict)]
             model = next((m for m in reversed(observed_models) if isinstance(m, str) and
                           re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}", m)), None)
@@ -1906,7 +1944,7 @@ def _catalog_observation(resolved):
                 model = read_latest_antigravity_model(resolved.path)
         else:
             before = _stamp(resolved.path)
-            _, rows, _ = collector._read_window(resolved.path, max_bytes=1024 * 1024)
+            head, rows, gap = collector._read_window(resolved.path, max_bytes=1024 * 1024)
             if resolved.tool == "codex":
                 for row in reversed(rows):
                     context = row.get("payload")
@@ -1915,7 +1953,8 @@ def _catalog_observation(resolved):
                             model, effort = context.get("model"), context.get("effort")
                         break
             else:
-                for row in reversed(rows):
+                scan_rows = (head + rows) if gap else rows
+                for row in reversed(scan_rows):
                     message = row.get("message")
                     if row.get("sessionId") == resolved.session_id and not row.get("isSidechain") and isinstance(message, dict) and message.get("model"):
                         model = message["model"]

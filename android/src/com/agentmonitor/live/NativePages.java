@@ -178,15 +178,15 @@ public final class NativePages {
         private final class TaskHolder {
             final LinearLayout outer = ui.column(), card = ui.column();
             final LinearLayout toolBadge = ui.taskIdentity("", "");
-            final TextView title = ui.text("", 16.5f, false), status = ui.text("", 11.5f, false), continuation = ui.text("", 11.5f, false), projectTag = ui.text("", 11.5f, false);
-            final TextView updated = ui.mono("", 11.5f, false);
+            final TextView title = ui.text("", 16.5f, false), status = ui.text("", 11.5f, false), continuation = ui.text("", 12f, false);
+            final TextView updated = ui.tabular("", 11.5f, false);
             final NativeUi.DotMatrixView pulse = ui.dotMatrix(5);
             String styleKey = "";
             JSONObject current;
             TaskHolder() {
-                outer.setPadding(0, 0, 0, ui.dp(10));
+                outer.setPadding(0, 0, 0, ui.dp(11));
                 outer.addView(card, matchWrap());
-                card.setPaddingRelative(ui.dp(16), ui.dp(14), ui.dp(15), ui.dp(14));
+                card.setPaddingRelative(ui.dp(18), ui.dp(15), ui.dp(16), ui.dp(15));
                 card.setMinimumHeight(ui.dp(56));
                 card.setFocusable(true); card.setClickable(true);
                 ui.pressFeedback(card, .988f);
@@ -200,21 +200,22 @@ public final class NativePages {
                 LinearLayout topRow = ui.row();
                 topRow.setGravity(Gravity.CENTER_VERTICAL);
                 topRow.addView(toolBadge, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                updated.setTypeface(ui.regular);
                 updated.setTextColor(ui.muted);
                 updated.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
                 updated.setMaxLines(1);
                 updated.setEllipsize(TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams updatedParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                updatedParams.setMarginStart(ui.dp(8));
+                updatedParams.setMarginStart(ui.dp(10));
                 topRow.addView(updated, updatedParams);
                 card.addView(topRow, matchWrap());
 
                 card.addView(ui.space(8));
                 title.setTypeface(ui.medium);
                 title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END); title.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-                title.setLineSpacing(ui.dp(3.5f), 1.06f);
+                title.setLineSpacing(ui.dp(4f), 1.06f);
                 card.addView(title, matchWrap());
-                card.addView(ui.space(11));
+                card.addView(ui.space(12));
 
                 LinearLayout bottom = ui.row();
                 bottom.setGravity(Gravity.CENTER_VERTICAL);
@@ -222,26 +223,22 @@ public final class NativePages {
                 ui.applyControlSpacing(status);
                 bottom.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+                View spacer = new View(ui.activity);
+                bottom.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+
                 continuation.setMaxLines(1);
+                continuation.setEllipsize(TextUtils.TruncateAt.END);
                 ui.applyControlSpacing(continuation);
                 LinearLayout.LayoutParams contParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                contParams.setMarginStart(ui.dp(7));
+                contParams.setMarginStart(ui.dp(8));
                 bottom.addView(continuation, contParams);
-
-                projectTag.setTextColor(ui.muted);
-                projectTag.setMaxLines(1);
-                projectTag.setEllipsize(TextUtils.TruncateAt.END);
-                ui.applyControlSpacing(projectTag);
-                LinearLayout.LayoutParams projParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-                projParams.setMarginStart(ui.dp(8));
-                bottom.addView(projectTag, projParams);
 
                 LinearLayout.LayoutParams pulseParams = new LinearLayout.LayoutParams(pulse.getLayoutParams().width, pulse.getLayoutParams().height);
                 pulseParams.setMarginStart(ui.dp(8));
                 bottom.addView(pulse, pulseParams);
 
                 card.addView(bottom, matchWrap());
-                for (View info : new View[]{toolBadge, title, status, continuation, projectTag, updated, pulse}) {
+                for (View info : new View[]{toolBadge, title, status, continuation, updated, pulse}) {
                     info.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 }
             }
@@ -250,18 +247,16 @@ public final class NativePages {
                 current = task; JSONObject computer = devices.get(task.optString("device_id"));
                 String tool = task.optString("tool");
                 String titleValue = value(task, "title", "未命名任务"), deviceName = value(computer, "name", "未知电脑");
+                String shortProj = shortProjectName(value(task, "project", ""));
                 String state = status(task, computer, stale); setText(title, titleValue);
-                ui.bindTaskIdentity(toolBadge, tool, deviceName);
+                ui.bindTaskIdentity(toolBadge, tool, deviceName, shortProj);
                 bindStatus(ui, status, state, task);
                 String contMode = NativeListPresentation.continuationState(task, computer, stale);
-                bindContinuation(ui, continuation, contMode);
-
-                String shortProj = shortProjectName(value(task, "project", ""));
-                setText(projectTag, shortProj.isEmpty() ? "" : "· " + shortProj);
-                projectTag.setVisibility(shortProj.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+                bindInlineContinuation(ui, continuation, contMode);
 
                 boolean activePulse = "running".equals(state) || "waiting".equals(state) || "error".equals(state);
-                if (activePulse) {
+                boolean showDots = "running".equals(state) || "waiting".equals(state);
+                if (showDots) {
                     pulse.setVisibility(View.VISIBLE);
                     pulse.setState(state, ui.statusAccent(state));
                 } else {
@@ -271,7 +266,7 @@ public final class NativePages {
                 String nextStyle = state + "|" + tool + "|" + (ui.dark ? "1" : "0");
                 if (!nextStyle.equals(styleKey)) {
                     styleKey = nextStyle;
-                    card.setBackground(ui.specularCardRipple(ui.surface, 18, ui.railColor(state, tool), activePulse));
+                    card.setBackground(ui.specularCardRipple(ui.surface, 20, activePulse ? ui.statusAccent(state) : 0, activePulse));
                 }
 
                 String rel = relative(task.optString("updated_at"));
@@ -304,13 +299,15 @@ public final class NativePages {
         }
         private final class DeviceHolder {
             final LinearLayout outer = ui.column(), card = ui.card();
-            final TextView title = ui.text("", 16, true), platform = ui.text("", 13, false), status = ui.text("", 11.5f, false);
-            final TextView lastSeen = ui.mono("", 11.5f, false);
-            final NativeUi.DotMatrixView pulse = ui.dotMatrix(5);
+            final android.widget.FrameLayout iconBox;
+            final NativeUi.Icon iconGlyph;
+            final TextView title = ui.text("", 16.5f, true), platform = ui.text("", 13, false), status = ui.text("", 11.5f, false);
+            final TextView lastSeen = ui.tabular("", 12f, false);
             String styleKey = "";
             JSONObject current;
             DeviceHolder() {
-                outer.setPadding(0, 0, 0, ui.dp(10)); outer.addView(card, matchWrap());
+                outer.setPadding(0, 0, 0, ui.dp(11)); outer.addView(card, matchWrap());
+                card.setPaddingRelative(ui.dp(18), ui.dp(16), ui.dp(16), ui.dp(16));
                 card.setFocusable(true); card.setClickable(true); ui.pressFeedback(card, .99f);
                 card.setOnClickListener(v -> {
                     ui.tickHaptic(v);
@@ -319,34 +316,44 @@ public final class NativePages {
                     }
                 });
                 card.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-                LinearLayout top = ui.row(); LinearLayout badge = ui.row(); badge.setGravity(Gravity.CENTER); badge.setBackground(ui.rounded(ui.soft, 12)); badge.addView(ui.icon("monitor", 22)); top.addView(badge, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
-                LinearLayout words = ui.column(); LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); wordsParams.setMargins(ui.dp(10), 0, ui.dp(8), 0); top.addView(words, wordsParams);
-                title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END); platform.setTextColor(ui.muted); platform.setMaxLines(1); platform.setEllipsize(TextUtils.TruncateAt.END);
-                words.addView(title, matchWrap()); words.addView(ui.space(6)); words.addView(platform, matchWrap()); top.addView(ui.icon("chevron", 20));
-                card.addView(top, matchWrap()); card.addView(ui.space(14)); LinearLayout bottom = ui.row();
-                status.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)); bottom.addView(status);
+                LinearLayout top = ui.row();
+                iconBox = ui.tintedBadge("monitor", ui.accent, 42, 21);
+                iconGlyph = (NativeUi.Icon) iconBox.getChildAt(0);
+                top.addView(iconBox, new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)));
+                LinearLayout words = ui.column(); LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); wordsParams.setMargins(ui.dp(12), 0, ui.dp(8), 0); top.addView(words, wordsParams);
+                title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
+                ui.applyControlSpacing(title);
+                platform.setTextColor(ui.muted); platform.setMaxLines(1); platform.setEllipsize(TextUtils.TruncateAt.END);
+                ui.applyControlSpacing(platform);
+                words.addView(title, matchWrap()); words.addView(ui.space(4)); words.addView(platform, matchWrap());
+                top.addView(ui.icon("chevron", 18));
+                card.addView(top, matchWrap()); card.addView(ui.space(13)); LinearLayout bottom = ui.row();
+                status.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4)); bottom.addView(status);
+                lastSeen.setTypeface(ui.regular);
                 lastSeen.setTextColor(ui.muted); lastSeen.setGravity(Gravity.END); lastSeen.setMaxLines(1); lastSeen.setEllipsize(TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); timeParams.setMargins(ui.dp(8), 0, 0, 0); bottom.addView(lastSeen, timeParams);
-                LinearLayout.LayoutParams pulseParams = new LinearLayout.LayoutParams(pulse.getLayoutParams().width, pulse.getLayoutParams().height);
-                pulseParams.setMarginStart(ui.dp(8));
-                bottom.addView(pulse, pulseParams);
                 card.addView(bottom, matchWrap());
-                for (View info : new View[]{title, platform, status, lastSeen, pulse}) info.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                for (View info : new View[]{title, platform, status, lastSeen, iconBox}) info.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             }
             void bind(JSONObject device) {
                 current = device; String name = value(device, "name", "未命名电脑");
                 String state = stale ? "unknown" : device.optBoolean("online") ? "online" : "offline";
                 boolean online = "online".equals(state);
-                setText(title, name); setText(platform, value(device, "platform", "电脑")); bindStatus(ui, status, state);
-                setText(lastSeen, online ? "" : relative(device.optString("last_seen")));
-                pulse.setVisibility(online ? View.VISIBLE : View.GONE);
-                if (online) pulse.setState("online", ui.okEmerald);
+                String osLabel = value(device, "platform", "电脑");
+                String avail = NativeListPresentation.availableSources(device.optJSONArray("sources"));
+                String subtitle = avail.isEmpty() ? osLabel : osLabel + " · " + avail;
+                setText(title, name); setText(platform, subtitle); bindStatus(ui, status, state);
+                String seenRel = relative(device.optString("last_seen"));
+                setText(lastSeen, online ? "实时连接中" : ("尚未更新".equals(seenRel) ? "" : "上次在线 " + seenRel));
+                int badgeTint = online ? ui.okEmerald : ui.accent;
+                iconGlyph.setInk(badgeTint);
+                iconBox.setBackground(ui.rounded(NativeUi.withAlpha(badgeTint, ui.dark ? 40 : 22), 13));
                 String nextStyle = state + "|" + (ui.dark ? "1" : "0");
                 if (!nextStyle.equals(styleKey)) {
                     styleKey = nextStyle;
-                    card.setBackground(ui.specularCardRipple(ui.surface, 20, online ? ui.okEmerald : ui.line, online));
+                    card.setBackground(ui.specularCardRipple(ui.surface, 20, online ? ui.okEmerald : 0, false));
                 }
-                card.setContentDescription(name + "，" + value(device, "platform", "电脑") + "，" + statusLabel(state));
+                card.setContentDescription(name + "，" + osLabel + "，" + statusLabel(state));
             }
         }
     }
@@ -380,7 +387,7 @@ public final class NativePages {
             pulseLp.setMarginStart(ui.dp(8));
             statusLine.addView(pulse, pulseLp);
 
-            time = ui.mono("", 11.5f, false); time.setTextColor(ui.muted); time.setSingleLine(true); time.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            time = ui.tabular("", 12f, false); time.setTypeface(ui.regular); time.setTextColor(ui.muted); time.setSingleLine(true); time.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             view.addView(statusLine, matchWrap());
             noteSection = ui.column(); noteSection.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
             noteSection.setBackground(ui.rounded(ui.soft, 16));
@@ -454,7 +461,7 @@ public final class NativePages {
         switch (raw) { case "running": case "waiting": case "completed": case "error": case "idle": return raw; default: return "unknown"; }
     }
     public static String statusLabel(String status) {
-        switch (status) { case "running": return "执行中"; case "waiting": return "待处理"; case "completed": return "本轮结束"; case "error": return "执行出错"; case "idle": return "空闲"; case "online": return "在线"; case "offline": return "离线"; default: return "状态未知"; }
+        switch (status) { case "running": return "执行中"; case "waiting": return "待处理"; case "completed": return "本轮结束"; case "error": return "执行出错"; case "idle": return "空闲"; case "online": return "在线"; case "offline": return "离线"; default: return "状态待确认"; }
     }
     public static String statusCallsignPrefix(String status, String pendingKind) {
         switch (status == null ? "" : status) {
@@ -488,34 +495,41 @@ public final class NativePages {
     private static void bindStatus(NativeUi ui, TextView label, String state, JSONObject task) {
         boolean attention = "waiting".equals(state) || "error".equals(state);
         boolean running = "running".equals(state) || "online".equals(state);
+        boolean liveDot = attention || running;
         String pendingKind = NativeListPresentation.pendingKind(task);
-        String prefix = statusCallsignPrefix(state, pendingKind);
         String cn = "waiting".equals(state) ? NativeListPresentation.waitingLabel(pendingKind) : statusLabel(state);
-        String full = prefix + " · " + cn;
-        if (!TextUtils.equals(label.getText(), full)) {
-            android.text.SpannableString styled = new android.text.SpannableString(full);
-            styled.setSpan(new android.text.style.TypefaceSpan("monospace"), 0, prefix.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            styled.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, prefix.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            label.setText(styled);
-        }
-        int ink = attention || running ? statusColor(ui, state) : ui.muted;
+        String full = liveDot ? ("● " + cn) : cn;
+        setText(label, full);
+        int ink = liveDot ? statusColor(ui, state) : ui.muted;
         label.setTextColor(ink);
-        label.setTypeface(attention || running ? ui.medium : ui.regular);
+        label.setTypeface(liveDot ? ui.medium : ui.regular);
         String tagKey = state + "|" + pendingKind;
         if (!tagKey.equals(label.getTag())) {
             int fill = "waiting".equals(state)
-                    ? NativeUi.withAlpha(ui.gateAmber, ui.dark ? 42 : 24)
+                    ? NativeUi.withAlpha(ui.gateAmber, ui.dark ? 40 : 22)
                     : "error".equals(state)
-                        ? NativeUi.withAlpha(ui.errCoral, ui.dark ? 42 : 24)
+                        ? NativeUi.withAlpha(ui.errCoral, ui.dark ? 40 : 22)
                         : "running".equals(state)
-                            ? NativeUi.withAlpha(ui.liveCyan, ui.dark ? 38 : 22)
+                            ? NativeUi.withAlpha(ui.liveCyan, ui.dark ? 36 : 20)
                             : "online".equals(state)
-                                ? NativeUi.withAlpha(ui.okEmerald, ui.dark ? 38 : 22)
+                                ? NativeUi.withAlpha(ui.okEmerald, ui.dark ? 36 : 20)
                                 : ui.soft;
-            label.setPadding(ui.dp(8.5f), ui.dp(4), ui.dp(8.5f), ui.dp(4));
-            label.setBackground(ui.rounded(fill, 8));
+            label.setPadding(ui.dp(9.5f), ui.dp(4.5f), ui.dp(9.5f), ui.dp(4.5f));
+            label.setBackground(ui.rounded(fill, 9));
             label.setTag(tagKey);
         }
+    }
+    private static void bindInlineContinuation(NativeUi ui, TextView label, String mode) {
+        String text = NativeListPresentation.continuationLabel(mode);
+        if (text.isEmpty()) {
+            label.setVisibility(View.GONE);
+            return;
+        }
+        label.setVisibility(View.VISIBLE);
+        boolean continuable = "continuable".equals(mode);
+        setText(label, continuable ? (text + " ›") : text);
+        label.setTextColor(continuable ? ui.accent : ui.muted);
+        label.setTypeface(continuable ? ui.medium : ui.regular);
     }
     private static void bindContinuation(NativeUi ui, TextView label, String mode) {
         String text = NativeListPresentation.continuationLabel(mode);
@@ -562,7 +576,8 @@ public final class NativePages {
         bindStatus(ui, badge, "waiting", task);
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         bottom.addView(badge, new LinearLayout.LayoutParams(-2, -2));
-        TextView updated = ui.mono(relative(task.optString("updated_at")), 11.5f, false);
+        TextView updated = ui.tabular(relative(task.optString("updated_at")), 11.5f, false);
+        updated.setTypeface(ui.regular);
         updated.setTextColor(ui.muted);
         updated.setGravity(Gravity.END);
         updated.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

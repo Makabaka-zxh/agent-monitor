@@ -31,6 +31,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.LinearInterpolator;
 import android.view.animation.PathInterpolator;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -51,12 +52,12 @@ public final class NativeUi {
         dark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         backgroundMode = NativeAppearancePreferences.mode(activity);
         bg = NativeAppearancePolicy.background(backgroundMode, dark);
-        surface = color(dark ? "#1E2731" : "#FFFFFF");
-        text = color(dark ? "#F2F6FA" : "#1D2630");
-        muted = color(dark ? "#9EB0C2" : "bing".equals(backgroundMode) ? "#4D5C6B" : "#5B6876");
-        accent = color(dark ? "#AFC8DF" : "bing".equals(backgroundMode) ? "#375974" : "#3E6382");
-        line = color(dark ? "#324252" : "#DCE3EA");
-        soft = color(dark ? "#293645" : "#E8EEF4");
+        surface = color(dark ? "#1D2630" : "#FFFFFF");
+        text = color(dark ? "#F2F6FA" : "#141C24");
+        muted = color(dark ? "#95A7BA" : "bing".equals(backgroundMode) ? "#4D5C6B" : "#64748B");
+        accent = color(dark ? "#9CC0DF" : "bing".equals(backgroundMode) ? "#335570" : "#355977");
+        line = color(dark ? "#2B3948" : "#E4EAF1");
+        soft = color(dark ? "#253240" : "#EEF3F8");
         warning = color(dark ? "#F2BE68" : "bing".equals(backgroundMode) ? "#8A5812" : "#9A6416");
         danger = color(dark ? "#F28B8B" : "bing".equals(backgroundMode) ? "#A43636" : "#B43C3C");
         liveCyan = color(dark ? "#4CC9F0" : "#0284C7");
@@ -92,6 +93,29 @@ public final class NativeUi {
     }
     public TextView text(String value, float size) { return text(value, size, false); }
     public TextView text(String value) { return text(value, 15, false); }
+    public TextView tabular(String value, float size, boolean bold) {
+        TextView result = new TextView(activity);
+        result.setText(value == null ? "" : value);
+        result.setTextColor(text);
+        result.setTextSize(size);
+        result.setTypeface(bold ? strong : medium);
+        result.setFontFeatureSettings("tnum");
+        result.setIncludeFontPadding(false);
+        applyControlSpacing(result);
+        return result;
+    }
+    public FrameLayout tintedBadge(String iconName, int accentColor, int boxDp, int glyphDp) {
+        FrameLayout badge = new FrameLayout(activity);
+        int fill = withAlpha(accentColor, dark ? 42 : 24);
+        badge.setBackground(rounded(fill, Math.max(10f, boxDp * 0.31f)));
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        Icon glyph = new Icon(iconName, accentColor);
+        glyph.glyphSize = glyphDp;
+        glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badge.addView(glyph, new FrameLayout.LayoutParams(dp(glyphDp), dp(glyphDp), Gravity.CENTER));
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(boxDp), dp(boxDp)));
+        return badge;
+    }
     public TextView mono(String value, float size, boolean bold) {
         TextView result = new TextView(activity);
         result.setText(value == null ? "" : value);
@@ -188,8 +212,8 @@ public final class NativeUi {
         int tint = headerTopColor();
         if (opaque) return new ColorDrawable(tint);
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xe8000000 | (tint & 0x00ffffff),
-                        0xdd000000 | (tint & 0x00ffffff), 0xa8000000 | (bg & 0x00ffffff)});
+                new int[]{0xfd000000 | (tint & 0x00ffffff),
+                        0xfb000000 | (tint & 0x00ffffff), 0xf5000000 | (bg & 0x00ffffff)});
     }
     public int headerTopColor() { return NativeAppearancePolicy.header(backgroundMode, dark); }
     /** Each header action owns its material; the group adds no second capsule or shadow. */
@@ -213,7 +237,7 @@ public final class NativeUi {
                 rounded(Color.WHITE, radius));
     }
     public LinearLayout card() {
-        LinearLayout result = column(); result.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout result = column(); result.setPadding(dp(18), dp(16), dp(18), dp(16));
         result.setBackground(specularCard(surface, CARD_RADIUS, 0, false)); return result;
     }
     public View space(float height) { View result = new View(activity); result.setLayoutParams(new LinearLayout.LayoutParams(1, dp(height))); return result; }
@@ -307,10 +331,17 @@ public final class NativeUi {
         bindTaskIdentity(result, tool, computer); return result;
     }
     public void bindTaskIdentity(LinearLayout badge, String tool, String computer) {
+        bindTaskIdentity(badge, tool, computer, "");
+    }
+    public void bindTaskIdentity(LinearLayout badge, String tool, String computer, String project) {
         bindToolBadge(badge, tool);
         String brand = NativeListPresentation.toolLabel(tool);
         String identity = LivePresentation.identity(brand, computer, true);
+        if (project != null && !project.trim().isEmpty()) {
+            identity = identity + " · " + project.trim();
+        }
         TextView label = (TextView) badge.getChildAt(1);
+        label.setTextSize(12.5f);
         if (!android.text.TextUtils.equals(label.getText(), identity) || !(label.getText() instanceof android.text.Spanned)) {
             android.text.SpannableString styled = new android.text.SpannableString(identity);
             styled.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, brand.length(), 0);
@@ -528,9 +559,9 @@ public final class NativeUi {
             fillPaint.setStyle(Paint.Style.FILL);
             glowPaint.setStyle(Paint.Style.FILL);
             strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(Math.max(1f, dp(1f)));
+            strokePaint.setStrokeWidth(Math.max(1f, dp(0.8f)));
             sheenPaint.setStyle(Paint.Style.STROKE);
-            sheenPaint.setStrokeWidth(Math.max(1f, dp(1f)));
+            sheenPaint.setStrokeWidth(Math.max(1f, dp(0.85f)));
             sheenPaint.setStrokeCap(Paint.Cap.ROUND);
         }
 
@@ -543,19 +574,19 @@ public final class NativeUi {
             clipPath.addRoundRect(fillRect, radius, radius, Path.Direction.CW);
 
             if (activeGlow && railColor != 0 && b.width() > 0) {
-                float span = Math.min(b.width() * 0.45f, dp(136));
+                float span = Math.min(b.width() * 0.52f, dp(164));
                 glowPaint.setShader(new LinearGradient(
-                        b.left, b.top, b.left + span, b.top,
-                        withAlpha(railColor, dark ? 34 : 20), 0x00000000, Shader.TileMode.CLAMP));
+                        b.left, b.top, b.left + span, b.top + Math.min(b.height(), dp(96)),
+                        withAlpha(railColor, dark ? 30 : 16), 0x00000000, Shader.TileMode.CLAMP));
             } else {
                 glowPaint.setShader(null);
             }
 
-            float inset = Math.min(b.width() * 0.25f, radius * 0.72f);
+            float inset = Math.min(b.width() * 0.25f, radius * 0.85f);
             float sx1 = b.left + inset;
             float sx2 = b.right - inset;
             if (sx2 > sx1) {
-                int peak = dark ? 0x48FFFFFF : 0xD9FFFFFF;
+                int peak = dark ? 0x36FFFFFF : 0xCCFFFFFF;
                 sheenPaint.setShader(new LinearGradient(
                         sx1, b.top, sx2, b.top,
                         new int[]{0x00FFFFFF, peak, peak, 0x00FFFFFF},
@@ -575,23 +606,17 @@ public final class NativeUi {
             if (activeGlow && glowPaint.getShader() != null) {
                 canvas.drawRect(fillRect, glowPaint);
             }
-            if (railColor != 0) {
-                float rw = Math.max(dp(3), dp(3.4f));
-                railRect.set(fillRect.left, fillRect.top, fillRect.left + rw, fillRect.bottom);
-                fillPaint.setColor(railColor);
-                canvas.drawRect(railRect, fillPaint);
-            }
             canvas.restore();
 
             int rim = activeGlow && railColor != 0
-                    ? blendColor(line, railColor, dark ? 0.52f : 0.40f)
+                    ? blendColor(line, railColor, dark ? 0.44f : 0.32f)
                     : line;
             strokePaint.setColor(rim);
             canvas.drawRoundRect(strokeRect, Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f),
                     Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f), strokePaint);
 
             if (sheenPaint.getShader() != null) {
-                float inset = Math.min(fillRect.width() * 0.25f, radius * 0.72f);
+                float inset = Math.min(fillRect.width() * 0.25f, radius * 0.85f);
                 float y = fillRect.top + strokePaint.getStrokeWidth();
                 canvas.drawLine(fillRect.left + inset, y, fillRect.right - inset, y, sheenPaint);
             }
@@ -655,6 +680,8 @@ public final class NativeUi {
                 case "scan": path.moveTo(8, 4); path.lineTo(6, 4); path.quadTo(4, 4, 4, 6); path.lineTo(4, 8); path.moveTo(16, 4); path.lineTo(18, 4); path.quadTo(20, 4, 20, 6); path.lineTo(20, 8); path.moveTo(20, 16); path.lineTo(20, 18); path.quadTo(20, 20, 18, 20); path.lineTo(16, 20); path.moveTo(8, 20); path.lineTo(6, 20); path.quadTo(4, 20, 4, 18); path.lineTo(4, 16); path.moveTo(7, 12); path.lineTo(17, 12); break;
                 case "mic": canvas.drawRoundRect(new RectF(9, 3.5f, 15, 13.5f), 3, 3, paint); canvas.drawArc(new RectF(6, 7.5f, 18, 17), 0, 180, false, paint); path.moveTo(12, 17); path.lineTo(12, 20.5f); path.moveTo(8.5f, 20.5f); path.lineTo(15.5f, 20.5f); break;
                 case "code": path.moveTo(8.5f, 8); path.lineTo(4.5f, 12); path.lineTo(8.5f, 16); path.moveTo(15.5f, 8); path.lineTo(19.5f, 12); path.lineTo(15.5f, 16); path.moveTo(13.5f, 6.5f); path.lineTo(10.5f, 17.5f); break;
+                case "bolt": path.moveTo(13, 3.5f); path.lineTo(5.5f, 13); path.lineTo(11.5f, 13); path.lineTo(11, 20.5f); path.lineTo(18.5f, 11); path.lineTo(12.5f, 11); path.close(); break;
+                case "palette": canvas.drawCircle(12, 12, 8.5f, paint); paint.setStyle(Paint.Style.FILL); canvas.drawCircle(9, 9.5f, 1.2f, paint); canvas.drawCircle(13.5f, 8.2f, 1.2f, paint); canvas.drawCircle(15.8f, 11.8f, 1.2f, paint); canvas.drawCircle(9.8f, 14.5f, 1.3f, paint); paint.setStyle(Paint.Style.STROKE); break;
                 case "logout": path.moveTo(10, 4); path.lineTo(6, 4); path.quadTo(4, 4, 4, 6); path.lineTo(4, 18); path.quadTo(4, 20, 6, 20); path.lineTo(10, 20); path.moveTo(10, 12); path.lineTo(20, 12); path.moveTo(16.5f, 8.5f); path.lineTo(20, 12); path.lineTo(16.5f, 15.5f); break;
                 case "": break;
                 default: canvas.drawRoundRect(new RectF(4, 4, 20, 20), 5, 5, paint); path.moveTo(8, 12); path.lineTo(16, 12); break;

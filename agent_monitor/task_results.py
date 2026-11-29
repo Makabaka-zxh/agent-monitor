@@ -31,6 +31,7 @@ from .workspace_diff import DiffSummaryModel, collect_workspace_diff
 
 MAX_RESULT_CHARS = 200_000
 MAX_RESULT_SCAN_BYTES = 4 * 1024 * 1024
+MAX_DEEP_RESULT_SCAN_BYTES = 16 * 1024 * 1024
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_CACHE_BYTES = 128 * 1024 * 1024
 MAX_TEXT_CACHE_BYTES = 64 * 1024 * 1024
@@ -131,6 +132,65 @@ def extract_final(records: list[dict], tool: str) -> dict | None:
                       "result_id": sha256((tool + "\n" + completed_at + "\n" + text).encode()),
                       "started_at": collector._iso(started) if started else ""}
     return result
+
+
+_EXTENDED_FINAL_LOCK = threading.Lock()
+_EXTENDED_FINAL_CACHE: dict[str, tuple[tuple, dict | None]] = {}
+
+
+def read_extended_final(path: Path, tool: str) -> dict | None:
+    """Scan the standard 4 MiB tail first; step back up to 16 MiB when request blobs push end_turn deeper."""
+    _, tail, gap = collector._read_window(path, max_bytes=MAX_RESULT_SCAN_BYTES)
+    final = extract_final(tail, tool)
+    if final is not None or not gap or path.name.endswith(".jsonl.zst"):
+        return final
+    step = MAX_RESULT_SCAN_BYTES - collector.HEAD_BYTES
+    overlap = 256 * 1024
+    try:
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            end = size - step + overlap
+            min_offset = max(0, size - MAX_DEEP_RESULT_SCAN_BYTES)
+            while end > min_offset:
+                start = max(min_offset, end - step)
+                handle.seek(start)
+                chunk = handle.read(end - start)
+                if start > 0:
+                    nl = chunk.find(b"\n")
+                    chunk = chunk[nl + 1:] if nl >= 0 else b""
+                rows = collector._json_lines(chunk)
+                found = extract_final(rows, tool)
+                if found is not None:
+                    return found
+                if start == min_offset:
+                    break
+                end = start + overlap
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def cached_extended_final(path: Path, tool: str) -> dict | None:
+    """Memoize deep final lookups for collector heartbeats and retain across append-only growth."""
+    try:
+        fp = _fingerprint(path.stat())
+    except OSError:
+        return None
+    key = f"{tool}:{path}"
+    with _EXTENDED_FINAL_LOCK:
+        cached = _EXTENDED_FINAL_CACHE.get(key)
+        if cached is not None and cached[0] == fp:
+            return cached[1]
+    found = read_extended_final(path, tool)
+    if (found is None and cached is not None and cached[1] is not None
+            and not path.name.endswith(".jsonl.zst")
+            and fp[:2] == cached[0][:2] and fp[2] > cached[0][2]):
+        found = cached[1]
+    with _EXTENDED_FINAL_LOCK:
+        if len(_EXTENDED_FINAL_CACHE) >= 128 and key not in _EXTENDED_FINAL_CACHE:
+            _EXTENDED_FINAL_CACHE.pop(next(iter(_EXTENDED_FINAL_CACHE)))
+        _EXTENDED_FINAL_CACHE[key] = (fp, found)
+    return found
 
 
 def _unlinked(path: Path) -> bool:
@@ -537,8 +597,7 @@ class LocalResults:
                         completed_at=hit.get("completed_at", ""),
                     )
                     return hit
-            _, tail, _ = collector._read_window(session.path, max_bytes=MAX_RESULT_SCAN_BYTES)
-            final = extract_final(tail, session.tool)
+            final = read_extended_final(session.path, session.tool)
             if not final:
                 # A new turn's large tool payload may push the previous final
                 # beyond the bounded tail. Keep the already verified answer

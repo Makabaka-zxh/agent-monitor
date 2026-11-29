@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,6 +37,7 @@ def main():
     print("首次请在这台电脑打开页面建立 App 账号。采集仅限本地会话记录。", flush=True)
     if args.allow_insecure_lan:
         print("当前为临时局域网 HTTP 测试，请勿将此端口暴露到公网。", flush=True)
+    os.environ.setdefault("AGENT_MONITOR_STATE_DIR", str(args.state_dir.expanduser().resolve()))
     app = create_app(args.state_dir, collect_local=not args.no_local, public_url=args.public_url, allowed_hosts=allowed)
     uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False, log_level="warning")
 

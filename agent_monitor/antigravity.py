@@ -31,9 +31,9 @@ _RESULT_FAST_TAIL = 64 * 1024
 _MAX_RESULT_READ_BYTES = 2 * 1024 * 1024
 _FULL_RESULT_TAILS = (256 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024)
 _READ_TIMEOUT = 0.5
-_LIVE_CONVERSATIONS_TTL = 1.5
+_LIVE_CONVERSATIONS_TTL = 4.0
 _LIVE_CACHE_LOCK = threading.Lock()
-_LIVE_CACHE: tuple[float, dict[str, dict]] = (0.0, {})
+_LIVE_CACHE: tuple[float, dict[str, dict] | None] = (-1.0, None)
 _MAX_GEN_METADATA_BLOB = 256 * 1024
 _MAX_GEN_METADATA_ROWS = 20_000
 _SCHEMA = "conversation_summaries"
@@ -290,7 +290,7 @@ def _live_conversations(base: Path | str | None) -> dict[str, dict]:
     now_mono = time.monotonic()
     with _LIVE_CACHE_LOCK:
         cached_at, cached = _LIVE_CACHE
-        if cached and 0 <= now_mono - cached_at < _LIVE_CONVERSATIONS_TTL:
+        if cached is not None and 0 <= now_mono - cached_at < _LIVE_CONVERSATIONS_TTL:
             return cached
     fresh = _fetch_live_conversations()
     with _LIVE_CACHE_LOCK:
@@ -631,11 +631,11 @@ def read_latest_antigravity_model(conv_db: Path) -> str | None:
     return None
 
 
-def _result_index(base, session_id, now):
+def _result_index(base, session_id, now, *, _live: dict[str, dict] | None = None):
     from . import collector
 
     rows = _read(base, 0, session_id=session_id)
-    live = _live_conversations(base)
+    live = _live if _live is not None else _live_conversations(base)
     live_entry = live.get(session_id)
     if len(rows) == 1:
         stamp, status, source, not_idle, killed, count, user_step = rows[0]
@@ -835,7 +835,8 @@ def _read_full_step_content(logs: Path, step_index: int) -> tuple[str, bool] | N
 
 
 def read_antigravity_result(session_id: str, *, base: Path | str | None = None,
-                            include_turn_start: bool = False) -> dict | None:
+                            include_turn_start: bool = False,
+                            _live: dict[str, dict] | None = None) -> dict | None:
     """Read only the final model text from a confirmed idle, identical trajectory."""
     from . import collector
     from .task_results import MAX_RESULT_CHARS
@@ -844,7 +845,7 @@ def read_antigravity_result(session_id: str, *, base: Path | str | None = None,
         if not isinstance(session_id, str) or len(session_id) != 36 or str(UUID(session_id)) != session_id:
             return None
         now = collector.utc_now()
-        index = _result_index(base, session_id, now)
+        index = _result_index(base, session_id, now, _live=_live)
         if index is None:
             return None
         updated, count, user_step, has_live = index

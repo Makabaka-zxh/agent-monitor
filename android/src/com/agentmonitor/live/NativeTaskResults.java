@@ -842,7 +842,11 @@ public final class NativeTaskResults {
         if (fullText.isEmpty()) return;
         int end = NativeResultPreview.end(fullText, PREVIEW_CHARACTERS, PREVIEW_LINES);
         boolean longText = end < fullText.length();
-        setText(resultText, longText && !expanded ? fullText.substring(0, end) + "\n…" : fullText);
+        String rawPreview = longText && !expanded ? fullText.substring(0, end) + "\n…" : fullText;
+        CharSequence formatted = NativeMarkdownText.format(rawPreview, ui);
+        if (!android.text.TextUtils.equals(resultText.getText(), formatted)) {
+            resultText.setText(formatted);
+        }
         resultText.setTextColor(ui.text);
         String totalLabel = "（共 " + fullText.length() + " 字）";
         expand.setVisibility(longText ? View.VISIBLE : View.GONE);
