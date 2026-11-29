@@ -154,10 +154,10 @@ public final class NativeUsagePage {
         ProviderCard(String tool, JSONObject data) {
             this.tool = tool; this.data = data; Selection found = selections.get(tool);
             int brandTint = ui.toolAccent(tool);
-            quotaView.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
-            quotaView.setBackground(ui.specularCard(ui.surface, 20, 0, false));
-            view.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
-            view.setBackground(ui.specularCard(ui.surface, 20, 0, false));
+            quotaView.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18));
+            quotaView.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+            view.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18));
+            view.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
             if (found == null) {
                 found = new Selection();
                 found.saved.windowMode = preferredWindowMode(tool);
@@ -194,19 +194,15 @@ public final class NativeUsagePage {
         }
         private LinearLayout providerHeading(String tool, String description) {
             LinearLayout heading = ui.row();
-            android.widget.FrameLayout logoBox = new android.widget.FrameLayout(ui.activity);
-            logoBox.setBackground(ui.rounded(NativeUi.withAlpha(ui.toolAccent(tool), ui.dark ? 38 : 18), 10));
-            logoBox.addView(ui.brand(tool, 20), new android.widget.FrameLayout.LayoutParams(ui.dp(20), ui.dp(20), Gravity.CENTER));
-            heading.addView(logoBox, new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)));
+            heading.addView(ui.brand(tool, 22), new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
             TextView name = ui.heading("codex".equals(tool) ? "Codex" : "antigravity".equals(tool) ? "Antigravity" : "Claude Code", 17);
             LinearLayout.LayoutParams words = new LinearLayout.LayoutParams(0, -2, 1); words.setMarginStart(ui.dp(10)); heading.addView(name, words);
             TextView details = ui.quietButton("说明",
                     () -> help.show(name.getText().toString(), providerHelp(tool, data, findSource(state.saved.source))));
-            details.setTextSize(12f);
-            details.setTypeface(ui.medium);
-            details.setMinHeight(ui.dp(30));
-            details.setPaddingRelative(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
-            details.setBackground(ui.ripple(ui.soft, 10));
+            details.setTextSize(13f);
+            details.setTypeface(ui.regular);
+            details.setMinHeight(ui.dp(32));
+            details.setPaddingRelative(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
             details.setContentDescription("查看" + name.getText() + description);
             heading.addView(details);
             return heading;

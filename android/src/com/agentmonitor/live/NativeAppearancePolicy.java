@@ -19,10 +19,10 @@ public final class NativeAppearancePolicy {
     }
     public static int background(String mode, boolean dark) {
         switch (mode(mode)) {
-            case "sand": return dark ? 0xff1b1917 : 0xfff5f1e9;
-            case "mist": return dark ? 0xff141c1a : 0xffedf3ef;
-            case "blue": return dark ? 0xff141b24 : 0xffedf2f8;
-            default: return dark ? 0xff15191f : 0xfff7f8fa;
+            case "sand": return dark ? 0xff171513 : 0xfff3efe7;
+            case "mist": return dark ? 0xff121816 : 0xffebf1ed;
+            case "blue": return dark ? 0xff111720 : 0xffebf0f7;
+            default: return dark ? 0xff111318 : 0xfff2f3f7;
         }
     }
     public static int header(String mode, boolean dark) {

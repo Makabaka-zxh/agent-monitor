@@ -102,10 +102,9 @@ public final class MainActivity extends Activity {
     private TextView taskSearchSummary;
     private TextView expandedRootTitle, taskSearchAffordanceLabel;
     private View taskSearchAffordance, heroSearchButton;
-    private LinearLayout telemetryCard, taskHeroCard, expandedRootActions, expandedRootRow;
-    private TextView telemetryCallsign, telemetryQuotaValue;
-    private NativeUi.DotMatrixView telemetryMatrix;
-    private String telemetryStyleKey = "", taskHeroStyleKey = "";
+    private LinearLayout taskHeroCard, expandedRootActions, expandedRootRow;
+    private TextView telemetryCallsign;
+    private String taskHeroStyleKey = "";
     private TextView[] taskSourcePills;
     private TextView taskHeadingTitle;
     private LinearLayout taskHeadingTool;
@@ -117,7 +116,7 @@ public final class MainActivity extends Activity {
     private NativeSearchPresentationPolicy.FocusRestore pendingTaskSearchFocus;
     private LinearLayout accountCard;
     private TextView accountName, accountSubtitle, accountRetry;
-    private TextView accountStatDevices, accountStatTasks, accountStatSync, accountBentoDevicesSub, accountBentoSyncSub, accountSessionsValue;
+    private TextView accountDevicesValue, accountSyncValue, accountSessionsValue;
     private ImageView accountAvatar;
     private View accountChevron;
     private boolean accountFailed;
@@ -517,7 +516,7 @@ public final class MainActivity extends Activity {
         if (taskSearchPanel != null) pageHeader.removeView(taskSearchPanel);
         taskSearchInput = null; taskSearchClear = null; taskSearchSummary = null; taskSearchPanel = null; taskSearchToggle = null;
         expandedRootTitle = null; expandedRootOpening = 0; taskSearchAffordance = null; taskSearchAffordanceLabel = null; heroSearchButton = null;
-        telemetryCard = null; telemetryCallsign = null; telemetryQuotaValue = null; telemetryMatrix = null; telemetryStyleKey = "";
+        telemetryCallsign = null;
         taskSourcePills = null;
         taskHeroCard = null; taskHeroStyleKey = ""; expandedRootActions = null; expandedRootRow = null;
         UsageAlerts.dismissSettings(this); liveSettings.dismiss(); currentSettingsSheet = ""; settingsSheetDialog = null;
@@ -533,7 +532,7 @@ public final class MainActivity extends Activity {
         list = null; scroll = null; fixedBottomAction = null; taskAdapter = null; deviceAdapter = null; taskScopeFilter = null; taskSourceFilter = null; taskPendingEntry = null; taskSourceCounts = null; taskDetail = null; trackingButton = null; trackingNote = null; archiveButton = null; emptyStateContainer = null; emptyLabel = null; emptyShowAllButton = null; syncDiagnosticsBody = null; deviceStatus = null; nameInput = null; avatarView = null; outputSwitch = null; profileSaveButton = null; avatarPickButton = null;
         loginStatus = null; loginNote = null; loginButton = null; loginCheckButton = null;
         accountCard = null; accountName = null; accountSubtitle = null; accountRetry = null; accountAvatar = null; accountChevron = null;
-        accountStatDevices = null; accountStatTasks = null; accountStatSync = null; accountBentoDevicesSub = null; accountBentoSyncSub = null; accountSessionsValue = null;
+        accountDevicesValue = null; accountSyncValue = null; accountSessionsValue = null;
         body.animate().cancel(); body.setAlpha(1); body.setTranslationY(0); body.setTranslationX(0); body.removeAllViews(); titleBar.removeAllViews();
         titleBar.animate().cancel(); titleBar.setAlpha(1); titleBar.setTranslationX(0); titleBar.setTranslationY(0);
         titleHeading = null; titleActions = null; connection = null; appearancePage = null;
@@ -624,86 +623,50 @@ public final class MainActivity extends Activity {
     private boolean usesCollapsingTitle() { return page.equals("tasks") || page.equals("usage") || page.equals("account"); }
     private void addExpandedRootTitle(LinearLayout column) {
         setVerticalPadding(column, 0, column.getPaddingBottom());
-        int heroDp = 52;
-        TextView heading = ui.heading(pageTitle(), 28);
-        heading.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        heading.setMinHeight(ui.dp(heroDp));
-        heading.setPadding(ui.dp(2), ui.dp(10), ui.dp(2), ui.dp(10));
-        LinearLayout heroRow = ui.row();
-        heroRow.setGravity(Gravity.CENTER_VERTICAL);
-        heroRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout quickActions = ui.row();
-        quickActions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout hero = ui.column();
+        hero.setGravity(Gravity.CENTER);
+        TextView heading = ui.heading(pageTitle(), 34);
+        heading.setGravity(Gravity.CENTER);
+        heading.setPadding(ui.dp(24), 0, ui.dp(24), 0);
+        hero.addView(heading, wrap());
         if (page.equals("tasks")) {
-            heroSearchButton = buildHeroQuickPill("search", "", "搜索任务", () -> setTaskSearchExpanded(!taskSearchExpanded, true), false);
-            View scanBtn = buildHeroQuickPill("scan", "", "扫码连接电脑", this::scanComputerPairing, false);
-            View newBtn = buildHeroQuickPill("plus", "新建", "新建远程任务", () -> showNewTaskSheet(""), true);
-            LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(-2, -2);
-            scanLp.setMarginStart(ui.dp(7));
-            LinearLayout.LayoutParams newLp = new LinearLayout.LayoutParams(-2, -2);
-            newLp.setMarginStart(ui.dp(7));
-            quickActions.addView(heroSearchButton, new LinearLayout.LayoutParams(-2, -2));
-            quickActions.addView(scanBtn, scanLp);
-            quickActions.addView(newBtn, newLp);
-        } else if (page.equals("usage")) {
-            View bellBtn = buildHeroQuickPill("bell", "提醒", "用量提醒设置", () -> UsageAlerts.showSettings(this), false);
-            View refBtn = buildHeroQuickPill("refresh", "", "刷新用量", () -> { nextUsage = 0; fetchUsage(); }, false);
-            LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(-2, -2);
-            refLp.setMarginStart(ui.dp(7));
-            quickActions.addView(bellBtn, new LinearLayout.LayoutParams(-2, -2));
-            quickActions.addView(refBtn, refLp);
-        } else if (page.equals("account")) {
-            View scanBtn = buildHeroQuickPill("scan", "", "扫码连接电脑", this::scanComputerPairing, false);
-            View setBtn = buildHeroQuickPill("settings", "", "打开设置", () -> navigate("settings", ""), false);
-            LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(-2, -2);
-            setLp.setMarginStart(ui.dp(7));
-            quickActions.addView(scanBtn, new LinearLayout.LayoutParams(-2, -2));
-            quickActions.addView(setBtn, setLp);
+            telemetryCallsign = ui.text("", 13.5f, false);
+            telemetryCallsign.setTextColor(ui.muted);
+            telemetryCallsign.setGravity(Gravity.CENTER);
+            telemetryCallsign.setSingleLine(true);
+            telemetryCallsign.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            telemetryCallsign.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(2));
+            telemetryCallsign.setClickable(true);
+            telemetryCallsign.setFocusable(true);
+            telemetryCallsign.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            telemetryCallsign.setOnClickListener(v -> {
+                if (expandedRootRow != null && expandedRootRow.getAlpha() < 0.25f) return;
+                ui.tickHaptic(v);
+                if (NativeWorkbenchOverview.waitingCount(snapshot, stale()) > 0) showPendingTasksSheet();
+                else navigate("devices", "");
+            });
+            hero.addView(telemetryCallsign, wrap());
+            updateTelemetryCockpit();
         }
-        expandedRootActions = quickActions;
-        expandedRootRow = heroRow;
-        heroRow.addView(quickActions, new LinearLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams heroLp = wrap();
-        heroLp.bottomMargin = ui.dp(6);
-        column.addView(heroRow, heroLp);
+        expandedRootActions = null;
+        expandedRootRow = hero;
         expandedRootTitle = heading;
+        column.addView(hero, wrap());
         updateCollapsingTitle(0);
     }
-    private View buildHeroQuickPill(String iconName, String labelText, String contentDesc, Runnable action, boolean primaryAccent) {
-        LinearLayout pill = ui.row();
-        pill.setGravity(Gravity.CENTER);
-        pill.setMinimumHeight(ui.dp(36));
-        pill.setMinimumWidth(ui.dp(36));
-        pill.setPaddingRelative(ui.dp(labelText.isEmpty() ? 9 : 12), ui.dp(7), ui.dp(labelText.isEmpty() ? 9 : 13), ui.dp(7));
-        if (primaryAccent) {
-            pill.setBackground(ui.ripple(ui.accent, 12));
-        } else {
-            pill.setBackground(ui.specularCardRipple(ui.surface, 12, 0, false));
-        }
-        pill.setFocusable(true);
-        pill.setClickable(true);
-        pill.setContentDescription(contentDesc);
-        pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        ui.pressFeedback(pill, .96f);
-        pill.setOnClickListener(v -> {
-            if (expandedRootActions != null && expandedRootActions.getAlpha() < 0.25f) return;
-            ui.tickHaptic(v);
+    private View buildThumbIconAction(String iconName, String contentDesc, Runnable action) {
+        View btn = ui.iconButton(iconName, contentDesc, () -> {
+            ui.tickHaptic(stage);
             if (action != null) action.run();
         });
-        NativeUi.Icon glyph = (NativeUi.Icon) ui.icon(iconName, 16);
-        int fg = primaryAccent ? (ui.dark ? ui.bg : Color.WHITE) : (labelText.isEmpty() ? ui.text : ui.accent);
-        glyph.setInk(fg);
-        pill.addView(glyph, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
-        if (!labelText.isEmpty()) {
-            TextView txt = ui.text(labelText, 12.5f, true);
-            ui.applyControlSpacing(txt);
-            txt.setTextColor(fg);
-            txt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.setMarginStart(ui.dp(4.5f));
-            pill.addView(txt, lp);
+        if (btn instanceof NativeUi.Icon) {
+            ((NativeUi.Icon) btn).setInk(ui.text);
         }
-        return pill;
+        btn.setMinimumWidth(ui.dp(38));
+        btn.setMinimumHeight(ui.dp(38));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
+        btn.setBackground(ui.ripple(Color.TRANSPARENT, 19));
+        return btn;
     }
     private void updateExpandedRootSpacing(boolean pinned) {
         if (!integratedHeader || expandedRootTitle == null) return;
@@ -711,14 +674,17 @@ public final class MainActivity extends Activity {
             int nextVis = pinned ? View.GONE : View.VISIBLE;
             if (expandedRootRow.getVisibility() != nextVis) expandedRootRow.setVisibility(nextVis);
         }
-        int heroDp = 52;
-        int basePad = ui.dp(12);
-        int opening = ui.dp(6);
+        if (pinned) return;
+        int extraToolbarPadding = 2 * ui.dp(8) - titleBar.getPaddingTop() - titleBar.getPaddingBottom();
+        int unpaintedClearance = extraToolbarPadding + titleBar.getMeasuredHeight() + pageRule.getLayoutParams().height;
+        int opening = Math.max(0, ui.dp(page.equals("tasks") ? 18 : 22) + unpaintedClearance);
         if (expandedRootOpening == opening) return;
         expandedRootOpening = opening;
-        int textInsets = basePad + opening;
-        expandedRootTitle.setMinHeight(ui.dp(heroDp) + opening);
-        setVerticalPadding(expandedRootTitle, opening + basePad / 2, textInsets - (opening + basePad / 2));
+        int heroDp = page.equals("tasks") ? 124 : 118;
+        int textInsets = ui.dp(24) + ui.dp(24) + opening;
+        View target = expandedRootRow != null ? expandedRootRow : expandedRootTitle;
+        target.setMinimumHeight(ui.dp(heroDp) + opening);
+        setVerticalPadding(target, textInsets / 2, textInsets - textInsets / 2);
     }
     private void updateListTitle(ListView target) {
         if (list != target || expandedRootTitle == null || target.getChildCount() == 0) return;
@@ -747,8 +713,9 @@ public final class MainActivity extends Activity {
     }
     private void updateCollapsingTitle(int offset) {
         if (expandedRootTitle == null || title == null) return;
-        int extent = expandedRootTitle.getHeight() - expandedRootOpening;
-        if (extent <= 0) extent = expandedRootTitle.getMinHeight() - expandedRootOpening;
+        View heroTarget = expandedRootRow != null ? expandedRootRow : expandedRootTitle;
+        int extent = heroTarget.getHeight() - expandedRootOpening;
+        if (extent <= 0) extent = heroTarget.getMinimumHeight() - expandedRootOpening;
         float progress = Math.max(0f, Math.min(1f, offset / (float) Math.max(1, extent)));
         boolean motion = ui.motionEnabled();
         compactTitleAlpha = motion ? ramp(progress, .10f, .57f) : progress < .32f ? 0f : 1f;
@@ -788,6 +755,9 @@ public final class MainActivity extends Activity {
         if (expandedRootTitle != null) {
             expandedRootTitle.setImportantForAccessibility(compactOwnsHeading ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             expandedRootTitle.setAlpha(expandedTitleAlpha);
+        }
+        if (expandedRootRow != null) {
+            expandedRootRow.setAlpha(expandedTitleAlpha);
         }
         if (expandedRootActions != null) {
             expandedRootActions.setAlpha(expandedTitleAlpha);
@@ -897,11 +867,15 @@ public final class MainActivity extends Activity {
         column.setFocusableInTouchMode(true);
         LinearLayout filters = ui.column(); filters.setPadding(0, ui.dp(2), 0, ui.dp(10));
         addExpandedRootTitle(filters);
-        addTelemetryCockpit(filters);
         addTaskSearchAffordance(filters);
+
+        LinearLayout toolbarRow = ui.row();
+        toolbarRow.setGravity(Gravity.CENTER_VERTICAL);
 
         HorizontalScrollView stripScroll = new HorizontalScrollView(this);
         stripScroll.setHorizontalScrollBarEnabled(false);
+        stripScroll.setHorizontalFadingEdgeEnabled(true);
+        stripScroll.setFadingEdgeLength(ui.dp(16));
         stripScroll.setClipToPadding(false);
         stripScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout strip = ui.row();
@@ -910,13 +884,13 @@ public final class MainActivity extends Activity {
         taskPendingEntry = ui.button("", false, () -> { ui.tickHaptic(taskPendingEntry); showPendingTasksSheet(); });
         taskPendingEntry.setSingleLine(true);
         taskPendingEntry.setTextSize(12.5f);
-        taskPendingEntry.setPaddingRelative(ui.dp(11), ui.dp(7), ui.dp(11), ui.dp(7));
+        taskPendingEntry.setPaddingRelative(ui.dp(11), ui.dp(6), ui.dp(11), ui.dp(6));
         taskPendingEntry.setMinHeight(ui.dp(34));
         taskPendingEntry.setTextColor(ui.gateAmber);
-        taskPendingEntry.setBackground(ui.specularCardRipple(NativeUi.withAlpha(ui.gateAmber, ui.dark ? 40 : 22), 17, ui.gateAmber, true));
+        taskPendingEntry.setBackground(ui.ripple(NativeUi.withAlpha(ui.gateAmber, ui.dark ? 38 : 22), 17));
         taskPendingEntry.setVisibility(View.GONE);
         LinearLayout.LayoutParams pendingParams = new LinearLayout.LayoutParams(-2, -2);
-        pendingParams.setMarginEnd(ui.dp(7));
+        pendingParams.setMarginEnd(ui.dp(6));
         strip.addView(taskPendingEntry, pendingParams);
 
         taskSourcePills = new TextView[TASK_SOURCES.length];
@@ -934,26 +908,42 @@ public final class MainActivity extends Activity {
                 persistFilter();
             });
             LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-            pillLp.setMarginEnd(ui.dp(6));
+            pillLp.setMarginEnd(ui.dp(1));
             strip.addView(pill, pillLp);
             taskSourcePills[i] = pill;
         }
 
         View sep = new View(this);
         sep.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(1)), ui.dp(15));
-        sepLp.setMarginStart(ui.dp(2));
-        sepLp.setMarginEnd(ui.dp(8));
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(1)), ui.dp(14));
+        sepLp.setMarginStart(ui.dp(4));
+        sepLp.setMarginEnd(ui.dp(6));
         strip.addView(sep, sepLp);
 
         taskScopeFilter = taskFilterButton(false);
         strip.addView(taskScopeFilter, new LinearLayout.LayoutParams(-2, -2));
 
         stripScroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
-        filters.addView(stripScroll, wrap());
+        toolbarRow.addView(stripScroll, new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout thumbActions = ui.row();
+        thumbActions.setGravity(Gravity.CENTER_VERTICAL);
+        heroSearchButton = buildThumbIconAction("search", "展开搜索", () -> setTaskSearchExpanded(!taskSearchExpanded, true));
+        thumbActions.addView(heroSearchButton);
+        View newTaskBtn = buildThumbIconAction("plus", "新建远程任务", () -> showNewTaskSheet(""));
+        LinearLayout.LayoutParams plusLp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38));
+        plusLp.setMarginStart(ui.dp(2));
+        thumbActions.addView(newTaskBtn, plusLp);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-2, -2);
+        actionsLp.setMarginStart(ui.dp(6));
+        toolbarRow.addView(thumbActions, actionsLp);
+        expandedRootActions = thumbActions;
+
+        filters.addView(toolbarRow, wrap());
 
         updateTaskFilterLabels();
         buildTaskSearch(filters);
+        updateSearchToggle();
         taskAdapter = new NativePages.TaskAdapter(ui, taskCallbacks()); list = NativePages.list(ui, null);
         list.setItemsCanFocus(true);
         list.addHeaderView(filters, null, false);
@@ -968,13 +958,13 @@ public final class MainActivity extends Activity {
         column.requestFocus();
     }
     private TextView buildFilterPill(Runnable onTap) {
-        TextView pill = ui.text("", 12.5f, false);
+        TextView pill = ui.text("", 13f, false);
         ui.applyControlSpacing(pill);
         ui.applyTabular(pill);
         pill.setSingleLine(true);
         pill.setMinHeight(ui.dp(34));
         pill.setGravity(Gravity.CENTER);
-        pill.setPaddingRelative(ui.dp(12), ui.dp(7), ui.dp(12), ui.dp(7));
+        pill.setPaddingRelative(ui.dp(9.5f), ui.dp(6), ui.dp(9.5f), ui.dp(6));
         pill.setFocusable(true);
         pill.setClickable(true);
         pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
@@ -988,63 +978,8 @@ public final class MainActivity extends Activity {
         if ("antigravity".equals(key)) return "Antigravity";
         return "全部";
     }
-    private void addTelemetryCockpit(LinearLayout filters) {
-        LinearLayout card = ui.row();
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPaddingRelative(ui.dp(14), ui.dp(10), ui.dp(10), ui.dp(10));
-        card.setBackground(ui.specularCard(ui.surface, 16, 0, false));
-
-        LinearLayout leftTap = ui.row();
-        leftTap.setGravity(Gravity.CENTER_VERTICAL);
-        leftTap.setBackground(ui.ripple(Color.TRANSPARENT, 10));
-        leftTap.setPaddingRelative(ui.dp(2), ui.dp(3), ui.dp(8), ui.dp(3));
-        leftTap.setClickable(true);
-        leftTap.setFocusable(true);
-        leftTap.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        leftTap.setContentDescription("查看在线电脑与运行状态");
-        leftTap.setOnClickListener(v -> {
-            ui.tickHaptic(v);
-            if (NativeWorkbenchOverview.waitingCount(snapshot, stale()) > 0) showPendingTasksSheet();
-            else navigate("devices", "");
-        });
-
-        telemetryMatrix = ui.dotMatrix(4);
-        leftTap.addView(telemetryMatrix, new LinearLayout.LayoutParams(telemetryMatrix.getLayoutParams().width, telemetryMatrix.getLayoutParams().height));
-
-        telemetryCallsign = ui.text("正在连接工作台…", 13f, false);
-        telemetryCallsign.setTypeface(ui.medium);
-        ui.applyTabular(telemetryCallsign);
-        ui.applyControlSpacing(telemetryCallsign);
-        telemetryCallsign.setSingleLine(true);
-        telemetryCallsign.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(0, -2, 1);
-        callLp.setMarginStart(ui.dp(9));
-        leftTap.addView(telemetryCallsign, callLp);
-
-        card.addView(leftTap, new LinearLayout.LayoutParams(0, -2, 1));
-
-        telemetryQuotaValue = ui.tabular("用量看板 ›", 12f, false);
-        telemetryQuotaValue.setSingleLine(true);
-        telemetryQuotaValue.setPaddingRelative(ui.dp(10), ui.dp(5.5f), ui.dp(10), ui.dp(5.5f));
-        telemetryQuotaValue.setBackground(ui.ripple(ui.soft, 10));
-        telemetryQuotaValue.setTextColor(ui.accent);
-        telemetryQuotaValue.setClickable(true);
-        telemetryQuotaValue.setFocusable(true);
-        telemetryQuotaValue.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        telemetryQuotaValue.setContentDescription("打开官方额度与本地用量");
-        telemetryQuotaValue.setOnClickListener(v -> { ui.tickHaptic(v); navigate("usage", ""); });
-        LinearLayout.LayoutParams quotaLp = new LinearLayout.LayoutParams(-2, -2);
-        quotaLp.setMarginStart(ui.dp(6));
-        card.addView(telemetryQuotaValue, quotaLp);
-
-        LinearLayout.LayoutParams cardLp = wrap();
-        cardLp.bottomMargin = ui.dp(10);
-        filters.addView(card, cardLp);
-        telemetryCard = card;
-        updateTelemetryCockpit();
-    }
     private void updateTelemetryCockpit() {
-        if (telemetryCard == null || !page.equals("tasks")) return;
+        if (telemetryCallsign == null || !page.equals("tasks")) return;
         boolean isStale = stale();
         JSONArray comps = devices();
         int onlineCount = 0;
@@ -1071,102 +1006,48 @@ public final class MainActivity extends Activity {
             }
         }
 
-        String deckState;
         String callsignText;
-        int deckAccent;
+        int callsignColor = ui.muted;
+        boolean emphasize = false;
         if (snapshot == null) {
-            deckState = "standby";
-            callsignText = failed ? "连接暂不可用 · 点此查看" : "正在同步工作台…";
-            deckAccent = failed ? ui.gateAmber : ui.accent;
+            callsignText = failed ? "连接暂不可用 · 点按查看" : "正在连接工作台…";
+            if (failed) { callsignColor = ui.gateAmber; emphasize = true; }
         } else if (isStale) {
-            deckState = "standby";
             callsignText = "连接中断 · 显示上次记录";
-            deckAccent = ui.muted;
         } else if (waitingCount > 0) {
-            deckState = "waiting";
-            callsignText = waitingCount + " 项待你处理 · " + onlineCount + " 台在线";
-            deckAccent = ui.gateAmber;
+            callsignText = waitingCount + " 项待你处理 · 点按查看";
+            callsignColor = ui.gateAmber;
+            emphasize = true;
         } else if (runningCount > 0) {
-            deckState = "running";
-            callsignText = onlineCount + " 台在线 · " + runningCount + " 项执行中";
-            deckAccent = ui.liveCyan;
+            callsignText = onlineCount + " 台电脑在线 · " + runningCount + " 项执行中";
         } else if (errorCount > 0) {
-            deckState = "error";
-            callsignText = onlineCount + " 台在线 · " + errorCount + " 项需留意";
-            deckAccent = ui.errCoral;
+            callsignText = onlineCount + " 台电脑在线 · " + errorCount + " 项需留意";
+            callsignColor = ui.errCoral;
+            emphasize = true;
         } else if (onlineCount > 0) {
-            deckState = "online";
-            callsignText = onlineCount + " 台电脑在线 · 随时就绪";
-            deckAccent = ui.okEmerald;
+            callsignText = onlineCount + " 台电脑在线";
         } else {
-            deckState = "standby";
-            callsignText = "暂无在线电脑 · 点按连接";
-            deckAccent = ui.muted;
+            callsignText = "暂无在线电脑 · 点按配对";
         }
 
-        telemetryMatrix.setState(deckState, deckAccent);
-        telemetryCallsign.setText(callsignText);
-        telemetryCallsign.setTextColor(waitingCount > 0 ? ui.gateAmber : ui.text);
-
-        JSONObject usage = snapshot != null && snapshot.optJSONObject("usage") != null
-                ? snapshot.optJSONObject("usage") : usageSummary;
-        long todaySum = 0;
-        boolean hasToday = false;
-        Double primaryCodexRem = null;
-        long nowMs = System.currentTimeMillis();
-        if (usage != null) {
-            JSONArray providers = usage.optJSONArray("providers");
-            for (int i = 0; providers != null && i < providers.length(); i++) {
-                JSONObject p = providers.optJSONObject(i);
-                if (p == null) continue;
-                String pTool = p.optString("tool");
-                if (!p.isNull("today_tokens")) {
-                    long tok = p.optLong("today_tokens", -1);
-                    if (tok >= 0) { todaySum += tok; hasToday = true; }
-                }
-                if ("codex".equals(pTool)) {
-                    JSONArray qArr = p.optJSONArray("quotas");
-                    for (int j = 0; qArr != null && j < qArr.length(); j++) {
-                        JSONObject q = qArr.optJSONObject(j);
-                        if (q == null || q.optBoolean("stale", false)) continue;
-                        long reset = NativeUsageFormat.epochMillis(q.opt("resets_at"));
-                        Double left = NativeUsageFormat.percent(q.opt("remaining_percent"));
-                        Double used = NativeUsageFormat.percent(q.opt("used_percent"));
-                        if (!NativeUsagePresentation.quotaVisible(left, used, reset, nowMs)) continue;
-                        Double rem = left != null ? left : (used != null ? Math.max(0.0, 100.0 - used) : null);
-                        if (rem != null && (primaryCodexRem == null || rem < primaryCodexRem)) primaryCodexRem = rem;
-                    }
-                }
-            }
+        if (!android.text.TextUtils.equals(telemetryCallsign.getText(), callsignText)) {
+            telemetryCallsign.setText(callsignText);
         }
-        if (hasToday && todaySum > 0) {
-            telemetryQuotaValue.setText("今日 " + NativeUsageFormat.compact(todaySum) + " ›");
-            telemetryQuotaValue.setTextColor(ui.accent);
-        } else if (primaryCodexRem != null) {
-            telemetryQuotaValue.setText("额度 " + NativeUsageFormat.percentage(primaryCodexRem) + " ›");
-            telemetryQuotaValue.setTextColor(primaryCodexRem <= 15.0 ? ui.gateAmber : ui.accent);
-        } else {
-            telemetryQuotaValue.setText("用量看板 ›");
-            telemetryQuotaValue.setTextColor(ui.accent);
-        }
-
-        boolean activeGlow = waitingCount > 0;
-        String nextStyle = deckState + "|" + deckAccent + "|" + (activeGlow ? "1" : "0") + "|" + (ui.dark ? "1" : "0");
-        if (!nextStyle.equals(telemetryStyleKey)) {
-            telemetryStyleKey = nextStyle;
-            telemetryCard.setBackground(ui.specularCard(ui.surface, 16, activeGlow ? deckAccent : 0, activeGlow));
-        }
+        telemetryCallsign.setTextColor(callsignColor);
+        telemetryCallsign.setTypeface(emphasize ? ui.medium : ui.regular);
+        telemetryCallsign.setContentDescription(callsignText);
     }
     private void addTaskSearchAffordance(LinearLayout filters) {
         LinearLayout action = ui.row();
-        action.setBackground(ui.specularCardRipple(ui.surface, 14, ui.accent, true));
-        action.setPaddingRelative(ui.dp(12), ui.dp(8), ui.dp(8), ui.dp(8));
+        action.setBackground(ui.ripple(ui.surface, 16));
+        action.setPaddingRelative(ui.dp(13), ui.dp(8), ui.dp(8), ui.dp(8));
         action.setMinimumHeight(ui.dp(38));
         NativeUi.Icon icon = (NativeUi.Icon) ui.icon("search", 16);
-        icon.setInk(ui.accent);
+        icon.setInk(ui.muted);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         action.addView(icon);
-        taskSearchAffordanceLabel = ui.text("", 13f, true);
+        taskSearchAffordanceLabel = ui.text("", 13f, false);
+        taskSearchAffordanceLabel.setTypeface(ui.medium);
         taskSearchAffordanceLabel.setSingleLine(true);
         taskSearchAffordanceLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         taskSearchAffordanceLabel.setGravity(Gravity.CENTER_VERTICAL);
@@ -1185,7 +1066,7 @@ public final class MainActivity extends Activity {
         action.setFocusable(true);
         action.setAccessibilityDelegate(NativeUi.buttonAccessibility());
         action.setVisibility(View.GONE);
-        LinearLayout.LayoutParams row = wrap(); row.bottomMargin = ui.dp(9); filters.addView(action, row);
+        LinearLayout.LayoutParams row = wrap(); row.bottomMargin = ui.dp(8); filters.addView(action, row);
         taskSearchAffordance = action;
         updateSearchToggle();
     }
@@ -1211,10 +1092,10 @@ public final class MainActivity extends Activity {
         if (taskScopeFilter != null) {
             String scopeLabel = TASK_SCOPE_LABELS[filterIndex(TASK_SCOPES, scope)];
             bindTaskFilterLabel(taskScopeFilter, scopeLabel);
-            boolean narrowed = !"all".equals(scope);
-            taskScopeFilter.setTextColor(narrowed ? ui.accent : ui.muted);
-            taskScopeFilter.setTypeface(narrowed ? ui.strong : ui.medium);
-            taskScopeFilter.setBackground(ui.ripple(narrowed ? NativeUi.withAlpha(ui.accent, ui.dark ? 38 : 20) : ui.soft, 17));
+            boolean narrowed = !"active".equals(scope);
+            taskScopeFilter.setTextColor(narrowed ? ui.text : ui.muted);
+            taskScopeFilter.setTypeface(narrowed ? ui.medium : ui.regular);
+            taskScopeFilter.setBackground(ui.ripple(narrowed ? ui.soft : Color.TRANSPARENT, 17));
         }
         if (taskSourcePills != null) {
             String activeTool = NativeScreenPolicy.tool(tool);
@@ -1223,22 +1104,20 @@ public final class MainActivity extends Activity {
                 TextView pill = taskSourcePills[i];
                 if (pill == null) continue;
                 boolean selected = key.equals(activeTool);
-                String countSuffix = (taskSourceCounts != null && i < taskSourceCounts.length && snapshot != null)
-                        ? (" " + taskSourceCounts[i]) : "";
-                String text = shortToolFilterName(key) + countSuffix;
+                String text = shortToolFilterName(key);
                 if (!android.text.TextUtils.equals(pill.getText(), text)) pill.setText(text);
                 pill.setSelected(selected);
-                pill.setContentDescription(NativeScreenPolicy.toolLabel(key) + (countSuffix.isEmpty() ? "" : "，" + taskSourceCounts[i] + " 项"));
-                int tint = "all".equals(key) ? ui.accent : ui.toolAccent(key);
+                String countDesc = (taskSourceCounts != null && i < taskSourceCounts.length && snapshot != null)
+                        ? ("，" + taskSourceCounts[i] + " 项") : "";
+                pill.setContentDescription(NativeScreenPolicy.toolLabel(key) + countDesc);
                 if (selected) {
-                    pill.setTextColor("all".equals(key) ? (ui.dark ? ui.bg : Color.WHITE) : tint);
-                    pill.setTypeface(ui.strong);
-                    int fill = "all".equals(key) ? ui.accent : NativeUi.withAlpha(tint, ui.dark ? 44 : 24);
-                    pill.setBackground(ui.specularCardRipple(fill, 17, "all".equals(key) ? 0 : tint, !"all".equals(key)));
+                    pill.setTextColor(ui.dark ? ui.bg : Color.WHITE);
+                    pill.setTypeface(ui.medium);
+                    pill.setBackground(ui.ripple(ui.text, 17));
                 } else {
                     pill.setTextColor(ui.muted);
-                    pill.setTypeface(ui.medium);
-                    pill.setBackground(ui.specularCardRipple(ui.surface, 17, 0, false));
+                    pill.setTypeface(ui.regular);
+                    pill.setBackground(ui.ripple(Color.TRANSPARENT, 17));
                 }
             }
         }
@@ -1501,7 +1380,7 @@ public final class MainActivity extends Activity {
                 final NativeDevPreviewPolicy.PreviewItem item = items.get(i);
                 LinearLayout bar = ui.row();
                 bar.setGravity(Gravity.CENTER_VERTICAL);
-                bar.setBackground(ui.bordered(ui.bg, 14));
+                bar.setBackground(ui.rounded(ui.soft, 14));
                 bar.setPaddingRelative(ui.dp(12), ui.dp(9), ui.dp(10), ui.dp(9));
                 NativeUi.Icon globe = (NativeUi.Icon) ui.icon("globe", 17);
                 globe.setInk(item.loopbackOnly() ? ui.warning : ui.accent);
@@ -1646,13 +1525,12 @@ public final class MainActivity extends Activity {
         taskSearchToggle.setContentDescription(taskSearchExpanded ? "收起搜索，保留当前关键词"
                 : filtered ? "展开搜索，当前关键词：" + taskQuery : "展开搜索");
         if (Build.VERSION.SDK_INT >= 30) taskSearchToggle.setStateDescription(taskSearchExpanded ? "已展开" : "已收起");
-        if (heroSearchButton instanceof LinearLayout) {
+        if (heroSearchButton != null) {
             boolean activeHero = taskSearchExpanded || filtered;
-            heroSearchButton.setBackground(activeHero
-                    ? ui.specularCardRipple(NativeUi.withAlpha(ui.accent, ui.dark ? 42 : 22), 12, ui.accent, true)
-                    : ui.specularCardRipple(ui.surface, 12, 0, false));
-            View iconChild = ((LinearLayout) heroSearchButton).getChildAt(0);
-            if (iconChild instanceof NativeUi.Icon) ((NativeUi.Icon) iconChild).setInk(activeHero ? ui.accent : ui.text);
+            heroSearchButton.setBackground(ui.ripple(activeHero ? ui.soft : Color.TRANSPARENT, 19));
+            if (heroSearchButton instanceof NativeUi.Icon) {
+                ((NativeUi.Icon) heroSearchButton).setInk(activeHero ? ui.accent : ui.text);
+            }
         }
         if (taskSearchAffordance != null) {
             boolean showChip = filtered && !taskSearchExpanded;
@@ -1660,7 +1538,7 @@ public final class MainActivity extends Activity {
             if (showChip) {
                 String label = "筛选词：" + taskQuery;
                 if (!android.text.TextUtils.equals(taskSearchAffordanceLabel.getText(), label)) taskSearchAffordanceLabel.setText(label);
-                taskSearchAffordanceLabel.setTextColor(ui.accent);
+                taskSearchAffordanceLabel.setTextColor(ui.text);
                 taskSearchAffordance.setContentDescription("编辑搜索，当前关键词：" + taskQuery);
             }
         }
@@ -1793,13 +1671,10 @@ public final class MainActivity extends Activity {
     }
     private void updateTaskHeroStyle(JSONObject task, JSONObject computer) {
         if (taskHeroCard == null || task == null) return;
-        String code = NativePages.status(task, computer, stale());
-        String toolName = task.optString("tool");
-        boolean activeGlow = "running".equals(code) || "waiting".equals(code) || "error".equals(code);
-        String nextKey = code + "|" + toolName + "|" + (ui.dark ? "1" : "0");
+        String nextKey = ui.dark ? "dark" : "light";
         if (!nextKey.equals(taskHeroStyleKey)) {
             taskHeroStyleKey = nextKey;
-            taskHeroCard.setBackground(ui.specularCard(ui.surface, 20, ui.railColor(code, toolName), activeGlow));
+            taskHeroCard.setBackground(ui.specularCard(ui.surface, 24, 0, false));
         }
     }
     private void buildTask() {
@@ -1852,21 +1727,25 @@ public final class MainActivity extends Activity {
         heroCard.addView(ui.space(12));
         heroCard.addView(taskDetail.view(), wrap());
 
+        View trackDivider = new View(this);
+        trackDivider.setBackgroundColor(ui.line);
+        LinearLayout.LayoutParams tdLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
+        tdLp.topMargin = ui.dp(14);
+        tdLp.bottomMargin = ui.dp(12);
+        heroCard.addView(trackDivider, tdLp);
+
         LinearLayout trackingRow = ui.row();
         trackingRow.setGravity(Gravity.CENTER_VERTICAL);
-        trackingRow.setBackground(ui.bordered(ui.bg, 14));
-        trackingRow.setPaddingRelative(ui.dp(11), ui.dp(9), ui.dp(10), ui.dp(9));
 
-        FrameLayout bellBadge = new FrameLayout(this);
-        bellBadge.setBackground(ui.rounded(ui.soft, 10));
-        View bellIcon = ui.icon("bell", 16);
-        bellBadge.addView(bellIcon, new FrameLayout.LayoutParams(ui.dp(16), ui.dp(16), Gravity.CENTER));
-        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32));
-        bellLp.setMarginEnd(ui.dp(10));
-        trackingRow.addView(bellBadge, bellLp);
+        NativeUi.Icon bellIcon = (NativeUi.Icon) ui.icon("bell", 18);
+        bellIcon.setInk(ui.muted);
+        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18));
+        bellLp.setMarginEnd(ui.dp(11));
+        trackingRow.addView(bellIcon, bellLp);
 
         LinearLayout trackWords = ui.column();
-        TextView trackTitle = ui.text("实况通知追踪", 14, true);
+        TextView trackTitle = ui.text("实况通知", 14.5f, false);
+        trackTitle.setTypeface(ui.medium);
         ui.applyControlSpacing(trackTitle);
         trackTitle.setSingleLine(true);
         trackTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1889,15 +1768,13 @@ public final class MainActivity extends Activity {
         });
         trackingButton.setSingleLine(true);
         trackingButton.setMinHeight(ui.dp(34));
-        trackingButton.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
+        trackingButton.setPadding(ui.dp(13), ui.dp(6), ui.dp(13), ui.dp(6));
         trackingButton.setTextSize(13);
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(-2, -2);
         tbLp.setMarginStart(ui.dp(10));
         trackingRow.addView(trackingButton, tbLp);
 
-        LinearLayout.LayoutParams trackBarLp = wrap();
-        trackBarLp.topMargin = ui.dp(14);
-        heroCard.addView(trackingRow, trackBarLp);
+        heroCard.addView(trackingRow, wrap());
 
         taskPreviewSection = ui.column();
         taskPreviewSection.setVisibility(View.GONE);
@@ -1952,7 +1829,7 @@ public final class MainActivity extends Activity {
         // Zone 4 (in-scroll): Default-Collapsed「会话详情」Accordion Card (Token, Directory, Management)
         column.addView(ui.space(14));
         LinearLayout accordionCard = ui.column();
-        accordionCard.setBackground(ui.specularCard(ui.surface, 20, 0, false));
+        accordionCard.setBackground(ui.specularCard(ui.surface, 24, 0, false));
         accordionCard.setClipToOutline(true);
 
         LinearLayout accordionHeader = ui.row();
@@ -2037,7 +1914,7 @@ public final class MainActivity extends Activity {
         LinearLayout column = ui.column(); body.addView(column, new FrameLayout.LayoutParams(-1, -1)); LinearLayout heading = ui.column(); heading.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(12));
         heading.addView(ui.text(computer.optString("name", "电脑"), 21, true), wrap()); heading.addView(ui.space(8)); deviceStatus = ui.text("", 14, false); deviceStatus.setTextColor(ui.muted); heading.addView(deviceStatus, wrap());
         final String computerId = computer.optString("id");
-        deviceNewTaskButton = ui.button("＋ 在这台电脑新建任务", false, () -> showNewTaskSheet(computerId));
+        deviceNewTaskButton = ui.button("新建远程任务", false, () -> showNewTaskSheet(computerId));
         deviceNewTaskButton.setVisibility(View.GONE);
         LinearLayout.LayoutParams newTaskParams = wrap();
         newTaskParams.topMargin = ui.dp(12);
@@ -2211,53 +2088,45 @@ public final class MainActivity extends Activity {
     private String accountSessionsSummary() {
         if (account == null) return "";
         int count = array(account, "native_devices").length() + array(account, "sessions").length();
-        return count > 0 ? count + " 台已登录" : "";
+        return count > 0 ? count + " 台" : "";
     }
     private void buildAccount() {
         if (snapshot == null && !snapshotBusy && !loadedToken.isEmpty()) {
             handler.post(this::fetchAccountSnapshot);
         }
         LinearLayout column = content();
-        LinearLayout heroShell = ui.column();
-        heroShell.setBackground(ui.specularCard(ui.surface, 22, 0, false));
-        heroShell.setClipToOutline(true);
 
         accountCard = ui.row();
-        accountCard.setPaddingRelative(ui.dp(18), ui.dp(16), ui.dp(12), ui.dp(15));
-        accountCard.setMinimumHeight(ui.dp(82));
-        accountCard.setBackground(ui.ripple(Color.TRANSPARENT, 0));
-        FrameLayout avatarRing = new FrameLayout(this);
-        avatarRing.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2));
-        avatarRing.setBackground(ui.rounded(ui.soft, 31));
-        avatarRing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        accountAvatar = avatar("", 54);
+        accountCard.setPaddingRelative(ui.dp(18), ui.dp(16), ui.dp(14), ui.dp(16));
+        accountCard.setMinimumHeight(ui.dp(84));
+        accountCard.setBackground(ui.specularCardRipple(ui.surface, 24, 0, false));
+        accountAvatar = avatar("", 56);
         accountAvatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        avatarRing.addView(accountAvatar, new FrameLayout.LayoutParams(ui.dp(54), ui.dp(54), Gravity.CENTER));
-        accountCard.addView(avatarRing, new LinearLayout.LayoutParams(ui.dp(58), ui.dp(58)));
+        accountCard.addView(accountAvatar, new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)));
 
         LinearLayout identity = ui.column();
         identity.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        accountName = ui.text("", 20, true);
+        accountName = ui.text("", 19.5f, true);
         accountName.setMaxLines(1);
         ui.applyControlSpacing(accountName);
         accountName.setEllipsize(android.text.TextUtils.TruncateAt.END);
         identity.addView(accountName, wrap());
-        accountSubtitle = ui.text("", 12.5f, false);
+        accountSubtitle = ui.text("", 13.5f, false);
         accountSubtitle.setTextColor(ui.muted);
         accountSubtitle.setSingleLine(true);
         accountSubtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         ui.applyControlSpacing(accountSubtitle);
         LinearLayout.LayoutParams profileParams = wrap();
-        profileParams.topMargin = ui.dp(5);
+        profileParams.topMargin = ui.dp(4);
         identity.addView(accountSubtitle, profileParams);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        params.setMarginStart(ui.dp(14)); params.setMarginEnd(ui.dp(6));
+        params.setMarginStart(ui.dp(15)); params.setMarginEnd(ui.dp(6));
         accountCard.addView(identity, params);
 
-        FrameLayout action = new FrameLayout(this); action.setMinimumWidth(ui.dp(44)); action.setMinimumHeight(ui.dp(44));
-        accountChevron = ui.icon("chevron", 19);
+        FrameLayout action = new FrameLayout(this); action.setMinimumWidth(ui.dp(40)); action.setMinimumHeight(ui.dp(40));
+        accountChevron = ui.icon("chevron", 17);
         accountChevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        action.addView(accountChevron, new FrameLayout.LayoutParams(ui.dp(19), ui.dp(19), Gravity.CENTER));
+        action.addView(accountChevron, new FrameLayout.LayoutParams(ui.dp(17), ui.dp(17), Gravity.CENTER));
         accountRetry = ui.text("重试", 14, true); accountRetry.setGravity(Gravity.CENTER); accountRetry.setMinWidth(ui.dp(44)); accountRetry.setMinHeight(ui.dp(44));
         accountRetry.setPadding(ui.dp(4), 0, ui.dp(4), 0); accountRetry.setBackground(ui.ripple(Color.TRANSPARENT, 12)); accountRetry.setTextColor(ui.accent);
         accountRetry.setContentDescription("重试读取账号"); accountRetry.setAccessibilityDelegate(NativeUi.buttonAccessibility()); accountRetry.setOnClickListener(v -> fetchAccount());
@@ -2265,65 +2134,38 @@ public final class MainActivity extends Activity {
         accountCard.setOnClickListener(v -> { ui.tickHaptic(v); navigate("profile", ""); });
         accountCard.setFocusable(true);
         accountCard.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        heroShell.addView(accountCard, wrap());
-
-        View statDivider = new View(this);
-        statDivider.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams sdLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
-        sdLp.setMarginStart(ui.dp(18)); sdLp.setMarginEnd(ui.dp(18));
-        heroShell.addView(statDivider, sdLp);
-
-        LinearLayout statsRow = ui.row();
-        statsRow.setPaddingRelative(ui.dp(10), ui.dp(11), ui.dp(10), ui.dp(12));
-        accountStatDevices = ui.tabular("—", 16f, true);
-        accountStatTasks = ui.tabular("—", 16f, true);
-        accountStatSync = ui.tabular("—", 15f, true);
-        statsRow.addView(buildAccountStatCell(accountStatDevices, "在线电脑", () -> navigate("devices", "")), new LinearLayout.LayoutParams(0, -2, 1));
-        statsRow.addView(buildAccountStatVertRule(), buildAccountStatVertRuleParams());
-        statsRow.addView(buildAccountStatCell(accountStatTasks, "同步任务", () -> navigate("tasks", "")), new LinearLayout.LayoutParams(0, -2, 1));
-        statsRow.addView(buildAccountStatVertRule(), buildAccountStatVertRuleParams());
-        statsRow.addView(buildAccountStatCell(accountStatSync, "结果同步", () -> navigate("sync", "")), new LinearLayout.LayoutParams(0, -2, 1));
-        heroShell.addView(statsRow, wrap());
-        column.addView(heroShell, wrap());
-
-        // 2-Column Bento Quick Tiles
-        LinearLayout bentoRow = ui.row();
-        LinearLayout.LayoutParams bentoRowLp = wrap();
-        bentoRowLp.topMargin = ui.dp(12);
-        accountBentoDevicesSub = ui.text("管理与新建会话", 12f, false);
-        accountBentoSyncSub = ui.text("最终结果与文件", 12f, false);
-        View devTile = buildBentoTile("devices", ui.liveCyan, "我的电脑", accountBentoDevicesSub, () -> navigate("devices", ""));
-        View syncTile = buildBentoTile("cloud", ui.okEmerald, "个人同步", accountBentoSyncSub, () -> navigate("sync", ""));
-        LinearLayout.LayoutParams leftTileLp = new LinearLayout.LayoutParams(0, -2, 1);
-        leftTileLp.setMarginEnd(ui.dp(6));
-        LinearLayout.LayoutParams rightTileLp = new LinearLayout.LayoutParams(0, -2, 1);
-        rightTileLp.setMarginStart(ui.dp(6));
-        bentoRow.addView(devTile, leftTileLp);
-        bentoRow.addView(syncTile, rightTileLp);
-        column.addView(bentoRow, bentoRowLp);
+        column.addView(accountCard, wrap());
 
         if (!TrackingService.trackedId.isEmpty()) {
-            View stop = modernMenuRow("close", ui.errCoral, "停止实况通知跟踪", "结束当前通知栏与焦点实况追踪", "", () -> {
+            View stop = modernMenuRow("close", ui.errCoral, "停止实况通知跟踪", "", "", () -> {
                 TrackingService.requestStop(this, TrackingService.generation);
                 savePosition(); showPage(false);
             });
-            addAccountSection(column, "正在跟踪", menuGroup(stop));
+            addAccountSection(column, "正在运行", menuGroup(stop));
         }
 
-        String diagLatency = syncDiagnosticsSample != null && syncDiagnosticsSample.lastRefreshMs >= 0
-                ? NativeSyncDiagnostics.formatDuration(syncDiagnosticsSample.lastRefreshMs) : "";
-        accountSessionsValue = ui.tabular(accountSessionsSummary(), 12.5f, false);
-        addAccountSection(column, "连接与安全", menuGroup(
-                modernMenuRow("scan", ui.agyTint, "添加电脑", "扫码或输入配对码连接新电脑", "", () -> navigate("pairing", "")),
-                modernMenuRow("bolt", ui.liveCyan, "同步诊断", "首屏耗时与三段链路延迟", diagLatency, () -> navigate("sync-diagnostics", "")),
-                modernMenuRowWithValueView("shield", ui.codexTint, "登录设备", "管理已授权的手机与浏览器", accountSessionsValue, () -> navigate("sessions", ""))));
+        accountDevicesValue = ui.tabular("", 14f, false);
+        accountSyncValue = ui.tabular("", 14f, false);
+        accountSessionsValue = ui.tabular(accountSessionsSummary(), 14f, false);
+        addAccountSection(column, "设备与同步", menuGroup(
+                modernMenuRowWithValueView("monitor", ui.text, "我的电脑", "", accountDevicesValue, () -> navigate("devices", "")),
+                modernMenuRow("scan", ui.text, "添加电脑", "", "", () -> navigate("pairing", "")),
+                modernMenuRowWithValueView("cloud", ui.text, "个人同步", "", accountSyncValue, () -> navigate("sync", "")),
+                modernMenuRowWithValueView("shield", ui.text, "登录设备", "", accountSessionsValue, () -> navigate("sessions", ""))));
 
-        addAccountSection(column, "偏好与系统", menuGroup(
-                modernMenuRow("palette", ui.agyTint, "显示与隐私", "背景主题、实况样式与锁屏隐私", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
-                modernMenuRow("bell", ui.gateAmber, "通知与提醒", "实况权限、后台保活与额度提醒", "", () -> navigate("settings-notifications", "")),
-                modernMenuRow("link", ui.accent, "连接与适配", "服务器地址与系统适配说明", "", () -> navigate("settings-support", "")),
-                modernMenuRow("refresh", ui.okEmerald, "应用更新", "检查 GitHub 正式版安装包", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class))),
-                modernMenuRow("logout", ui.errCoral, "账号与安全", "断开当前手机连接", "", () -> navigate("settings-security", ""))));
+        String diagLatency = syncDiagnosticsSample != null && syncDiagnosticsSample.lastRefreshMs >= 0
+                ? NativeSyncDiagnostics.formatDuration(syncDiagnosticsSample.lastRefreshMs).replaceAll("\\s*\\([^)]*\\)$", "") : "";
+        addAccountSection(column, "设置与支持", menuGroup(
+                modernMenuRow("palette", ui.text, "显示与隐私", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
+                modernMenuRow("bell", ui.text, "通知与提醒", "", "", () -> navigate("settings-notifications", "")),
+                modernMenuRow("bolt", ui.text, "同步诊断", "", diagLatency, () -> navigate("sync-diagnostics", "")),
+                modernMenuRow("link", ui.text, "连接与适配", "", "", () -> navigate("settings-support", "")),
+                modernMenuRow("refresh", ui.text, "应用更新", "", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))));
+
+        LinearLayout.LayoutParams secLp = wrap();
+        secLp.topMargin = ui.dp(16);
+        column.addView(menuGroup(
+                modernMenuRow("logout", ui.errCoral, "账号与安全", "", "", () -> navigate("settings-security", ""))), secLp);
 
         updateAccountHeader();
     }
@@ -2338,103 +2180,41 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    private LinearLayout buildAccountStatCell(TextView valueView, String labelText, Runnable onTap) {
-        LinearLayout cell = ui.column();
-        cell.setGravity(Gravity.CENTER);
-        cell.setPadding(ui.dp(6), ui.dp(5), ui.dp(6), ui.dp(5));
-        cell.setBackground(ui.ripple(Color.TRANSPARENT, 10));
-        cell.setClickable(true);
-        cell.setFocusable(true);
-        cell.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        cell.setContentDescription(labelText);
-        cell.setOnClickListener(v -> { ui.tickHaptic(v); if (onTap != null) onTap.run(); });
-        valueView.setSingleLine(true);
-        valueView.setGravity(Gravity.CENTER);
-        cell.addView(valueView, wrap());
-        TextView cap = ui.text(labelText, 11.5f, false);
-        cap.setTextColor(ui.muted);
-        cap.setSingleLine(true);
-        cap.setGravity(Gravity.CENTER);
-        ui.applyControlSpacing(cap);
-        LinearLayout.LayoutParams capLp = wrap();
-        capLp.topMargin = ui.dp(3);
-        cell.addView(cap, capLp);
-        return cell;
-    }
-    private View buildAccountStatVertRule() {
-        View v = new View(this);
-        v.setBackgroundColor(ui.line);
-        v.setAlpha(0.7f);
-        return v;
-    }
-    private LinearLayout.LayoutParams buildAccountStatVertRuleParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(0.6f)), ui.dp(24));
-        lp.setMarginStart(ui.dp(2)); lp.setMarginEnd(ui.dp(2));
-        return lp;
-    }
-    private View buildBentoTile(String icon, int tint, String titleText, TextView subView, Runnable onTap) {
-        LinearLayout tile = ui.column();
-        tile.setPaddingRelative(ui.dp(15), ui.dp(14), ui.dp(14), ui.dp(14));
-        tile.setBackground(ui.specularCardRipple(ui.surface, 20, 0, false));
-        tile.setFocusable(true);
-        tile.setClickable(true);
-        tile.setContentDescription(titleText);
-        tile.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        ui.pressFeedback(tile, .98f);
-        tile.setOnClickListener(v -> { ui.tickHaptic(v); if (onTap != null) onTap.run(); });
-
-        LinearLayout top = ui.row();
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(ui.tintedBadge(icon, tint, 36, 18));
-        View spacer = new View(this);
-        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        top.addView(ui.icon("chevron", 17));
-        tile.addView(top, wrap());
-
-        tile.addView(ui.space(11));
-        TextView heading = ui.text(titleText, 15.5f, true);
-        ui.applyControlSpacing(heading);
-        heading.setSingleLine(true);
-        heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tile.addView(heading, wrap());
-
-        subView.setTextColor(ui.muted);
-        subView.setSingleLine(true);
-        subView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        ui.applyControlSpacing(subView);
-        subView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams subLp = wrap();
-        subLp.topMargin = ui.dp(3);
-        tile.addView(subView, subLp);
-        return tile;
-    }
     private void addAccountSection(LinearLayout column, String label, View group) {
-        TextView heading = ui.heading(label, 12);
+        TextView heading = ui.text(label, 13, false);
+        heading.setTypeface(ui.medium);
         heading.setTextColor(ui.muted);
-        heading.setPaddingRelative(ui.dp(4), 0, ui.dp(4), 0);
+        heading.setPaddingRelative(ui.dp(16), 0, ui.dp(16), 0);
         LinearLayout.LayoutParams section = wrap();
         section.topMargin = ui.dp(18); section.bottomMargin = ui.dp(8);
         column.addView(heading, section);
         column.addView(group, wrap());
     }
     private View modernMenuRow(String icon, int tint, String label, String subtitle, String rightValue, Runnable action) {
-        TextView valueView = rightValue == null || rightValue.isEmpty() ? null : ui.tabular(rightValue, 12.5f, false);
+        TextView valueView = rightValue == null || rightValue.isEmpty() ? null : ui.tabular(rightValue, 14f, false);
         return modernMenuRowWithValueView(icon, tint, label, subtitle, valueView, action);
     }
     private View modernMenuRowWithValueView(String icon, int tint, String label, String subtitle, TextView rightValueView, Runnable action) {
         LinearLayout row = ui.row();
-        row.setPaddingRelative(ui.dp(15), ui.dp(12), ui.dp(14), ui.dp(12));
-        row.setMinimumHeight(ui.dp(60));
-        row.addView(ui.tintedBadge(icon, tint, 36, 18));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(ui.dp(18), ui.dp(14), ui.dp(16), ui.dp(14));
+        row.setMinimumHeight(ui.dp(56));
+
+        boolean destructive = tint == ui.errCoral || tint == ui.danger;
+        NativeUi.Icon glyph = (NativeUi.Icon) ui.icon(icon, 20);
+        glyph.setInk(destructive ? ui.danger : ui.text);
+        glyph.setAlpha(destructive ? 0.9f : 0.78f);
+        glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(glyph, new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
 
         LinearLayout words = ui.column();
         words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        TextView name = ui.text(label, 15.5f, false);
-        name.setTypeface(ui.medium);
+        TextView name = ui.text(label, 16f, false);
+        if (destructive) name.setTextColor(ui.danger);
         ui.applyControlSpacing(name);
         words.addView(name, wrap());
         if (subtitle != null && !subtitle.isEmpty()) {
-            TextView sub = ui.text(subtitle, 12f, false);
+            TextView sub = ui.text(subtitle, 12.5f, false);
             sub.setTextColor(ui.muted);
             sub.setSingleLine(true);
             sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2444,7 +2224,7 @@ public final class MainActivity extends Activity {
             words.addView(sub, subLp);
         }
         LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, -2, 1);
-        textParams.setMarginStart(ui.dp(13)); textParams.setMarginEnd(ui.dp(8));
+        textParams.setMarginStart(ui.dp(14)); textParams.setMarginEnd(ui.dp(8));
         row.addView(words, textParams);
 
         if (rightValueView != null) {
@@ -2456,7 +2236,7 @@ public final class MainActivity extends Activity {
             rvLp.setMarginEnd(ui.dp(6));
             row.addView(rightValueView, rvLp);
         }
-        View chevron = ui.icon("chevron", 17);
+        View chevron = ui.icon("chevron", 16);
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(chevron);
         row.setFocusable(true);
@@ -2473,10 +2253,10 @@ public final class MainActivity extends Activity {
         if (accountSubtitle != null) {
             String uname = unavailable ? "" : user().optString("username", "").trim();
             String sub = unavailable
-                    ? (retry ? "点按右侧重试同步账号资料" : "正在连接个人同步服务")
-                    : ("● 个人服务已连接" + (uname.isEmpty() ? " · 编辑资料" : " · @" + uname));
+                    ? (retry ? "点按右侧重试" : "正在读取个人资料")
+                    : (uname.isEmpty() ? "个人资料与头像" : (uname.contains("@") ? uname : "@" + uname));
             accountSubtitle.setText(sub);
-            accountSubtitle.setTextColor(unavailable ? ui.muted : ui.okEmerald);
+            accountSubtitle.setTextColor(ui.muted);
         }
         accountCard.setContentDescription("个人资料，" + name);
         String picture = unavailable ? "" : user().optString("avatar");
@@ -2484,7 +2264,7 @@ public final class MainActivity extends Activity {
         accountRetry.setEnabled(retry); accountRetry.setFocusable(retry); accountRetry.setVisibility(retry ? View.VISIBLE : View.INVISIBLE);
         accountChevron.setVisibility(retry ? View.INVISIBLE : View.VISIBLE);
 
-        int onlineDevs = 0, totalDevs = 0, totalTasks = 0;
+        int onlineDevs = 0, totalDevs = 0;
         if (snapshot != null) {
             JSONArray comps = devices();
             totalDevs = comps.length();
@@ -2492,45 +2272,30 @@ public final class MainActivity extends Activity {
                 JSONObject c = comps.optJSONObject(i);
                 if (c != null && c.optBoolean("online")) onlineDevs++;
             }
-            JSONArray allTasks = tasks();
-            for (int i = 0; i < allTasks.length(); i++) {
-                JSONObject t = allTasks.optJSONObject(i);
-                if (t != null && !t.optBoolean("archived")) totalTasks++;
-            }
         }
-        if (accountStatDevices != null) {
-            accountStatDevices.setText(snapshot == null ? "—" : (onlineDevs + " 台"));
-            accountStatDevices.setTextColor(onlineDevs > 0 ? ui.okEmerald : ui.text);
+        if (accountDevicesValue != null) {
+            String devSummary = snapshot == null ? ""
+                    : totalDevs == 0 ? "未配对"
+                    : onlineDevs > 0 ? (onlineDevs + " 台在线")
+                    : (totalDevs + " 台离线");
+            accountDevicesValue.setText(devSummary);
         }
-        if (accountStatTasks != null) {
-            accountStatTasks.setText(snapshot == null ? "—" : (totalTasks + " 项"));
-        }
-        boolean syncOn = syncOutput();
-        if (accountStatSync != null) {
-            accountStatSync.setText(account == null && snapshot == null ? "—" : (syncOn ? "已开启" : "已关闭"));
-            accountStatSync.setTextColor(syncOn ? ui.accent : ui.muted);
-        }
-        if (accountBentoDevicesSub != null) {
-            accountBentoDevicesSub.setText(snapshot == null ? "查看与配对电脑"
-                    : totalDevs == 0 ? "扫码配对第一台电脑"
-                    : (onlineDevs + " / " + totalDevs + " 台在线"));
-        }
-        if (accountBentoSyncSub != null) {
-            accountBentoSyncSub.setText(syncOn ? "最终结果与文件已开启" : "仅同步任务状态");
+        if (accountSyncValue != null) {
+            accountSyncValue.setText(account == null && snapshot == null ? "" : (syncOutput() ? "已开启" : "已关闭"));
         }
         if (accountSessionsValue != null) {
             accountSessionsValue.setText(accountSessionsSummary());
         }
     }
     private View menu(String icon, String label, Runnable action) {
-        return modernMenuRow(icon, ui.accent, label, "", "", action);
+        return modernMenuRow(icon, ui.text, label, "", "", action);
     }
     private LinearLayout menuGroup(View... rows) {
-        LinearLayout group = ui.column(); group.setBackground(ui.specularCard(ui.surface, 20, 0, false)); group.setClipToOutline(true);
+        LinearLayout group = ui.column(); group.setBackground(ui.specularCard(ui.surface, 24, 0, false)); group.setClipToOutline(true);
         for (int i = 0; i < rows.length; i++) {
             if (i > 0) {
                 View separator = new View(this); separator.setBackgroundColor(ui.line); separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(.5f))); line.leftMargin = ui.dp(64); line.rightMargin = ui.dp(16); group.addView(separator, line);
+                LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(.5f))); line.leftMargin = ui.dp(52); line.rightMargin = ui.dp(18); group.addView(separator, line);
             }
             rows[i].setBackground(ui.ripple(Color.TRANSPARENT, 0)); group.addView(rows[i], wrap());
         }
@@ -2554,46 +2319,46 @@ public final class MainActivity extends Activity {
                 break;
             case "settings-appearance":
                 settingsSection(column, "应用外观");
-                column.addView(menuGroup(modernMenuRow("palette", ui.agyTint, "应用背景", "纯色画布或 Bing 每日柔化风景", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-background", ""))), wrap());
-                column.addView(ui.space(22));
+                column.addView(menuGroup(modernMenuRow("palette", ui.text, "应用背景", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-background", ""))), wrap());
+                column.addView(ui.space(20));
                 settingsSection(column, "实况展示");
                 column.addView(menuGroup(
-                        modernMenuRow("bell", ui.liveCyan, "显示内容与样式", "自定义通知栏与焦点实况文案结构", "", () -> showSettingsSheet("display")),
-                        modernMenuRow("shield", ui.codexTint, "锁屏隐私", "控制锁屏界面可见的任务信息范围", "", () -> showSettingsSheet("privacy"))), wrap());
+                        modernMenuRow("bell", ui.text, "显示内容与样式", "", "", () -> showSettingsSheet("display")),
+                        modernMenuRow("shield", ui.text, "锁屏隐私", "", "", () -> showSettingsSheet("privacy"))), wrap());
                 if (Build.VERSION.SDK_INT >= 36) {
                     column.addView(ui.space(20));
-                    column.addView(menuGroup(modernMenuRow("settings", ui.accent, "系统实况设置", "打开 Android 系统级实时通知权限", "", () -> liveSettings.openPromotionSettings())), wrap());
+                    column.addView(menuGroup(modernMenuRow("settings", ui.text, "系统实况设置", "", "", () -> liveSettings.openPromotionSettings())), wrap());
                 }
                 settingsNote(column, "显示内容与锁屏隐私分别独立保存，切换背景不会重置你的偏好");
                 break;
             case "settings-notifications":
                 settingsSection(column, "通知与运行");
                 column.addView(menuGroup(
-                        modernMenuRow("bell", ui.gateAmber, "通知权限与实况", "管理通知渠道、焦点实况与系统开关", "", () -> showSettingsSheet("notifications")),
-                        modernMenuRow("bolt", ui.liveCyan, "后台运行", "电池优化白名单与连接保活建议", "", () -> showSettingsSheet("background"))), wrap());
+                        modernMenuRow("bell", ui.text, "通知权限与实况", "", "", () -> showSettingsSheet("notifications")),
+                        modernMenuRow("bolt", ui.text, "后台运行", "", "", () -> showSettingsSheet("background"))), wrap());
                 column.addView(ui.space(20)); settingsSection(column, "额度与用量");
-                column.addView(menuGroup(modernMenuRow("usage", ui.codexTint, "用量提醒", "当官方额度接近耗尽时发送本地提醒", "", () -> showSettingsSheet("alerts"))), wrap());
+                column.addView(menuGroup(modernMenuRow("usage", ui.text, "用量提醒", "", "", () -> showSettingsSheet("alerts"))), wrap());
                 break;
             case "settings-support":
                 settingsSection(column, "连接");
-                column.addView(menuGroup(modernMenuRow("link", ui.accent, "服务器地址", "查看或切换个人 HTTPS 同步服务", "", this::showServerSettings)), wrap());
+                column.addView(menuGroup(modernMenuRow("link", ui.text, "服务器地址", "", "", this::showServerSettings)), wrap());
                 column.addView(ui.space(20)); settingsSection(column, "系统与版本");
                 column.addView(menuGroup(
-                        modernMenuRow("devices", ui.agyTint, "系统适配与帮助", "小米澎湃 OS 焦点通知与系统适配说明", "", () -> showSettingsSheet("system-help")),
-                        modernMenuRow("refresh", ui.okEmerald, "应用更新", "检查 GitHub 最新正式版本", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))), wrap());
+                        modernMenuRow("devices", ui.text, "系统适配与帮助", "", "", () -> showSettingsSheet("system-help")),
+                        modernMenuRow("refresh", ui.text, "应用更新", "", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))), wrap());
                 break;
             case "settings-security":
                 settingsSection(column, "当前手机");
-                column.addView(menuGroup(modernMenuRow("logout", ui.errCoral, "退出登录", "断开这台手机并停止当前实况通知", "", () -> confirm("退出 Monitor？", "这台手机会断开账号连接，并结束当前实况\n电脑上的任务不受影响", "退出", this::logout))), wrap());
+                column.addView(menuGroup(modernMenuRow("logout", ui.errCoral, "退出登录", "", "", () -> confirm("退出 Monitor？", "这台手机会断开账号连接，并结束当前实况\n电脑上的任务不受影响", "退出", this::logout))), wrap());
                 settingsNote(column, "退出仅断开当前手机连接，电脑上正在运行的任务与本地记录不受影响");
                 break;
             default:
                 settingsSection(column, "偏好设置");
                 column.addView(menuGroup(
-                        modernMenuRow("palette", ui.agyTint, "显示与隐私", "应用背景、实况展示与锁屏隐私", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
-                        modernMenuRow("bell", ui.gateAmber, "通知与提醒", "实况权限、后台保活与官方额度提醒", "", () -> navigate("settings-notifications", "")),
-                        modernMenuRow("link", ui.accent, "连接与适配", "服务器地址、系统适配与应用更新", installedVersionLabel(), () -> navigate("settings-support", "")),
-                        modernMenuRow("logout", ui.errCoral, "账号与安全", "退出当前手机登录", "", () -> navigate("settings-security", ""))), wrap());
+                        modernMenuRow("palette", ui.text, "显示与隐私", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
+                        modernMenuRow("bell", ui.text, "通知与提醒", "", "", () -> navigate("settings-notifications", "")),
+                        modernMenuRow("link", ui.text, "连接与适配", "", installedVersionLabel(), () -> navigate("settings-support", "")),
+                        modernMenuRow("logout", ui.errCoral, "账号与安全", "", "", () -> navigate("settings-security", ""))), wrap());
                 String ver = installedVersionLabel();
                 if (!ver.isEmpty()) settingsNote(column, "Monitor · " + ver);
                 break;
@@ -2695,7 +2460,7 @@ public final class MainActivity extends Activity {
         column.addView(profileSaveButton, wrap());
         if (account != null && account.optBoolean("google_login")) {
             column.addView(ui.space(18));
-            column.addView(menuGroup(modernMenuRow("globe", ui.accent, account.optBoolean("google_linked") ? "管理 Google 账号绑定" : "连接 Google 账号", "在安全浏览器中完成账号授权管理", "", () -> external(NativeApi.ORIGIN + "/#/profile"))), wrap());
+            column.addView(menuGroup(modernMenuRow("globe", ui.text, account.optBoolean("google_linked") ? "管理 Google 账号绑定" : "连接 Google 账号", "", "", () -> external(NativeApi.ORIGIN + "/#/profile"))), wrap());
         }
     }
     private void captureDraft() { if (page.equals("profile") && nameInput != null) draftName = nameInput.getText().toString(); }
@@ -2720,17 +2485,16 @@ public final class MainActivity extends Activity {
         LinearLayout card = ui.card();
         LinearLayout top = ui.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(ui.tintedBadge("cloud", ui.okEmerald, 40, 20));
         LinearLayout words = ui.column();
         TextView heading = ui.text("同步任务最终输出", 16, true);
         ui.applyControlSpacing(heading);
         words.addView(heading, wrap());
-        TextView sub = ui.text("允许在手机查看最终回答、Git 变更与配套交付文件", 12.5f, false);
+        TextView sub = ui.text("在手机查看最终回答、Git 变更与配套交付文件", 13f, false);
         sub.setTextColor(ui.muted);
-        LinearLayout.LayoutParams subLp = wrap(); subLp.topMargin = ui.dp(3);
+        LinearLayout.LayoutParams subLp = wrap(); subLp.topMargin = ui.dp(4);
         words.addView(sub, subLp);
         LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, -2, 1);
-        wLp.setMarginStart(ui.dp(12)); wLp.setMarginEnd(ui.dp(10));
+        wLp.setMarginEnd(ui.dp(12));
         top.addView(words, wLp);
 
         outputSwitch = new Switch(this);
@@ -2740,10 +2504,10 @@ public final class MainActivity extends Activity {
         outputSwitch.setChecked(syncOutput());
         outputSwitch.setThumbTintList(new android.content.res.ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{ui.okEmerald, ui.muted}));
+                new int[]{ui.accent, ui.muted}));
         outputSwitch.setTrackTintList(new android.content.res.ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{NativeUi.withAlpha(ui.okEmerald, ui.dark ? 90 : 65), ui.line}));
+                new int[]{NativeUi.withAlpha(ui.accent, ui.dark ? 90 : 65), ui.line}));
         outputSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingSwitch) return; updatingSwitch = true; outputSwitch.setChecked(syncOutput()); updatingSwitch = false;
             Runnable save = () -> mutate("sync", "PATCH", "/api/native/preferences", json("sync_output", checked), (result, revision) -> {
@@ -2897,15 +2661,18 @@ public final class MainActivity extends Activity {
         LinearLayout card = ui.card();
         LinearLayout top = ui.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(ui.tintedBadge(nativeDevice ? "shield" : "globe", current ? ui.okEmerald : ui.accent, 38, 19));
+        NativeUi.Icon glyph = (NativeUi.Icon) ui.icon(nativeDevice ? "shield" : "globe", 22);
+        glyph.setInk(ui.text);
+        glyph.setAlpha(0.78f);
+        top.addView(glyph, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)));
         LinearLayout words = ui.column();
         words.addView(ui.text(name, 16, true), wrap());
-        TextView detail = ui.text(current ? "● 当前手机" : parent ? "授权了这台手机" : ("最近活跃 · " + NativePages.relative(device.optString("last_seen"))), 12.5f, false);
-        detail.setTextColor(current ? ui.okEmerald : ui.muted);
+        TextView detail = ui.text(current ? "当前手机" : parent ? "授权了这台手机" : ("最近活跃 · " + NativePages.relative(device.optString("last_seen"))), 13f, false);
+        detail.setTextColor(current ? ui.accent : ui.muted);
         LinearLayout.LayoutParams dLp = wrap(); dLp.topMargin = ui.dp(3);
         words.addView(detail, dLp);
         LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, -2, 1);
-        wLp.setMarginStart(ui.dp(12));
+        wLp.setMarginStart(ui.dp(13));
         top.addView(words, wLp);
         card.addView(top, wrap());
         card.addView(ui.space(14));

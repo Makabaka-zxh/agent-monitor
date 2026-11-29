@@ -798,13 +798,8 @@ public final class NativeTaskResults {
         });
     }
     private void styleResultWell(boolean hasBody) {
-        if (hasBody) {
-            resultPod.setBackground(ui.bordered(ui.bg, 14));
-            resultPod.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        } else {
-            resultPod.setBackground(null);
-            resultPod.setPadding(0, ui.dp(2), 0, ui.dp(2));
-        }
+        resultPod.setBackground(null);
+        resultPod.setPadding(0, ui.dp(hasBody ? 4 : 2), 0, ui.dp(2));
     }
 
     private void renderResult() {

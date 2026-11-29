@@ -38,8 +38,8 @@ import android.widget.TextView;
 
 /** Shared native colors, typography, geometry, symbols and bounded motion. */
 public final class NativeUi {
-    public static final float CARD_RADIUS = 20f;
-    public static final float CONTROL_RADIUS = 14f;
+    public static final float CARD_RADIUS = 24f;
+    public static final float CONTROL_RADIUS = 16f;
     public final Activity activity;
     public final boolean dark;
     public final String backgroundMode;
@@ -52,12 +52,12 @@ public final class NativeUi {
         dark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         backgroundMode = NativeAppearancePreferences.mode(activity);
         bg = NativeAppearancePolicy.background(backgroundMode, dark);
-        surface = color(dark ? "#1D2630" : "#FFFFFF");
-        text = color(dark ? "#F2F6FA" : "#141C24");
-        muted = color(dark ? "#95A7BA" : "bing".equals(backgroundMode) ? "#4D5C6B" : "#64748B");
-        accent = color(dark ? "#9CC0DF" : "bing".equals(backgroundMode) ? "#335570" : "#355977");
-        line = color(dark ? "#2B3948" : "#E4EAF1");
-        soft = color(dark ? "#253240" : "#EEF3F8");
+        surface = color(dark ? "#1E2128" : "#FFFFFF");
+        text = color(dark ? "#F2F5F8" : "#171A20");
+        muted = color(dark ? "#9AA4B2" : "bing".equals(backgroundMode) ? "#4D5C6B" : "#68707D");
+        accent = color(dark ? "#A6C4E2" : "bing".equals(backgroundMode) ? "#2F4E68" : "#2D4B6B");
+        line = color(dark ? "#2A2F3A" : "#E7E9EF");
+        soft = color(dark ? "#262A34" : "#ECEDF2");
         warning = color(dark ? "#F2BE68" : "bing".equals(backgroundMode) ? "#8A5812" : "#9A6416");
         danger = color(dark ? "#F28B8B" : "bing".equals(backgroundMode) ? "#A43636" : "#B43C3C");
         liveCyan = color(dark ? "#4CC9F0" : "#0284C7");
@@ -318,8 +318,7 @@ public final class NativeUi {
         if (source.equals(badge.getTag())) return;
         bindBrand((ImageView) badge.getChildAt(0), source);
         TextView label = (TextView) badge.getChildAt(1); label.setText(NativeListPresentation.toolLabel(source));
-        int ink = "other".equals(source) ? muted : toolAccent(source);
-        label.setTextColor(ink); badge.setBackground(null); badge.setTag(source);
+        label.setTextColor(muted); badge.setBackground(null); badge.setTag(source);
     }
     public LinearLayout taskIdentity(String tool, String computer) {
         LinearLayout result = toolBadge(tool);
@@ -335,18 +334,17 @@ public final class NativeUi {
     }
     public void bindTaskIdentity(LinearLayout badge, String tool, String computer, String project) {
         bindToolBadge(badge, tool);
-        String brand = NativeListPresentation.toolLabel(tool);
+        String brand = "claude".equals(tool) ? "Claude" : NativeListPresentation.toolLabel(tool);
         String identity = LivePresentation.identity(brand, computer, true);
         if (project != null && !project.trim().isEmpty()) {
             identity = identity + " · " + project.trim();
         }
         TextView label = (TextView) badge.getChildAt(1);
         label.setTextSize(12.5f);
-        if (!android.text.TextUtils.equals(label.getText(), identity) || !(label.getText() instanceof android.text.Spanned)) {
-            android.text.SpannableString styled = new android.text.SpannableString(identity);
-            styled.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, brand.length(), 0);
-            if (identity.length() > brand.length()) styled.setSpan(new android.text.style.ForegroundColorSpan(muted), brand.length(), identity.length(), 0);
-            label.setText(styled);
+        label.setTypeface(regular);
+        label.setTextColor(muted);
+        if (!android.text.TextUtils.equals(label.getText(), identity)) {
+            label.setText(identity);
         }
         badge.setContentDescription(identity);
     }
@@ -599,26 +597,15 @@ public final class NativeUi {
 
         @Override public void draw(Canvas canvas) {
             if (fillRect.isEmpty()) return;
-            canvas.save();
-            canvas.clipPath(clipPath);
             fillPaint.setColor(fillColor);
-            canvas.drawRect(fillRect, fillPaint);
-            if (activeGlow && glowPaint.getShader() != null) {
-                canvas.drawRect(fillRect, glowPaint);
-            }
-            canvas.restore();
+            canvas.drawRoundRect(fillRect, radius, radius, fillPaint);
 
-            int rim = activeGlow && railColor != 0
-                    ? blendColor(line, railColor, dark ? 0.44f : 0.32f)
-                    : line;
-            strokePaint.setColor(rim);
-            canvas.drawRoundRect(strokeRect, Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f),
-                    Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f), strokePaint);
-
-            if (sheenPaint.getShader() != null) {
-                float inset = Math.min(fillRect.width() * 0.25f, radius * 0.85f);
-                float y = fillRect.top + strokePaint.getStrokeWidth();
-                canvas.drawLine(fillRect.left + inset, y, fillRect.right - inset, y, sheenPaint);
+            // Authentic One UI surface: borderless squircle blocks on pebble/obsidian canvas;
+            // only draw a subtle edge over photographic wallpaper.
+            if ("bing".equals(backgroundMode)) {
+                strokePaint.setColor(line);
+                canvas.drawRoundRect(strokeRect, Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f),
+                        Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f), strokePaint);
             }
         }
 

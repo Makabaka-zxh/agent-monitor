@@ -42,9 +42,9 @@ public final class NativeAppearancePage {
 
     private View option(String mode, Select select) {
         boolean selected = mode.equals(ui.backgroundMode), bing = mode.equals("bing");
-        LinearLayout row = ui.row(); row.setMinimumHeight(ui.dp(74));
-        row.setPadding(ui.dp(16), ui.dp(13), ui.dp(16), ui.dp(13));
-        row.setBackground(ui.specularCardRipple(ui.surface, 20, selected ? ui.accent : 0, selected));
+        LinearLayout row = ui.row(); row.setMinimumHeight(ui.dp(72));
+        row.setPadding(ui.dp(18), ui.dp(13), ui.dp(18), ui.dp(13));
+        row.setBackground(ui.specularCardRipple(ui.surface, 24, 0, false));
         View swatch = new View(ui.activity);
         if (bing) {
             android.graphics.drawable.GradientDrawable gradient = new android.graphics.drawable.GradientDrawable(
@@ -52,22 +52,21 @@ public final class NativeAppearancePage {
             gradient.setCornerRadius(ui.dp(12)); swatch.setBackground(gradient);
         } else swatch.setBackground(ui.bordered(NativeAppearancePolicy.background(mode, ui.dark), 12));
         swatch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(swatch, new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)));
+        row.addView(swatch, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
         LinearLayout words = ui.column(); words.addView(ui.text(NativeAppearancePolicy.label(mode), 16, selected), wrap());
         if (bing) { TextView subtitle = ui.text("每天一张，离线保留上次图片", 12); subtitle.setTextColor(ui.muted);
-            LinearLayout.LayoutParams sub = wrap(); sub.topMargin = ui.dp(5); words.addView(subtitle, sub); }
+            LinearLayout.LayoutParams sub = wrap(); sub.topMargin = ui.dp(4); words.addView(subtitle, sub); }
         LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(0, -2, 1); text.leftMargin = ui.dp(14); text.rightMargin = ui.dp(10); row.addView(words, text);
-        TextView check = ui.text(selected ? "当前使用" : "", 12, true);
+        TextView check = ui.text(selected ? "已选" : "", 13, false);
         if (selected) {
+            check.setTypeface(ui.medium);
             check.setTextColor(ui.accent);
-            check.setPaddingRelative(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
-            check.setBackground(ui.rounded(NativeUi.withAlpha(ui.accent, ui.dark ? 40 : 20), 9));
         }
         row.addView(check);
         words.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.setSelected(selected); row.setFocusable(true); row.setContentDescription(NativeAppearancePolicy.label(mode) + (selected ? "，已选择" : ""));
-        row.setAccessibilityDelegate(NativeUi.buttonAccessibility()); row.setOnClickListener(v -> { if (!selected) select.choose(mode); });
+        row.setAccessibilityDelegate(NativeUi.buttonAccessibility()); row.setOnClickListener(v -> { ui.tickHaptic(v); if (!selected) select.choose(mode); });
         return row;
     }
 
