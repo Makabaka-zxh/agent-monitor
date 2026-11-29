@@ -182,23 +182,29 @@ def _windows_exe(path: Path) -> str | None:
     return None
 
 
-def _claude_desktop_cli() -> str | None:
-    """Resolve Claude Desktop's bundled Claude Code console binary when PATH has none."""
+def _parse_semver_tuple(raw: object) -> tuple[int, int, int] | None:
+    if not isinstance(raw, str):
+        return None
+    m = re.fullmatch(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,5})", raw.strip())
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def _claude_desktop_cli_entry() -> tuple[tuple[int, int, int], str] | None:
+    """Resolve Claude Desktop's newest bundled Claude Code console binary."""
     appdata = os.environ.get("APPDATA", "")
     if not appdata or not Path(appdata).is_absolute():
         return None
     base = Path(appdata) / "Claude" / "claude-code"
     if not _unlinked(base) or not base.is_dir():
         return None
-    best: tuple[tuple[int, ...], str] | None = None
+    best: tuple[tuple[int, int, int], str] | None = None
     try:
         for ver_dir in base.iterdir():
             if not ver_dir.is_dir() or not _unlinked(ver_dir):
                 continue
-            m = re.fullmatch(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,5})", ver_dir.name)
-            if not m:
+            ver_tuple = _parse_semver_tuple(ver_dir.name)
+            if ver_tuple is None:
                 continue
-            ver_tuple = tuple(int(part) for part in m.groups())
             direct = _windows_exe(ver_dir / "claude.exe")
             if direct and _unlinked(Path(direct)):
                 if best is None or ver_tuple > best[0]:
@@ -212,7 +218,12 @@ def _claude_desktop_cli() -> str | None:
                     best = (ver_tuple, found)
     except OSError:
         return None
-    return best[1] if best else None
+    return best
+
+
+def _claude_desktop_cli() -> str | None:
+    entry = _claude_desktop_cli_entry()
+    return entry[1] if entry else None
 
 
 def find_executable(tool: str) -> str | None:
@@ -255,6 +266,15 @@ def find_executable(tool: str) -> str | None:
         for candidate in candidates:
             found = _windows_exe(candidate)
             if found:
+                if tool == "claude":
+                    try:
+                        pkg = base / "node_modules/@anthropic-ai/claude-code/package.json"
+                        npm_ver = _parse_semver_tuple(json.loads(pkg.read_text(encoding="utf-8")).get("version")) if pkg.is_file() else None
+                        desktop_entry = _claude_desktop_cli_entry()
+                        if npm_ver is not None and desktop_entry is not None and desktop_entry[0] > npm_ver:
+                            return desktop_entry[1]
+                    except (OSError, ValueError, TypeError):
+                        pass
                 return found
     if tool == "codex":
         return _codex_store_cli()
