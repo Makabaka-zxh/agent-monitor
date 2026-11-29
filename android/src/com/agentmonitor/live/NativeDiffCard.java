@@ -73,7 +73,7 @@ public final class NativeDiffCard {
 
         container.removeAllViews();
         LinearLayout card = ui.card();
-        card.setBackground(ui.bordered(ui.surface, 20));
+        card.setBackground(ui.specularCard(ui.surface, 20, 0, false));
         card.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16));
 
         // Header row: Code icon + "代码变更" + source pill + +N / -M summary

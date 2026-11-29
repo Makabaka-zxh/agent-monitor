@@ -113,8 +113,8 @@ public final class NativeUsagePage {
                 if (candidate != null && tool.equals(candidate.optString("tool"))) { data = candidate; break; }
             }
             ProviderCard card = new ProviderCard(tool, data); cards.add(card);
-            LinearLayout.LayoutParams quotaLayout = wrap(); quotaLayout.topMargin = ui.dp(20); officialSection.addView(card.quotaView, quotaLayout);
-            LinearLayout.LayoutParams localLayout = wrap(); localLayout.topMargin = ui.dp(24); localSection.addView(card.view, localLayout);
+            LinearLayout.LayoutParams quotaLayout = wrap(); quotaLayout.topMargin = ui.dp(16); officialSection.addView(card.quotaView, quotaLayout);
+            LinearLayout.LayoutParams localLayout = wrap(); localLayout.topMargin = ui.dp(16); localSection.addView(card.view, localLayout);
         }
         LinearLayout actions = ui.row();
         refresh = ui.quietButton("刷新用量", retry); actions.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1));
@@ -144,7 +144,7 @@ public final class NativeUsagePage {
         final String tool;
         final LinearLayout view = ui.column(), quotaView = ui.card(), chartArea = ui.column(), modelArea = ui.column(), quotaArea = ui.column();
         final JSONObject data; final Selection state;
-        final TextView caption = ui.text("", 13), amount = ui.text("—", 24, true), unit = ui.text("Token", 13);
+        final TextView caption = ui.text("", 13), amount = ui.mono("—", 24, true), unit = ui.text("Token", 13);
         final Map<String, Long> history = new LinkedHashMap<>();
         final Map<String, JSONObject> modelHistory = new LinkedHashMap<>();
         final List<Source> sources = new ArrayList<>();
@@ -153,6 +153,11 @@ public final class NativeUsagePage {
         LocalDate start, today, displayedWeek, displayedDay; boolean hasHistory, hasRecordedHistory; TextView weekName;
         ProviderCard(String tool, JSONObject data) {
             this.tool = tool; this.data = data; Selection found = selections.get(tool);
+            int brandTint = ui.toolAccent(tool);
+            quotaView.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
+            quotaView.setBackground(ui.specularCard(ui.surface, 20, brandTint, false));
+            view.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
+            view.setBackground(ui.specularCard(ui.surface, 20, brandTint, false));
             if (found == null) {
                 found = new Selection();
                 found.saved.windowMode = preferredWindowMode(tool);
@@ -244,14 +249,14 @@ public final class NativeUsagePage {
             modelArea.addView(modelTitle, wrap());
             Map<String, String> variantNotes = NativeUsagePresentation.modelVariantNotes(shares);
             for (NativeUsagePresentation.ModelShare share : shares) {
-                modelArea.addView(ui.space(20)); LinearLayout row = ui.row(); row.setGravity(Gravity.TOP);
+                modelArea.addView(ui.space(18)); LinearLayout row = ui.row(); row.setGravity(Gravity.TOP);
                 TextView name = ui.text(share.displayName, 14);
                 LinearLayout.LayoutParams modelName = new LinearLayout.LayoutParams(0, -2, 1); modelName.setMarginEnd(ui.dp(12)); row.addView(name, modelName);
-                TextView proportion = ui.text(NativeUsageFormat.percentage(share.percent), 16); proportion.setTypeface(ui.medium); proportion.setGravity(Gravity.END); row.addView(proportion);
-                modelArea.addView(row, wrap()); modelArea.addView(ui.space(8));
+                TextView proportion = ui.mono(NativeUsageFormat.percentage(share.percent), 15, true); proportion.setGravity(Gravity.END); row.addView(proportion);
+                modelArea.addView(row, wrap()); modelArea.addView(ui.space(6));
                 String detail = NativeUsageFormat.exact(share.tokens) + " Token";
                 if (variantNotes.containsKey(share.model)) detail += " · " + variantNotes.get(share.model);
-                TextView total = ui.text(detail, 13); total.setTextColor(ui.muted); modelArea.addView(total, wrap());
+                TextView total = ui.text(detail, 12.5f); ui.applyTabular(total); total.setTextColor(ui.muted); modelArea.addView(total, wrap());
             }
         }
         private void collectSources(long now) {
@@ -381,6 +386,7 @@ public final class NativeUsagePage {
                 tab.setAccessibilityDelegate(NativeUi.buttonAccessibility());
                 tab.setOnClickListener(v -> {
                     if (!key.equals(state.saved.windowMode)) {
+                        ui.tickHaptic(v);
                         state.saved.windowMode = key;
                         persistWindowMode(tool, key);
                         renderQuotas();
@@ -450,12 +456,12 @@ public final class NativeUsagePage {
         QuotaRow(ProviderCard owner, String label, JSONObject data) {
             this.owner = owner; this.label = label; this.data = data;
             title = ui.text(label, 14); title.setTypeface(ui.medium);
-            remaining = ui.text("", 26, true);
-            view.addView(title, wrap()); view.addView(ui.space(12)); view.addView(remaining, wrap());
-            view.addView(ui.space(10)); meter = new Meter(); view.addView(meter, new LinearLayout.LayoutParams(-1, ui.dp(10)));
-            view.addView(ui.space(10));
+            remaining = ui.text("", 25, true); ui.applyTabular(remaining);
+            view.addView(title, wrap()); view.addView(ui.space(10)); view.addView(remaining, wrap());
+            view.addView(ui.space(9)); meter = new Meter(ui.toolAccent(owner.tool)); view.addView(meter, new LinearLayout.LayoutParams(-1, ui.dp(12)));
+            view.addView(ui.space(9));
             LinearLayout metaRow = ui.row();
-            reset = ui.text("", 13); reset.setTextColor(ui.muted);
+            reset = ui.text("", 12.5f); ui.applyTabular(reset); reset.setTextColor(ui.muted);
             metaRow.addView(reset, new LinearLayout.LayoutParams(0, -2, 1));
             paceLabel = ui.text("", 12); paceLabel.setTypeface(ui.medium); paceLabel.setGravity(Gravity.END);
             LinearLayout.LayoutParams paceParams = new LinearLayout.LayoutParams(-2, -2);
@@ -473,26 +479,37 @@ public final class NativeUsagePage {
             NativeUsageFormat.QuotaPace pace = NativeUsageFormat.computePace(left, used, data.optLong("window_minutes"), resetTime, now, old);
             setText(title, label);
             String prefix = old ? "上次已用 " : "已用 ";
-            String reading = prefix + NativeUsageFormat.percentage(value);
+            String pctText = NativeUsageFormat.percentage(value);
+            String reading = prefix + pctText;
             if (!reading.contentEquals(remaining.getText())) {
                 android.text.SpannableString styled = new android.text.SpannableString(reading);
-                styled.setSpan(new android.text.style.RelativeSizeSpan(14f / 26f), 0, prefix.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                styled.setSpan(new android.text.style.RelativeSizeSpan(13.5f / 25f), 0, prefix.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                styled.setSpan(new android.text.style.ForegroundColorSpan(ui.muted), 0, prefix.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                styled.setSpan(new android.text.style.TypefaceSpan("monospace"), prefix.length(), reading.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 remaining.setText(styled);
             }
-            remaining.setTextColor(old ? ui.muted : value != null && value >= 90 ? ui.warning : ui.text);
+            remaining.setTextColor(old ? ui.muted : value != null && value >= 95 ? ui.errCoral : value != null && value >= 85 ? ui.gateAmber : ui.text);
             setText(reset, NativeUsageFormat.reset(resetTime, now, old));
             setText(paceLabel, pace.compactLabel);
             paceLabel.setVisibility(pace.compactLabel.isEmpty() ? View.GONE : View.VISIBLE);
             boolean paceWarn = "deficit".equals(pace.state) || "exhausted".equals(pace.state);
-            paceLabel.setTextColor(paceWarn ? ui.warning : "reserve".equals(pace.state) ? ui.accent : ui.muted);
+            paceLabel.setTextColor(paceWarn ? ui.gateAmber : "reserve".equals(pace.state) ? ui.okEmerald : ui.muted);
             meter.set(value, old, pace.hasTick() ? pace.idealUsedPercent : null, paceWarn);
         }
     }
+    /** 24-cell precision segmented instrument bar with linear-time benchmark needle. */
     private final class Meter extends View {
+        private static final int SEGMENTS = 24;
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF cellRect = new RectF();
+        final int brandColor;
         Double value, tickPercent;
         boolean old = true, tickWarn;
-        Meter() { super(ui.activity); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
+        Meter(int brandColor) {
+            super(ui.activity);
+            this.brandColor = brandColor;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         void set(Double next, boolean stale, Double nextTick, boolean warn) {
             boolean changedVal = value == null ? next != null : !value.equals(next);
             boolean changedTick = tickPercent == null ? nextTick != null : !tickPercent.equals(nextTick);
@@ -500,27 +517,54 @@ public final class NativeUsagePage {
                 value = next; old = stale; tickPercent = nextTick; tickWarn = warn; invalidate();
             }
         }
+        private void drawSegments(Canvas canvas, float top, float bottom, float gap, float cellW, float radius) {
+            for (int i = 0; i < SEGMENTS; i++) {
+                float left = i * (cellW + gap);
+                cellRect.set(left, top, left + cellW, bottom);
+                canvas.drawRoundRect(cellRect, radius, radius, paint);
+            }
+        }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float trackH = ui.dp(5);
-            float top = (getHeight() - trackH) / 2f;
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float trackH = ui.dp(7f);
+            float top = (h - trackH) / 2f;
             float bottom = top + trackH;
-            float radius = trackH / 2f;
-            paint.setColor(ui.line);
-            canvas.drawRoundRect(new RectF(0, top, getWidth(), bottom), radius, radius, paint);
+            float gap = Math.max(1.5f, ui.dp(1.8f));
+            float cellW = Math.max(2f, (w - gap * (SEGMENTS - 1)) / SEGMENTS);
+            float radius = Math.max(1f, ui.dp(1.5f));
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ui.soft);
+            paint.setAlpha(255);
+            drawSegments(canvas, top, bottom, gap, cellW, radius);
+
             if (value != null && value > 0) {
-                paint.setColor(old ? ui.muted : value >= 90 ? ui.warning : ui.accent);
-                paint.setAlpha(old ? 110 : 255);
-                canvas.drawRoundRect(new RectF(0, top, (float) (getWidth() * value / 100), bottom), radius, radius, paint);
+                float clamped = (float) Math.max(0.0, Math.min(100.0, value));
+                float fillRight = w * (clamped / 100f);
+                int activeInk = old ? ui.muted : clamped >= 95f ? ui.errCoral : clamped >= 85f ? ui.gateAmber : brandColor;
+                canvas.save();
+                canvas.clipRect(0f, 0f, fillRight, h);
+                paint.setColor(activeInk);
+                paint.setAlpha(old ? 115 : 245);
+                drawSegments(canvas, top, bottom, gap, cellW, radius);
+                canvas.restore();
                 paint.setAlpha(255);
             }
-            if (!old && tickPercent != null && tickPercent >= 0 && tickPercent <= 100 && getWidth() > 0) {
-                float tickW = Math.max(2f, ui.dp(2));
-                float cx = (float) (getWidth() * tickPercent / 100.0);
-                float left = Math.max(0f, Math.min(getWidth() - tickW, cx - tickW / 2f));
-                paint.setColor(tickWarn ? ui.warning : ui.text);
-                paint.setAlpha(tickWarn ? 235 : 190);
-                canvas.drawRoundRect(new RectF(left, 0, left + tickW, getHeight()), tickW / 2f, tickW / 2f, paint);
+
+            if (!old && tickPercent != null && tickPercent >= 0 && tickPercent <= 100) {
+                float tickW = Math.max(2f, ui.dp(2.2f));
+                float cx = (float) (w * tickPercent / 100.0);
+                float left = Math.max(0f, Math.min(w - tickW, cx - tickW / 2f));
+                paint.setColor(ui.surface);
+                cellRect.set(left - ui.dp(0.8f), 0f, left + tickW + ui.dp(0.8f), h);
+                canvas.drawRoundRect(cellRect, tickW, tickW, paint);
+                paint.setColor(tickWarn ? ui.gateAmber : ui.text);
+                paint.setAlpha(tickWarn ? 245 : 210);
+                cellRect.set(left, ui.dp(0.5f), left + tickW, h - ui.dp(0.5f));
+                canvas.drawRoundRect(cellRect, tickW / 2f, tickW / 2f, paint);
                 paint.setAlpha(255);
             }
         }
@@ -569,7 +613,7 @@ public final class NativeUsagePage {
         public TaskCard(NativeUi ui, Help help) {
             view = ui.row(); view.setPadding(0, ui.dp(10), 0, ui.dp(10)); view.setVisibility(View.GONE);
             LinearLayout words = ui.column(); TextView heading = ui.text("本次对话已记录", 13); heading.setTextColor(ui.muted); words.addView(heading, wrap()); words.addView(ui.space(6));
-            value = ui.text("", 18, true); words.addView(value, wrap()); view.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            value = ui.mono("", 17, true); words.addView(value, wrap()); view.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
             TextView details = ui.quietButton("查看明细", () -> help.show("对话用量", taskHelp(usage)));
             details.setContentDescription("查看对话 Token 明细");
             view.addView(details);

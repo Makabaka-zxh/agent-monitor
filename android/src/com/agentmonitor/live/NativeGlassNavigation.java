@@ -105,6 +105,7 @@ public final class NativeGlassNavigation extends FrameLayout {
                 }
             });
             item.setOnClickListener(view -> {
+                ui.tickHaptic(view);
                 // The highlighted tab can still return from a detail/settings page to its root.
                 if (selectedIndex != position) setSelected(KEYS[position], true);
                 if (navigate != null) navigate.accept(KEYS[position]);

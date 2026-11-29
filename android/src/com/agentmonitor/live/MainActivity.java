@@ -101,6 +101,10 @@ public final class MainActivity extends Activity {
     private TextView taskSearchSummary;
     private TextView expandedRootTitle, taskSearchAffordanceLabel;
     private View taskSearchAffordance;
+    private LinearLayout telemetryCard, taskHeroCard, expandedRootActions;
+    private TextView telemetryCallsign, telemetryLinkBadge, telemetryLiveValue, telemetryGateValue, telemetryGateLabel, telemetryQuotaValue, telemetryQuotaLabel;
+    private NativeUi.DotMatrixView telemetryMatrix;
+    private String telemetryStyleKey = "", taskHeroStyleKey = "";
     private TextView taskHeadingTitle;
     private LinearLayout taskHeadingTool;
     private EditText taskSearchInput;
@@ -447,6 +451,7 @@ public final class MainActivity extends Activity {
         usageSummary = value; usageFailed = false;
         MonitorWidgetUpdater.cacheUsage(this, value, loadedToken);
         if (nativeUsage != null) nativeUsage.update(usageSummary, usageBusy, false);
+        updateTelemetryCockpit();
     }
     private void fetchUsage() {
         if (!visible || !page.equals("usage") || loadedToken.isEmpty() || usageBusy || SystemClock.elapsedRealtime() < apiCooldownUntil) return;
@@ -508,6 +513,8 @@ public final class MainActivity extends Activity {
         if (taskSearchPanel != null) pageHeader.removeView(taskSearchPanel);
         taskSearchInput = null; taskSearchClear = null; taskSearchSummary = null; taskSearchPanel = null; taskSearchToggle = null;
         expandedRootTitle = null; expandedRootOpening = 0; taskSearchAffordance = null; taskSearchAffordanceLabel = null;
+        telemetryCard = null; telemetryCallsign = null; telemetryLinkBadge = null; telemetryLiveValue = null; telemetryGateValue = null; telemetryGateLabel = null; telemetryQuotaValue = null; telemetryQuotaLabel = null; telemetryMatrix = null; telemetryStyleKey = "";
+        taskHeroCard = null; taskHeroStyleKey = ""; expandedRootActions = null;
         UsageAlerts.dismissSettings(this); liveSettings.dismiss(); currentSettingsSheet = ""; settingsSheetDialog = null;
         if (helpDialog != null && (loadedToken.isEmpty() || !pageKey().equals(helpPage))) dismissHelp();
         dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissNewTaskSheet();
@@ -604,27 +611,76 @@ public final class MainActivity extends Activity {
     private boolean usesCollapsingTitle() { return page.equals("tasks") || page.equals("usage"); }
     private void addExpandedRootTitle(LinearLayout column) {
         setVerticalPadding(column, 0, column.getPaddingBottom());
-        TextView heading = ui.heading(pageTitle(), 34);
-        heading.setGravity(Gravity.CENTER);
-        heading.setMinHeight(ui.dp(108));
-        // Keep the existing vertical space and center the title with equal side insets.
-        heading.setPadding(ui.dp(24), ui.dp(21), ui.dp(24), ui.dp(20) + ui.dp(22) - ui.dp(21));
-        column.addView(heading, wrap());
+        int heroDp = page.equals("tasks") ? 84 : 104;
+        TextView heading = ui.heading(pageTitle(), page.equals("tasks") ? 30 : 34);
+        heading.setGravity(page.equals("tasks") ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER);
+        heading.setMinHeight(ui.dp(heroDp));
+        int sidePad = page.equals("tasks") ? ui.dp(2) : ui.dp(24);
+        heading.setPadding(sidePad, ui.dp(18), sidePad, ui.dp(18));
+        if (page.equals("tasks")) {
+            LinearLayout heroRow = ui.row();
+            heroRow.setGravity(Gravity.CENTER_VERTICAL);
+            heroRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout quickActions = ui.row();
+            quickActions.setGravity(Gravity.CENTER_VERTICAL);
+            View scanBtn = buildHeroQuickPill("scan", "", "扫码连接电脑", this::scanComputerPairing);
+            View newBtn = buildHeroQuickPill("plus", "新建", "新建远程任务", () -> showNewTaskSheet(""));
+            LinearLayout.LayoutParams newLp = new LinearLayout.LayoutParams(-2, -2);
+            newLp.setMarginStart(ui.dp(8));
+            quickActions.addView(scanBtn, new LinearLayout.LayoutParams(-2, -2));
+            quickActions.addView(newBtn, newLp);
+            heroRow.addView(quickActions, new LinearLayout.LayoutParams(-2, -2));
+            expandedRootActions = quickActions;
+            column.addView(heroRow, wrap());
+        } else {
+            column.addView(heading, wrap());
+        }
         expandedRootTitle = heading;
         updateCollapsingTitle(0);
     }
+    private View buildHeroQuickPill(String iconName, String labelText, String contentDesc, Runnable action) {
+        LinearLayout pill = ui.row();
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinimumHeight(ui.dp(36));
+        pill.setMinimumWidth(ui.dp(36));
+        pill.setPaddingRelative(ui.dp(labelText.isEmpty() ? 9 : 11), ui.dp(7), ui.dp(labelText.isEmpty() ? 9 : 12), ui.dp(7));
+        pill.setBackground(ui.specularCardRipple(ui.surface, 12, 0, false));
+        pill.setFocusable(true);
+        pill.setClickable(true);
+        pill.setContentDescription(contentDesc);
+        pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        ui.pressFeedback(pill, .96f);
+        pill.setOnClickListener(v -> {
+            if (expandedRootActions != null && expandedRootActions.getAlpha() < 0.25f) return;
+            ui.tickHaptic(v);
+            if (action != null) action.run();
+        });
+        NativeUi.Icon glyph = (NativeUi.Icon) ui.icon(iconName, 16);
+        glyph.setInk(labelText.isEmpty() ? ui.muted : ui.liveCyan);
+        pill.addView(glyph, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+        if (!labelText.isEmpty()) {
+            TextView txt = ui.text(labelText, 12.5f, true);
+            ui.applyControlSpacing(txt);
+            txt.setTextColor(ui.text);
+            txt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginStart(ui.dp(5));
+            pill.addView(txt, lp);
+        }
+        return pill;
+    }
     private void updateExpandedRootSpacing(boolean pinned) {
         if (!integratedHeader || expandedRootTitle == null) return;
-        // Fold the old unpainted clearance into the hero. Keeping its total height and total text
-        // padding unchanged relative to the space added also preserves the next row at large fonts.
+        int heroDp = page.equals("tasks") ? 84 : 104;
+        int basePad = page.equals("tasks") ? ui.dp(32) : ui.dp(42);
         int extraToolbarPadding = 2 * ui.dp(8) - titleBar.getPaddingTop() - titleBar.getPaddingBottom();
         int unpaintedClearance = extraToolbarPadding;
         if (!pinned) unpaintedClearance += titleBar.getMeasuredHeight() + pageRule.getLayoutParams().height;
-        int opening = Math.max(0, ui.dp(page.equals("tasks") ? 8 : 10) + unpaintedClearance);
+        int opening = Math.max(0, ui.dp(page.equals("tasks") ? 6 : 10) + unpaintedClearance);
         if (expandedRootOpening == opening) return;
         expandedRootOpening = opening;
-        int textInsets = ui.dp(20) + ui.dp(22) + opening;
-        expandedRootTitle.setMinHeight(ui.dp(108) + opening);
+        int textInsets = basePad + opening;
+        expandedRootTitle.setMinHeight(ui.dp(heroDp) + opening);
         setVerticalPadding(expandedRootTitle, textInsets / 2, textInsets - textInsets / 2);
     }
     private void updateListTitle(ListView target) {
@@ -695,6 +751,10 @@ public final class MainActivity extends Activity {
         if (expandedRootTitle != null) {
             expandedRootTitle.setImportantForAccessibility(compactOwnsHeading ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             expandedRootTitle.setAlpha(expandedTitleAlpha);
+        }
+        if (expandedRootActions != null) {
+            expandedRootActions.setAlpha(expandedTitleAlpha);
+            expandedRootActions.setVisibility(compactOwnsControls ? View.INVISIBLE : View.VISIBLE);
         }
     }
     private static float ramp(float value, float start, float end) {
@@ -798,8 +858,9 @@ public final class MainActivity extends Activity {
     private void buildTasks() {
         LinearLayout column = ui.column(); body.addView(column, new FrameLayout.LayoutParams(-1, -1));
         column.setFocusableInTouchMode(true);
-        LinearLayout filters = ui.column(); filters.setPadding(0, ui.dp(4), 0, ui.dp(6));
+        LinearLayout filters = ui.column(); filters.setPadding(0, ui.dp(2), 0, ui.dp(8));
         addExpandedRootTitle(filters);
+        addTelemetryCockpit(filters);
         addTaskSearchAffordance(filters);
         LinearLayout choices = ui.row();
         taskScopeFilter = taskFilterButton(false);
@@ -808,13 +869,13 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams sourceParams = new LinearLayout.LayoutParams(0, -2, 1);
         sourceParams.setMarginStart(ui.dp(8));
         choices.addView(taskSourceFilter, sourceParams);
-        taskPendingEntry = ui.button("", false, this::showPendingTasksSheet);
+        taskPendingEntry = ui.button("", false, () -> { ui.tickHaptic(taskPendingEntry); showPendingTasksSheet(); });
         taskPendingEntry.setSingleLine(true);
-        taskPendingEntry.setTextSize(13);
-        taskPendingEntry.setPaddingRelative(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+        taskPendingEntry.setTextSize(12.5f);
+        taskPendingEntry.setPaddingRelative(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
         taskPendingEntry.setMinHeight(ui.dp(40));
-        taskPendingEntry.setTextColor(ui.warning);
-        taskPendingEntry.setBackground(ui.ripple(ui.dark ? 0xFF423B2C : 0xFFF3EBDC, 12));
+        taskPendingEntry.setTextColor(ui.gateAmber);
+        taskPendingEntry.setBackground(ui.specularCardRipple(NativeUi.withAlpha(ui.gateAmber, ui.dark ? 38 : 22), 12, 0, true));
         taskPendingEntry.setVisibility(View.GONE);
         LinearLayout.LayoutParams pendingParams = new LinearLayout.LayoutParams(-2, -2);
         pendingParams.setMarginStart(ui.dp(8));
@@ -835,34 +896,287 @@ public final class MainActivity extends Activity {
         workbench.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateListTitle(workbench));
         column.requestFocus();
     }
+    private void addTelemetryCockpit(LinearLayout filters) {
+        LinearLayout card = ui.column();
+        card.setPaddingRelative(ui.dp(15), ui.dp(11), ui.dp(14), ui.dp(11));
+        card.setBackground(ui.specularCard(ui.surface, 18, ui.liveCyan, false));
+
+        LinearLayout topStrip = ui.row();
+        topStrip.setGravity(Gravity.CENTER_VERTICAL);
+        telemetryMatrix = ui.dotMatrix(6);
+        topStrip.addView(telemetryMatrix, new LinearLayout.LayoutParams(telemetryMatrix.getLayoutParams().width, telemetryMatrix.getLayoutParams().height));
+
+        telemetryCallsign = ui.mono("SYNC · 正在同步", 11f, true);
+        telemetryCallsign.setTextColor(ui.muted);
+        telemetryCallsign.setSingleLine(true);
+        LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(0, -2, 1);
+        callLp.setMarginStart(ui.dp(8));
+        topStrip.addView(telemetryCallsign, callLp);
+
+        telemetryLinkBadge = ui.mono("○ 0 台在线", 11f, true);
+        telemetryLinkBadge.setTextColor(ui.muted);
+        telemetryLinkBadge.setSingleLine(true);
+        telemetryLinkBadge.setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3));
+        telemetryLinkBadge.setBackground(ui.ripple(ui.soft, 8));
+        telemetryLinkBadge.setClickable(true);
+        telemetryLinkBadge.setFocusable(true);
+        telemetryLinkBadge.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        telemetryLinkBadge.setContentDescription("查看已连接电脑");
+        telemetryLinkBadge.setOnClickListener(v -> { ui.tickHaptic(v); navigate("devices", ""); });
+        topStrip.addView(telemetryLinkBadge, new LinearLayout.LayoutParams(-2, -2));
+        card.addView(topStrip, wrap());
+
+        View rule = new View(this);
+        rule.setBackgroundColor(ui.line);
+        rule.setAlpha(0.55f);
+        LinearLayout.LayoutParams ruleLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.75f)));
+        ruleLp.topMargin = ui.dp(9);
+        ruleLp.bottomMargin = ui.dp(8);
+        card.addView(rule, ruleLp);
+
+        LinearLayout metricsRow = ui.row();
+        metricsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        telemetryLiveValue = ui.mono("0", 18.5f, true);
+        TextView liveCap = ui.text("执行中", 11f, false);
+        liveCap.setTextColor(ui.muted);
+        ui.applyControlSpacing(liveCap);
+        LinearLayout liveCell = buildTelemetryCell(telemetryLiveValue, liveCap, "筛选进行中任务", () -> {
+            scope = "active".equals(scope) ? "all" : "active";
+            saveFilters();
+            updateTaskFilterLabels();
+            updateWorkspace();
+        });
+        metricsRow.addView(liveCell, new LinearLayout.LayoutParams(0, -2, 1));
+
+        metricsRow.addView(telemetryDivider(), telemetryDividerParams());
+
+        telemetryGateValue = ui.mono("0", 18.5f, true);
+        telemetryGateLabel = ui.text("待处理", 11f, false);
+        telemetryGateLabel.setTextColor(ui.muted);
+        ui.applyControlSpacing(telemetryGateLabel);
+        LinearLayout gateCell = buildTelemetryCell(telemetryGateValue, telemetryGateLabel, "查看待处理任务", () -> {
+            if (NativeWorkbenchOverview.waitingCount(snapshot, stale()) > 0) showPendingTasksSheet();
+            else notice("当前没有待批准或待回答的任务");
+        });
+        metricsRow.addView(gateCell, new LinearLayout.LayoutParams(0, -2, 1));
+
+        metricsRow.addView(telemetryDivider(), telemetryDividerParams());
+
+        telemetryQuotaValue = ui.mono("—", 18.5f, true);
+        telemetryQuotaLabel = ui.text("用量看板", 11f, false);
+        telemetryQuotaLabel.setTextColor(ui.muted);
+        ui.applyControlSpacing(telemetryQuotaLabel);
+        LinearLayout quotaCell = buildTelemetryCell(telemetryQuotaValue, telemetryQuotaLabel, "打开官方额度与本地用量", () -> navigate("usage", ""));
+        metricsRow.addView(quotaCell, new LinearLayout.LayoutParams(0, -2, 1.15f));
+
+        card.addView(metricsRow, wrap());
+        LinearLayout.LayoutParams cardLp = wrap();
+        cardLp.bottomMargin = ui.dp(10);
+        filters.addView(card, cardLp);
+        telemetryCard = card;
+        updateTelemetryCockpit();
+    }
+    private LinearLayout buildTelemetryCell(TextView valueView, TextView captionView, String desc, Runnable onTap) {
+        LinearLayout cell = ui.column();
+        cell.setPaddingRelative(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4));
+        cell.setBackground(ui.ripple(Color.TRANSPARENT, 10));
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        cell.setContentDescription(desc);
+        cell.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        cell.setOnClickListener(v -> { ui.tickHaptic(v); if (onTap != null) onTap.run(); });
+        valueView.setSingleLine(true);
+        valueView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        captionView.setSingleLine(true);
+        captionView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams capLp = wrap();
+        capLp.topMargin = ui.dp(3);
+        cell.addView(valueView, wrap());
+        cell.addView(captionView, capLp);
+        return cell;
+    }
+    private View telemetryDivider() {
+        View v = new View(this);
+        v.setBackgroundColor(ui.line);
+        v.setAlpha(0.6f);
+        return v;
+    }
+    private LinearLayout.LayoutParams telemetryDividerParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(0.8f)), ui.dp(28));
+        lp.setMarginStart(ui.dp(4));
+        lp.setMarginEnd(ui.dp(4));
+        return lp;
+    }
+    private void updateTelemetryCockpit() {
+        if (telemetryCard == null || !page.equals("tasks")) return;
+        boolean isStale = stale();
+        JSONArray comps = devices();
+        int onlineCount = 0;
+        Map<String, JSONObject> onlineDevices = new HashMap<>();
+        for (int i = 0; i < comps.length(); i++) {
+            JSONObject c = comps.optJSONObject(i);
+            if (c != null && c.optBoolean("online")) {
+                onlineCount++;
+                onlineDevices.put(c.optString("id"), c);
+            }
+        }
+        int runningCount = 0, waitingCount = 0, errorCount = 0;
+        if (!isStale && snapshot != null) {
+            JSONArray allTasks = tasks();
+            for (int i = 0; i < allTasks.length(); i++) {
+                JSONObject t = allTasks.optJSONObject(i);
+                if (t == null || t.optBoolean("archived")) continue;
+                JSONObject dev = onlineDevices.get(t.optString("device_id"));
+                if (dev == null) continue;
+                String code = NativePages.status(t, dev, false);
+                if ("waiting".equals(code)) waitingCount++;
+                else if ("running".equals(code)) runningCount++;
+                else if ("error".equals(code)) errorCount++;
+            }
+        }
+
+        String deckState;
+        String callsignText;
+        int deckAccent;
+        if (snapshot == null) {
+            deckState = "standby";
+            callsignText = failed ? "RETRY · 连接暂不可用" : "SYNC · 正在连接工作台";
+            deckAccent = failed ? ui.gateAmber : ui.accent;
+        } else if (isStale) {
+            deckState = "standby";
+            callsignText = "OFFLINE · 状态待更新";
+            deckAccent = ui.muted;
+        } else if (waitingCount > 0) {
+            deckState = "waiting";
+            callsignText = "GATE · 待你处理 (" + waitingCount + ")";
+            deckAccent = ui.gateAmber;
+        } else if (errorCount > 0) {
+            deckState = "error";
+            callsignText = "ALERT · 会话异常 (" + errorCount + ")";
+            deckAccent = ui.errCoral;
+        } else if (runningCount > 0) {
+            deckState = "running";
+            callsignText = "LIVE · 实时执行中";
+            deckAccent = ui.liveCyan;
+        } else if (onlineCount > 0) {
+            deckState = "online";
+            callsignText = "READY · 遥测同步正常";
+            deckAccent = ui.okEmerald;
+        } else {
+            deckState = "standby";
+            callsignText = "IDLE · 暂无在线电脑";
+            deckAccent = ui.muted;
+        }
+
+        telemetryMatrix.setState(deckState, deckAccent);
+        telemetryCallsign.setText(callsignText);
+        telemetryCallsign.setTextColor(waitingCount > 0 || errorCount > 0 || runningCount > 0 ? deckAccent : ui.muted);
+
+        String linkText = (!isStale && onlineCount > 0 ? "● " : "○ ") + onlineCount + " 台在线";
+        telemetryLinkBadge.setText(linkText);
+        telemetryLinkBadge.setTextColor(!isStale && onlineCount > 0 ? ui.okEmerald : ui.muted);
+
+        telemetryLiveValue.setText(snapshot == null || isStale ? "—" : Integer.toString(runningCount));
+        telemetryLiveValue.setTextColor(runningCount > 0 ? ui.liveCyan : ui.text);
+
+        telemetryGateValue.setText(snapshot == null || isStale ? "—" : Integer.toString(waitingCount));
+        telemetryGateValue.setTextColor(waitingCount > 0 ? ui.gateAmber : ui.text);
+        telemetryGateLabel.setTextColor(waitingCount > 0 ? ui.gateAmber : ui.muted);
+
+        // Scan tightest real official quota or today's real local token sum
+        JSONObject usage = snapshot != null && snapshot.optJSONObject("usage") != null
+                ? snapshot.optJSONObject("usage") : usageSummary;
+        Double minRem = null;
+        String minBrand = "";
+        long todaySum = 0;
+        boolean hasToday = false;
+        long nowMs = System.currentTimeMillis();
+        if (usage != null) {
+            JSONArray providers = usage.optJSONArray("providers");
+            for (int i = 0; providers != null && i < providers.length(); i++) {
+                JSONObject p = providers.optJSONObject(i);
+                if (p == null) continue;
+                String pTool = p.optString("tool");
+                if (!p.isNull("today_tokens")) {
+                    long tok = p.optLong("today_tokens", -1);
+                    if (tok >= 0) { todaySum += tok; hasToday = true; }
+                }
+                JSONArray qArr = p.optJSONArray("quotas");
+                for (int j = 0; qArr != null && j < qArr.length(); j++) {
+                    JSONObject q = qArr.optJSONObject(j);
+                    if (q == null || q.optBoolean("stale", false)) continue;
+                    long reset = NativeUsageFormat.epochMillis(q.opt("resets_at"));
+                    Double left = NativeUsageFormat.percent(q.opt("remaining_percent"));
+                    Double used = NativeUsageFormat.percent(q.opt("used_percent"));
+                    if (!NativeUsagePresentation.quotaVisible(left, used, reset, nowMs)) continue;
+                    Double rem = left != null ? left : (used != null ? Math.max(0.0, 100.0 - used) : null);
+                    if (rem != null && (minRem == null || rem < minRem)) {
+                        minRem = rem;
+                        minBrand = "antigravity".equals(pTool) ? "AGY" : "claude".equals(pTool) ? "Claude" : "Codex";
+                    }
+                }
+            }
+        }
+        if (minRem != null) {
+            telemetryQuotaValue.setText(NativeUsageFormat.percentage(minRem));
+            telemetryQuotaValue.setTextColor(minRem <= 5.0 ? ui.errCoral : minRem <= 15.0 ? ui.gateAmber : ui.text);
+            telemetryQuotaLabel.setText(minBrand + " 最低余量");
+        } else if (hasToday && todaySum > 0) {
+            telemetryQuotaValue.setText(NativeUsageFormat.compact(todaySum));
+            telemetryQuotaValue.setTextColor(ui.text);
+            telemetryQuotaLabel.setText("今日 Token");
+        } else {
+            telemetryQuotaValue.setText("看板");
+            telemetryQuotaValue.setTextColor(ui.accent);
+            telemetryQuotaLabel.setText("额度与用量 →");
+        }
+
+        boolean activeGlow = waitingCount > 0 || errorCount > 0 || runningCount > 0;
+        String nextStyle = deckState + "|" + deckAccent + "|" + (activeGlow ? "1" : "0") + "|" + (ui.dark ? "1" : "0");
+        if (!nextStyle.equals(telemetryStyleKey)) {
+            telemetryStyleKey = nextStyle;
+            telemetryCard.setBackground(ui.specularCard(ui.surface, 18, deckAccent, activeGlow));
+        }
+    }
     private void addTaskSearchAffordance(LinearLayout filters) {
         LinearLayout action = ui.row();
-        action.setBackground(ui.bordered(ui.surface, 16));
+        action.setBackground(ui.specularCardRipple(ui.surface, 15, 0, false));
         action.setPaddingRelative(ui.dp(14), 0, ui.dp(14), 0);
-        action.setMinimumHeight(ui.dp(52));
-        View icon = ui.icon("search", 20);
+        action.setMinimumHeight(ui.dp(48));
+        View icon = ui.icon("search", 19);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         action.addView(icon);
-        taskSearchAffordanceLabel = ui.text("搜索任务、项目或电脑", 15, false);
+        taskSearchAffordanceLabel = ui.text("搜索任务、项目或电脑", 14.5f, false);
         taskSearchAffordanceLabel.setSingleLine(true);
         taskSearchAffordanceLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         taskSearchAffordanceLabel.setGravity(Gravity.CENTER_VERTICAL);
         taskSearchAffordanceLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(0, -2, 1);
         label.setMarginStart(ui.dp(10)); action.addView(taskSearchAffordanceLabel, label);
-        action.setOnClickListener(v -> focusOrExpandTaskSearch());
+        action.setOnClickListener(v -> { ui.tickHaptic(v); focusOrExpandTaskSearch(); });
         action.setFocusable(true);
         action.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        LinearLayout.LayoutParams row = wrap(); row.bottomMargin = ui.dp(10); filters.addView(action, row);
+        LinearLayout.LayoutParams row = wrap(); row.bottomMargin = ui.dp(9); filters.addView(action, row);
         taskSearchAffordance = action;
         updateSearchToggle();
     }
     private TextView taskFilterButton(boolean source) {
-        TextView button = ui.quietButton("", null);
+        TextView button = ui.text("", 13f, true);
+        button.setTypeface(ui.medium);
+        ui.applyControlSpacing(button);
+        button.setSingleLine(true);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         button.setTextColor(ui.text);
+        button.setMinHeight(ui.dp(40));
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        button.setPaddingRelative(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
-        button.setOnClickListener(v -> showTaskFilterSheet(button, source));
+        button.setPaddingRelative(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+        button.setBackground(ui.borderedRipple(ui.surface, 12));
+        button.setFocusable(true);
+        button.setClickable(true);
+        button.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        ui.pressFeedback(button, .98f);
+        button.setOnClickListener(v -> { ui.tickHaptic(v); showTaskFilterSheet(button, source); });
         return button;
     }
     private void updateTaskFilterLabels() {
@@ -1401,10 +1715,22 @@ public final class MainActivity extends Activity {
     }
     private void toggleTaskInfoAccordion() {
         if (taskInfoBody == null || taskInfoChevron == null) return;
+        ui.tickHaptic(taskInfoBody);
         taskInfoExpanded = !taskInfoExpanded;
         taskInfoBody.setVisibility(taskInfoExpanded ? View.VISIBLE : View.GONE);
         taskInfoChevron.setName(taskInfoExpanded ? "chevron-up" : "chevron-down");
         if (taskInfoExpanded) ui.reveal(taskInfoBody);
+    }
+    private void updateTaskHeroStyle(JSONObject task, JSONObject computer) {
+        if (taskHeroCard == null || task == null) return;
+        String code = NativePages.status(task, computer, stale());
+        String toolName = task.optString("tool");
+        boolean activeGlow = "running".equals(code) || "waiting".equals(code) || "error".equals(code);
+        String nextKey = code + "|" + toolName + "|" + (ui.dark ? "1" : "0");
+        if (!nextKey.equals(taskHeroStyleKey)) {
+            taskHeroStyleKey = nextKey;
+            taskHeroCard.setBackground(ui.specularCard(ui.surface, 20, ui.railColor(code, toolName), activeGlow));
+        }
     }
     private void buildTask() {
         JSONObject task = findTask(selectedId), device = task == null ? null : findDevice(task.optString("device_id"));
@@ -1425,8 +1751,10 @@ public final class MainActivity extends Activity {
 
         // Zone 1: Cohesive Task Overview Card (Identity + Timestamp, Title, Status Pills, Live Tracking, Dev Previews)
         LinearLayout heroCard = ui.column();
-        heroCard.setBackground(ui.bordered(ui.surface, 20));
         heroCard.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16));
+        taskHeroCard = heroCard;
+        taskHeroStyleKey = "";
+        updateTaskHeroStyle(task, device);
 
         taskDetail = new NativePages.TaskDetail(ui);
 
@@ -1554,7 +1882,7 @@ public final class MainActivity extends Activity {
         // Zone 4 (in-scroll): Default-Collapsed「会话详情」Accordion Card (Token, Directory, Management)
         column.addView(ui.space(14));
         LinearLayout accordionCard = ui.column();
-        accordionCard.setBackground(ui.bordered(ui.surface, 20));
+        accordionCard.setBackground(ui.specularCard(ui.surface, 20, 0, false));
         accordionCard.setClipToOutline(true);
 
         LinearLayout accordionHeader = ui.row();
@@ -1677,6 +2005,7 @@ public final class MainActivity extends Activity {
                 if (taskHeadingTitle != null && !android.text.TextUtils.equals(taskHeadingTitle.getText(), task.optString("title", "未命名任务"))) taskHeadingTitle.setText(task.optString("title", "未命名任务"));
                 String computerName = computer == null ? "未知电脑" : computer.optString("name");
                 if (taskHeadingTool != null) ui.bindTaskIdentity(taskHeadingTool, task.optString("tool"), computerName);
+                updateTaskHeroStyle(task, computer);
                 taskDetail.update(task, computer, stale(), syncOutput());
                 bindDevPreviewSection(taskPreviewSection, true, task, computer);
                 if (taskUsage != null) taskUsage.update(task);
@@ -1703,6 +2032,7 @@ public final class MainActivity extends Activity {
                 bindDevPreviewSection(devicePreviewSection, false, null, device);
             }
         }
+        if (page.equals("tasks")) updateTelemetryCockpit();
         if (taskPendingEntry != null) {
             int waitingCount = NativeWorkbenchOverview.waitingCount(snapshot, stale());
             if (waitingCount > 0) {
@@ -1832,8 +2162,8 @@ public final class MainActivity extends Activity {
         accountRetry.setContentDescription("重试读取账号"); accountRetry.setAccessibilityDelegate(NativeUi.buttonAccessibility()); accountRetry.setOnClickListener(v -> fetchAccount());
         // INVISIBLE reserves the same measured retry target at every font scale.
         action.addView(accountRetry, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); accountCard.addView(action, new LinearLayout.LayoutParams(-2, -2));
-        accountCard.setBackground(ui.ripple(ui.soft, 24));
-        accountCard.setOnClickListener(v -> navigate("profile", ""));
+        accountCard.setBackground(ui.specularCardRipple(ui.surface, 20, ui.accent, false));
+        accountCard.setOnClickListener(v -> { ui.tickHaptic(v); navigate("profile", ""); });
         accountCard.setFocusable(true);
         accountCard.setAccessibilityDelegate(NativeUi.buttonAccessibility());
         column.addView(accountCard, wrap());
@@ -1903,7 +2233,7 @@ public final class MainActivity extends Activity {
         row.setFocusable(true); row.setContentDescription(label); row.setAccessibilityDelegate(NativeUi.buttonAccessibility()); row.setOnClickListener(v -> action.run()); return row;
     }
     private LinearLayout menuGroup(View... rows) {
-        LinearLayout group = ui.column(); group.setBackground(ui.rounded(ui.surface, 22)); group.setClipToOutline(true);
+        LinearLayout group = ui.column(); group.setBackground(ui.specularCard(ui.surface, 20, 0, false)); group.setClipToOutline(true);
         for (int i = 0; i < rows.length; i++) {
             if (i > 0) {
                 View separator = new View(this); separator.setBackgroundColor(ui.line); separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

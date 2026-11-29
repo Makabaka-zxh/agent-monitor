@@ -219,6 +219,14 @@ public class CoreTests
 
         UiKit.ApplyTheme(true);
         Assert.Equal("#FFAFC8DF", UiKit.AccentBrush.Color.ToString());
+        Assert.NotNull(UiKit.LiveCyanBrush);
+        Assert.NotNull(UiKit.GateAmberBrush);
+        Assert.NotNull(UiKit.CodexInkBrush);
+        Assert.NotNull(UiKit.AgyInkBrush);
+        Assert.Equal("LIVE", UiKit.StatusCallsignPrefix("running"));
+        Assert.Equal("GATE", UiKit.StatusCallsignPrefix("waiting", "approval"));
+        Assert.Equal("ASK", UiKit.StatusCallsignPrefix("waiting", "question"));
+        Assert.Equal("DONE", UiKit.StatusCallsignPrefix("completed"));
         Assert.NotNull(UiKit.GlassChromeCapsuleBrush);
         Assert.NotNull(UiKit.GlassChromeCapsuleRimBrush);
         UiKit.ApplyTheme(false);

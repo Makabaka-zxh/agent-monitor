@@ -121,7 +121,7 @@ public final class NativeTaskResults {
         attentionView = interactive ? controls.view : ui.column();
 
         LinearLayout resultCard = ui.card();
-        resultCard.setBackground(ui.bordered(ui.surface, 20));
+        resultCard.setBackground(ui.specularCard(ui.surface, 20, 0, false));
         resultCard.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
 
         LinearLayout title = ui.row();
@@ -225,7 +225,8 @@ public final class NativeTaskResults {
         replyInput.setText(preferences.getString(preferencesKey + ":draft", draftFallback()));
         inputRow.addView(replyInput, new LinearLayout.LayoutParams(0, -2, 1));
 
-        sendButton = ui.button("发送", this::send);
+        sendButton = ui.button("发送", null);
+        sendButton.setOnClickListener(v -> { ui.tickHaptic(v); send(); });
         sendButton.setMinHeight(ui.dp(42));
         sendButton.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
         LinearLayout.LayoutParams sendSpace = new LinearLayout.LayoutParams(-2, -2); sendSpace.setMarginStart(ui.dp(8));
@@ -388,6 +389,7 @@ public final class NativeTaskResults {
     }
     private void toggleResult(View action) {
         if (!current() || !host.visible() || expand.getVisibility() != View.VISIBLE) return;
+        ui.tickHaptic(action);
         cancelResultReveal();
         boolean fromEnd = action == collapseAtEnd;
         ScrollView scroll = expanded ? resultScroll() : null;

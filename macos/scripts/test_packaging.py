@@ -56,8 +56,8 @@ class PackagingTests(unittest.TestCase):
         info = plistlib.loads(plistlib.dumps(app.app_info()))
         self.assertEqual(info["CFBundleExecutable"], "Monitor")
         self.assertEqual(info["CFBundleIdentifier"], "com.agentmonitor.mac")
-        self.assertEqual(info["CFBundleShortVersionString"], "1.2.2")
-        self.assertEqual(info["CFBundleVersion"], "25")
+        self.assertEqual(info["CFBundleShortVersionString"], "1.2.3")
+        self.assertEqual(info["CFBundleVersion"], "26")
         self.assertEqual(info["LSMinimumSystemVersion"], "14.0")
         self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["agentmonitor"])
         resources = Path(__file__).resolve().parents[1] / "Sources" / "Monitor" / "Resources"

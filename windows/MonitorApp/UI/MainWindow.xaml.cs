@@ -67,12 +67,14 @@ public partial class MainWindow : Window
     private MainShellPlan? _lastMainPlan;
     private TextBox? _taskSearchBox;
     private TextBlock? _searchMatchSummary;
+    private ContentControl? _telemetryDeckHost;
     private ContentControl? _pendingEntryHost;
     private StackPanel? _taskFilterHost;
     private StackPanel? _taskListHost;
     private ContentControl? _taskDetailRightHost;
     private string? _mountedDetailTaskId;
     private string _mountedTaskCardsSignature = "";
+    private ContentControl? _taskDetailHeaderCardHost;
     private StackPanel? _taskDetailHeaderHost;
     private StackPanel? _taskDetailCardsHost;
     private StackPanel? _taskDetailInspectorHost;
@@ -1258,9 +1260,11 @@ public partial class MainWindow : Window
         FrameworkElement BuildCompactTaskPod(MonitorTask task, bool showMetaRow, bool showPreviewRow, bool expandedDetail = false, bool tightPad = false)
         {
             var captured = task;
+            var isFreshTask = _controller.IsFresh && task.Stale != true;
+            var effStatus = isFreshTask ? task.EffectiveStatus : "unknown";
             var statusColor = TaskStatusColor(task);
-            var statusText = _controller.IsFresh && task.Stale != true ? task.StatusTitle : "待更新";
-            var isWaiting = _controller.IsFresh && task.Stale != true && task.EffectiveStatus == "waiting";
+            var statusText = isFreshTask ? task.StatusTitle : "待更新";
+            var isWaiting = isFreshTask && effStatus == "waiting";
 
             var row1 = new Grid();
             row1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1319,32 +1323,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            var statusChip = new Grid { VerticalAlignment = VerticalAlignment.Center };
-            statusChip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            statusChip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var sDot = new Border
-            {
-                Width = 5.5,
-                Height = 5.5,
-                CornerRadius = new CornerRadius(3),
-                Background = statusColor,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 4, 0)
-            };
-            Grid.SetColumn(sDot, 0);
-            statusChip.Children.Add(sDot);
-
-            var sTxt = new TextBlock
-            {
-                Text = statusText,
-                FontFamily = UiKit.AppFont,
-                FontSize = 11,
-                FontWeight = FontWeights.Medium,
-                Foreground = statusColor,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(sTxt, 1);
-            statusChip.Children.Add(sTxt);
+            var statusChip = UiKit.StatusCallsignBadge(effStatus, task.EffectivePendingKind, statusText, compact: true);
             Grid.SetColumn(statusChip, 3);
             row1.Children.Add(statusChip);
 
@@ -1416,8 +1395,8 @@ public partial class MainWindow : Window
                     var rightMeta = new TextBlock
                     {
                         Text = string.Join(" · ", rightMetaParts),
-                        FontFamily = UiKit.AppFont,
-                        FontSize = 10.5,
+                        FontFamily = UiKit.MonoFont,
+                        FontSize = 10.2,
                         Foreground = UiKit.MutedBrush,
                         TextWrapping = TextWrapping.NoWrap,
                         VerticalAlignment = VerticalAlignment.Center
@@ -1428,14 +1407,26 @@ public partial class MainWindow : Window
                 podCol.Children.Add(row2);
             }
 
-            var defaultRim = isWaiting ? UiKit.WarningBrush : UiKit.GlassSubtleRimBrush;
+            var defaultRim = isWaiting ? UiKit.GateAmberBrush : UiKit.GlassSubtleRimBrush;
             var pad = isNano
-                ? new Thickness(9, 4.8, 9, 4.8)
+                ? new Thickness(11, 4.8, 9, 4.8)
                 : expandedDetail
-                ? new Thickness(11, 8.5, 11, 8.5)
+                ? new Thickness(12.5, 8.5, 11, 8.5)
                 : tightPad
-                ? new Thickness(9.5, 5.0, 9.5, 5.0)
-                : new Thickness(10, 6.0, 10, 6.0);
+                ? new Thickness(11.5, 5.0, 9.5, 5.0)
+                : new Thickness(12, 6.0, 10, 6.0);
+
+            var podInner = new Grid();
+            podInner.Children.Add(new Border
+            {
+                Width = 2.6,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(-pad.Left, -pad.Top + 4, 0, -pad.Bottom + 4),
+                CornerRadius = new CornerRadius(0, 1.4, 1.4, 0),
+                Background = UiKit.RailBrush(effStatus, task.Tool),
+                IsHitTestVisible = false
+            });
+            podInner.Children.Add(podCol);
 
             var podBorder = new Border
             {
@@ -1444,8 +1435,9 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(UiKit.PodRadius),
                 Padding = pad,
+                ClipToBounds = true,
                 SnapsToDevicePixels = true,
-                Child = podCol
+                Child = podInner
             };
             var btn = UiKit.BareButton(podBorder, () =>
             {
@@ -1469,57 +1461,15 @@ public partial class MainWindow : Window
 
         UIElement BuildProgressBar(double remPercent, Brush fillBrush, double height = 5.0, double? idealTickPercent = null, bool tickWarning = false)
         {
-            var track = new Grid { Height = height };
-            track.Children.Add(new Border
-            {
-                Background = UiKit.GlassTrackBrush,
-                BorderBrush = remPercent <= 0.5 ? fillBrush : UiKit.GlassSubtleRimBrush,
-                BorderThickness = new Thickness(0.6),
-                CornerRadius = new CornerRadius(height / 2.0),
-                Opacity = remPercent <= 0.5 ? 0.65 : 1.0
-            });
-            if (remPercent <= 0.5)
-            {
-                track.Children.Add(new Border
-                {
-                    Background = fillBrush,
-                    CornerRadius = new CornerRadius(height / 2.0),
-                    Opacity = 0.14
-                });
-            }
-            else
-            {
-                var ratio = Math.Clamp(remPercent / 100.0, 0.02, 1.0);
-                var g = new Grid();
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1.0 - ratio), GridUnitType.Star) });
-                var fill = new Border { Background = fillBrush, CornerRadius = new CornerRadius(height / 2.0) };
-                Grid.SetColumn(fill, 0);
-                g.Children.Add(fill);
-                track.Children.Add(g);
-            }
-            if (idealTickPercent is { } idealPct && !double.IsNaN(idealPct))
-            {
-                var tickRatio = Math.Clamp(idealPct / 100.0, 0.018, 0.982);
-                var tickGrid = new Grid { IsHitTestVisible = false };
-                tickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(tickRatio, GridUnitType.Star) });
-                tickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1.0 - tickRatio), GridUnitType.Star) });
-                var tick = new Border
-                {
-                    Width = 2.2,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    Margin = new Thickness(0, -1.3, -1.1, -1.3),
-                    CornerRadius = new CornerRadius(1.1),
-                    Background = tickWarning ? UiKit.WarningBrush : UiKit.TextBrush,
-                    BorderBrush = UiKit.SurfaceBrush,
-                    BorderThickness = new Thickness(0.45),
-                    Opacity = tickWarning ? 0.96 : 0.82
-                };
-                Grid.SetColumn(tick, 0);
-                tickGrid.Children.Add(tick);
-                track.Children.Add(tickGrid);
-            }
-            return track;
+            var solid = fillBrush as SolidColorBrush ?? UiKit.AccentBrush;
+            return UiKit.SegmentedQuotaBar(
+                remPercent,
+                solid,
+                height: Math.Max(4.2, height),
+                idealTickPercent: idealTickPercent,
+                tickWarning: tickWarning,
+                stale: false,
+                segments: 18);
         }
 
         FrameworkElement BuildQuotaItemRow(string? toolIcon, string titleText, UsageQuotaDto q)
@@ -3884,6 +3834,9 @@ public partial class MainWindow : Window
         headerRow.Children.Add(headerRight);
         topControls.Children.Add(headerRow);
 
+        _telemetryDeckHost = new ContentControl { Margin = new Thickness(0, 0, 0, 10) };
+        topControls.Children.Add(_telemetryDeckHost);
+
         // Liquid Glass Search Bar with icon + placeholder + clear button
         var searchDock = new DockPanel();
         var searchIcon = new MonitorIcon("search", UiKit.MutedBrush, 15.5) { Margin = new Thickness(10, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -3988,33 +3941,22 @@ public partial class MainWindow : Window
         if (!_controller.IsFresh || task.Stale == true) return UiKit.MutedBrush;
         return task.EffectiveStatus switch
         {
-            "running" => UiKit.GreenBrush,
-            "waiting" or "error" => UiKit.WarningBrush,
+            "running" => UiKit.LiveCyanBrush,
+            "waiting" => UiKit.GateAmberBrush,
+            "error" => UiKit.ErrCoralBrush,
             _ => UiKit.MutedBrush
         };
     }
 
-    private StackPanel BuildStatusDotRow(MonitorTask task, bool includeContinuation = true, bool includeUpdatedTime = true)
+    private FrameworkElement BuildStatusDotRow(MonitorTask task, bool includeContinuation = true, bool includeUpdatedTime = true, bool includePulse = false)
     {
+        var isFreshTask = _controller.IsFresh && task.Stale != true;
+        var effStatus = isFreshTask ? task.EffectiveStatus : "unknown";
+        var statusText = isFreshTask ? task.StatusTitle : "状态待更新";
+
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var color = TaskStatusColor(task);
-        row.Children.Add(new Border
-        {
-            Width = 6.5,
-            Height = 6.5,
-            CornerRadius = new CornerRadius(4),
-            Background = color,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0)
-        });
-        row.Children.Add(new TextBlock
-        {
-            Text = _controller.IsFresh && task.Stale != true ? task.StatusTitle : "状态待更新",
-            FontFamily = UiKit.AppFont,
-            FontSize = 12,
-            Foreground = color,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        row.Children.Add(UiKit.StatusCallsignBadge(effStatus, task.EffectivePendingKind, statusText));
+
         if (includeContinuation)
         {
             var contMode = task.EffectiveContinuation(_controller.IsFresh, _controller.IsDeviceOnline(task.DeviceId));
@@ -4027,8 +3969,8 @@ public partial class MainWindow : Window
                     Background = UiKit.GlassTrackBrush,
                     BorderBrush = isContinuable ? UiKit.AccentBrush : UiKit.GlassSubtleRimBrush,
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(6, 1, 6, 1),
+                    CornerRadius = new CornerRadius(5.5),
+                    Padding = new Thickness(6.5, 1.5, 6.5, 1.5),
                     Margin = new Thickness(7, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
@@ -4047,13 +3989,255 @@ public partial class MainWindow : Window
             row.Children.Add(new TextBlock
             {
                 Text = " · " + UsageFormatting.RelativeTime(task.UpdatedAt),
-                FontFamily = UiKit.AppFont,
-                FontSize = 11.5,
+                FontFamily = UiKit.MonoFont,
+                FontSize = 11.2,
                 Foreground = UiKit.MutedBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
         }
-        return row;
+        if (!includePulse) return row;
+
+        var dock = new DockPanel { LastChildFill = true };
+        var activePulse = effStatus is "running" or "waiting" or "error";
+        var pulseTint = activePulse ? UiKit.StatusAccentBrush(effStatus) : UiKit.ToolAccentBrush(task.Tool);
+        var pulse = UiKit.DotMatrixPulse(6, activePulse ? effStatus : "standby", pulseTint);
+        pulse.VerticalAlignment = VerticalAlignment.Center;
+        pulse.Margin = new Thickness(10, 0, 0, 0);
+        DockPanel.SetDock(pulse, Dock.Right);
+        dock.Children.Add(pulse);
+        dock.Children.Add(row);
+        return dock;
+    }
+
+    private Border BuildTelemetryCockpitCard(bool compactLabels)
+    {
+        var fresh = _controller.IsFresh;
+        var onlineCount = fresh ? _controller.OnlineDeviceCount : 0;
+        var runningCount = 0;
+        var waitingCount = 0;
+        var errorCount = 0;
+        if (fresh)
+        {
+            foreach (var t in _controller.Tasks)
+            {
+                if (t.Archived || t.Stale == true || !_controller.IsDeviceOnline(t.DeviceId)) continue;
+                switch (t.EffectiveStatus)
+                {
+                    case "waiting": waitingCount++; break;
+                    case "running": runningCount++; break;
+                    case "error": errorCount++; break;
+                }
+            }
+        }
+
+        string deckMode;
+        string callsignText;
+        SolidColorBrush deckAccent;
+        if (!fresh)
+        {
+            deckMode = "standby";
+            callsignText = "SYNC · 状态待同步";
+            deckAccent = UiKit.MutedBrush;
+        }
+        else if (waitingCount > 0)
+        {
+            deckMode = "waiting";
+            callsignText = $"GATE · 待你处理 ({waitingCount})";
+            deckAccent = UiKit.GateAmberBrush;
+        }
+        else if (errorCount > 0)
+        {
+            deckMode = "error";
+            callsignText = $"ALERT · 会话异常 ({errorCount})";
+            deckAccent = UiKit.ErrCoralBrush;
+        }
+        else if (runningCount > 0)
+        {
+            deckMode = "running";
+            callsignText = "LIVE · 实时执行中";
+            deckAccent = UiKit.LiveCyanBrush;
+        }
+        else if (onlineCount > 0)
+        {
+            deckMode = "online";
+            callsignText = "READY · 遥测同步正常";
+            deckAccent = UiKit.OkEmeraldBrush;
+        }
+        else
+        {
+            deckMode = "standby";
+            callsignText = "IDLE · 暂无在线电脑";
+            deckAccent = UiKit.MutedBrush;
+        }
+
+        var stack = new StackPanel();
+        var topStrip = new DockPanel { LastChildFill = true };
+
+        var linkTxt = UiKit.Mono($"{(fresh && onlineCount > 0 ? "●" : "○")} {onlineCount} 台在线", 10.6, true, fresh && onlineCount > 0 ? UiKit.OkEmeraldBrush : UiKit.MutedBrush);
+        var linkBadge = new Border
+        {
+            Background = UiKit.GlassTrackBrush,
+            BorderBrush = UiKit.GlassSubtleRimBrush,
+            BorderThickness = new Thickness(0.8),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6.5, 2, 6.5, 2),
+            Child = linkTxt
+        };
+        var linkBtn = UiKit.BareButton(linkBadge, () => SwitchPage(NavPage.Devices));
+        linkBtn.ToolTip = "查看已连接电脑状态";
+        DockPanel.SetDock(linkBtn, Dock.Right);
+        topStrip.Children.Add(linkBtn);
+
+        var leftSignal = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var matrix = UiKit.DotMatrixPulse(6, deckMode, deckAccent);
+        matrix.Margin = new Thickness(0, 0, 7, 0);
+        matrix.VerticalAlignment = VerticalAlignment.Center;
+        leftSignal.Children.Add(matrix);
+        var callLbl = UiKit.Mono(callsignText, 10.8, true, waitingCount > 0 || errorCount > 0 || runningCount > 0 ? deckAccent : UiKit.MutedBrush);
+        callLbl.VerticalAlignment = VerticalAlignment.Center;
+        callLbl.TextTrimming = TextTrimming.CharacterEllipsis;
+        leftSignal.Children.Add(callLbl);
+        topStrip.Children.Add(leftSignal);
+        stack.Children.Add(topStrip);
+
+        stack.Children.Add(new Border
+        {
+            Height = 1,
+            Background = UiKit.GlassSubtleRimBrush,
+            Opacity = 0.65,
+            Margin = new Thickness(0, 7.5, 0, 6.5)
+        });
+
+        var metricsGrid = new Grid();
+        metricsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metricsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        metricsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metricsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        metricsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
+
+        Button MakeMetricCell(string valStr, Brush valColor, string subStr, Brush subColor, string tip, Action onClick)
+        {
+            var cStack = new StackPanel();
+            var vBlock = UiKit.Mono(valStr, compactLabels ? 15.0 : 16.5, true, valColor);
+            vBlock.TextTrimming = TextTrimming.CharacterEllipsis;
+            cStack.Children.Add(vBlock);
+            var sBlock = new TextBlock
+            {
+                Text = subStr,
+                FontFamily = UiKit.AppFont,
+                FontSize = 10.6,
+                Foreground = subColor,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 1.5, 0, 0)
+            };
+            cStack.Children.Add(sBlock);
+            var cellBd = new Border
+            {
+                Background = Brushes.Transparent,
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(4, 2, 4, 2),
+                Child = cStack
+            };
+            var b = UiKit.BareButton(cellBd, onClick);
+            b.ToolTip = tip;
+            b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            b.MouseEnter += (_, _) => cellBd.Background = UiKit.HoverBrush;
+            b.MouseLeave += (_, _) => cellBd.Background = Brushes.Transparent;
+            return b;
+        }
+
+        Border MakeSep() => new()
+        {
+            Width = 1,
+            Height = 24,
+            Background = UiKit.GlassSubtleRimBrush,
+            Opacity = 0.65,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 4, 0)
+        };
+
+        var c1 = MakeMetricCell(
+            fresh ? runningCount.ToString() : "—",
+            runningCount > 0 ? UiKit.LiveCyanBrush : UiKit.TextBrush,
+            "执行中",
+            UiKit.MutedBrush,
+            "点击切换筛选「进行中」任务",
+            () =>
+            {
+                _controller.Scope = _controller.Scope == TaskScope.Active ? TaskScope.All : TaskScope.Active;
+                UpdateTasksPageInPlace();
+            });
+        Grid.SetColumn(c1, 0);
+        metricsGrid.Children.Add(c1);
+
+        var sep1 = MakeSep();
+        Grid.SetColumn(sep1, 1);
+        metricsGrid.Children.Add(sep1);
+
+        var c2 = MakeMetricCell(
+            fresh ? waitingCount.ToString() : "—",
+            waitingCount > 0 ? UiKit.GateAmberBrush : UiKit.TextBrush,
+            "待处理",
+            waitingCount > 0 ? UiKit.GateAmberBrush : UiKit.MutedBrush,
+            "点击查看所有电脑待批准或待回答的任务",
+            () =>
+            {
+                if (_controller.PendingTasks.Count > 0)
+                    Dialogs.ShowPendingTasksDialog(this, _controller, SelectTask);
+                else
+                {
+                    _controller.Scope = TaskScope.Active;
+                    UpdateTasksPageInPlace();
+                }
+            });
+        Grid.SetColumn(c2, 2);
+        metricsGrid.Children.Add(c2);
+
+        var sep2 = MakeSep();
+        Grid.SetColumn(sep2, 3);
+        metricsGrid.Children.Add(sep2);
+
+        var now = DateTimeOffset.UtcNow;
+        var lowest = FindLowestQuota(now);
+        var todayTotal = (_controller.Usage?.Providers ?? []).Sum(p => p.TodayTokens ?? 0);
+        string qVal;
+        Brush qValBrush;
+        string qSub;
+        if (lowest is { } lq && lq.Quota.Remaining is { } rem)
+        {
+            qVal = UsageFormatting.Percentage(rem);
+            qValBrush = rem <= 5.0 ? UiKit.ErrCoralBrush : rem <= 15.0 ? UiKit.GateAmberBrush : UiKit.TextBrush;
+            var shortBrand = lq.Tool == "antigravity" ? "AGY" : lq.Tool == "claude" ? "Claude" : "Codex";
+            qSub = $"{shortBrand} 最低余量";
+        }
+        else if (todayTotal > 0)
+        {
+            qVal = UsageFormatting.CompactTokens(todayTotal);
+            qValBrush = UiKit.TextBrush;
+            qSub = "今日 Token";
+        }
+        else
+        {
+            qVal = "实时";
+            qValBrush = UiKit.AccentBrush;
+            qSub = "用量看板 →";
+        }
+
+        var c3 = MakeMetricCell(
+            qVal,
+            qValBrush,
+            qSub,
+            UiKit.MutedBrush,
+            "点击打开官方额度与本地 Token 用量看板",
+            () => SwitchPage(NavPage.Usage));
+        Grid.SetColumn(c3, 4);
+        metricsGrid.Children.Add(c3);
+
+        stack.Children.Add(metricsGrid);
+
+        var activeGlow = waitingCount > 0 || errorCount > 0 || runningCount > 0;
+        return UiKit.SpecularCard(stack, new Thickness(12.5, 9.5, 11.5, 9.5), UiKit.CardRadius, rail: deckAccent, activeGlow: activeGlow);
     }
 
     private void UpdateTasksPageInPlace()
@@ -4066,6 +4250,11 @@ public partial class MainWindow : Window
             _searchMatchSummary.Text = string.IsNullOrWhiteSpace(_controller.SearchQuery)
                 ? ""
                 : $"匹配 {visible.Count} 项";
+        }
+
+        if (_telemetryDeckHost is not null)
+        {
+            _telemetryDeckHost.Content = BuildTelemetryCockpitCard(narrowList);
         }
 
         if (_pendingEntryHost is not null)
@@ -4186,10 +4375,14 @@ public partial class MainWindow : Window
                 foreach (var task in visible)
                 {
                     var isSelected = task.Id == _selectedTaskId;
-                    var isWaiting = _controller.IsFresh && task.Stale != true && task.EffectiveStatus == "waiting";
+                    var isFreshTask = _controller.IsFresh && task.Stale != true;
+                    var effStatus = isFreshTask ? task.EffectiveStatus : "unknown";
+                    var isWaiting = isFreshTask && effStatus == "waiting";
+                    var isActivePulse = isFreshTask && effStatus is "running" or "waiting" or "error";
+                    var railBrush = isSelected ? UiKit.AccentBrush : UiKit.RailBrush(effStatus, task.Tool);
                     var col = new StackPanel();
 
-                    // Row 1: [Brand · Device] ...... [Relative Timestamp]
+                    // Row 1: [Brand · Device] ...... [Tabular Monospace Timestamp]
                     var topMetaGrid = new Grid();
                     topMetaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     topMetaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -4201,8 +4394,8 @@ public partial class MainWindow : Window
                         var relTxt = new TextBlock
                         {
                             Text = UsageFormatting.RelativeTime(task.UpdatedAt),
-                            FontFamily = UiKit.AppFont,
-                            FontSize = 11.5,
+                            FontFamily = UiKit.MonoFont,
+                            FontSize = 11.2,
                             Foreground = UiKit.MutedBrush,
                             VerticalAlignment = VerticalAlignment.Center,
                             Margin = new Thickness(8, 0, 0, 0)
@@ -4217,13 +4410,14 @@ public partial class MainWindow : Window
                     titleBlock.LineHeight = 20;
                     titleBlock.MaxHeight = 41;
                     titleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
-                    titleBlock.Margin = new Thickness(0, 7, 0, 8);
+                    titleBlock.Margin = new Thickness(0, 7, 0, 8.5);
                     col.Children.Add(titleBlock);
 
-                    // Row 3: [Status Dot + Label] + [ · Project Directory] (uncluttered, full remaining width)
+                    // Row 3: [Callsign Status Pill] + [ · Project Directory] + [Dot-Matrix Pulse]
                     var bottomGrid = new Grid();
                     bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     var statusDot = BuildStatusDotRow(task, includeContinuation: false, includeUpdatedTime: false);
                     Grid.SetColumn(statusDot, 0);
                     bottomGrid.Children.Add(statusDot);
@@ -4237,7 +4431,7 @@ public partial class MainWindow : Window
                             Text = $" · {proj}",
                             ToolTip = task.Project,
                             FontFamily = UiKit.AppFont,
-                            FontSize = 11.8,
+                            FontSize = 11.5,
                             Foreground = UiKit.MutedBrush,
                             TextWrapping = TextWrapping.NoWrap,
                             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -4246,34 +4440,26 @@ public partial class MainWindow : Window
                         Grid.SetColumn(projTxt, 1);
                         bottomGrid.Children.Add(projTxt);
                     }
+
+                    if (isActivePulse)
+                    {
+                        var pulse = UiKit.DotMatrixPulse(5, effStatus, UiKit.StatusAccentBrush(effStatus));
+                        pulse.VerticalAlignment = VerticalAlignment.Center;
+                        pulse.Margin = new Thickness(8, 0, 0, 0);
+                        Grid.SetColumn(pulse, 2);
+                        bottomGrid.Children.Add(pulse);
+                    }
                     col.Children.Add(bottomGrid);
 
-                    var cardContent = new Grid();
-                    if (isSelected)
-                    {
-                        cardContent.Children.Add(new Border
-                        {
-                            Width = 3,
-                            CornerRadius = new CornerRadius(1.5),
-                            Background = UiKit.AccentBrush,
-                            HorizontalAlignment = HorizontalAlignment.Left,
-                            Margin = new Thickness(-8, 2, 0, 2)
-                        });
-                    }
-                    cardContent.Children.Add(col);
-
-                    var defaultBorder = isSelected ? UiKit.AccentBrush : isWaiting ? UiKit.WarningBrush : UiKit.GlassRimBrush;
-                    var box = new Border
-                    {
-                        Background = isSelected ? UiKit.GlassSelectedCardBrush : UiKit.GlassCardBrush,
-                        BorderBrush = defaultBorder,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(UiKit.CardRadius),
-                        Padding = new Thickness(16, 13.5, 16, 13.5),
-                        Margin = new Thickness(0, 0, 0, 10),
-                        SnapsToDevicePixels = true,
-                        Child = cardContent
-                    };
+                    var box = UiKit.SpecularCard(
+                        col,
+                        new Thickness(16, 13, 15, 13),
+                        UiKit.CardRadius,
+                        rail: railBrush,
+                        activeGlow: isActivePulse && !isSelected,
+                        selected: isSelected);
+                    box.Margin = new Thickness(0, 0, 0, 10);
+                    var defaultBorder = box.BorderBrush;
                     var captured = task;
                     var menu = new ContextMenu();
                     var archiveItem = new MenuItem { Header = captured.Archived ? "恢复任务" : "归档任务" };
@@ -4298,7 +4484,7 @@ public partial class MainWindow : Window
                         btn.MouseEnter += (_, _) =>
                         {
                             box.Background = UiKit.GlassCardHoverBrush;
-                            box.BorderBrush = isWaiting ? UiKit.WarningBrush : UiKit.AccentBrush;
+                            box.BorderBrush = isWaiting ? UiKit.GateAmberBrush : UiKit.AccentBrush;
                         };
                         btn.MouseLeave += (_, _) =>
                         {
@@ -4319,6 +4505,7 @@ public partial class MainWindow : Window
             _mountedDetailTaskId = null;
             _mountedTaskCardsSignature = "";
             _mountedQuickChipsSignature = "";
+            _taskDetailHeaderCardHost = null;
             _taskDetailHeaderHost = null;
             _taskDetailCardsHost = null;
             _taskDetailInspectorHost = null;
@@ -4582,10 +4769,13 @@ public partial class MainWindow : Window
 
         var headerOuter = new Border { Padding = new Thickness(30, 18, 30, 0) };
         _taskDetailHeaderHost = new StackPanel();
-        var headerCard = UiKit.Card(_taskDetailHeaderHost, 18);
-        headerCard.MaxWidth = 720;
-        headerCard.HorizontalAlignment = HorizontalAlignment.Stretch;
-        headerOuter.Child = headerCard;
+        _taskDetailHeaderCardHost = new ContentControl
+        {
+            MaxWidth = 720,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        headerOuter.Child = _taskDetailHeaderCardHost;
         Grid.SetRow(headerOuter, 0);
         mainGrid.Children.Add(headerOuter);
 
@@ -5111,8 +5301,9 @@ public partial class MainWindow : Window
             titleBlock.Margin = new Thickness(0, 2, 0, 8);
             _taskDetailHeaderHost.Children.Add(titleBlock);
 
-            var statusRow = BuildStatusDotRow(liveTask);
-            statusRow.Margin = new Thickness(0, 0, 0, 14);
+            var statusRow = BuildStatusDotRow(liveTask, includePulse: true);
+            if (statusRow is FrameworkElement sfe)
+                sfe.Margin = new Thickness(0, 0, 0, 14);
             _taskDetailHeaderHost.Children.Add(statusRow);
 
             _taskDetailHeaderHost.Children.Add(new Border
@@ -5121,6 +5312,21 @@ public partial class MainWindow : Window
                 Background = UiKit.GlassSubtleRimBrush,
                 Opacity = 0.75
             });
+
+            if (_taskDetailHeaderCardHost is not null)
+            {
+                var isFreshHero = _controller.IsFresh && liveTask.Stale != true;
+                var heroStatus = isFreshHero ? liveTask.EffectiveStatus : "unknown";
+                var heroActive = isFreshHero && heroStatus is "running" or "waiting" or "error";
+                if (_taskDetailHeaderHost.Parent is Panel oldP) oldP.Children.Remove(_taskDetailHeaderHost);
+                else if (_taskDetailHeaderHost.Parent is Decorator oldD) oldD.Child = null;
+                _taskDetailHeaderCardHost.Content = UiKit.SpecularCard(
+                    _taskDetailHeaderHost,
+                    new Thickness(18),
+                    UiKit.CardRadius,
+                    rail: UiKit.RailBrush(heroStatus, liveTask.Tool),
+                    activeGlow: heroActive);
+            }
         }
 
         // 2. Main Scrollable Canvas
@@ -6770,15 +6976,25 @@ public partial class MainWindow : Window
                 var qRow = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
                 var l1 = new DockPanel();
                 l1.Children.Add(UiKit.Body(UsageFormatting.QuotaDisplayTitle(q), 12.5));
-                var isLow = (q.Remaining ?? 100) <= 15;
+                var remVal = Math.Clamp(q.Remaining ?? 0.0, 0.0, 100.0);
+                var isCritical = remVal <= 5.0;
+                var isLow = remVal <= 15.0;
                 var remTxt = new TextBlock
                 {
-                    Text = (q.Stale ? "上次剩余 " : "剩余 ") + UsageFormatting.Percentage(q.Remaining),
                     FontFamily = UiKit.AppFont,
                     FontSize = 12.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = isLow ? UiKit.WarningBrush : UiKit.TextBrush
+                    Foreground = q.Stale ? UiKit.MutedBrush : (isCritical ? UiKit.ErrCoralBrush : isLow ? UiKit.GateAmberBrush : UiKit.TextBrush)
                 };
+                remTxt.Inlines.Add(new System.Windows.Documents.Run(q.Stale ? "上次剩余 " : "剩余 ")
+                {
+                    Foreground = UiKit.MutedBrush,
+                    FontSize = 11.8
+                });
+                remTxt.Inlines.Add(new System.Windows.Documents.Run(UsageFormatting.Percentage(q.Remaining))
+                {
+                    FontFamily = UiKit.MonoFont,
+                    FontWeight = FontWeights.SemiBold
+                });
                 DockPanel.SetDock(remTxt, Dock.Right);
                 remTxt.HorizontalAlignment = HorizontalAlignment.Right;
                 l1.Children.Add(remTxt);
@@ -6786,68 +7002,33 @@ public partial class MainWindow : Window
 
                 var pace = UsageFormatting.ComputeQuotaPace(q, now);
 
-                // Remaining bar with linear-time benchmark pace pointer
-                var track = new Grid { Height = 9, Margin = new Thickness(0, 5, 0, 5) };
-                track.Children.Add(new Border
-                {
-                    Height = 7,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Background = UiKit.SoftBrush,
-                    CornerRadius = new CornerRadius(3.5)
-                });
-                var ratio = Math.Clamp((q.Remaining ?? 0.0) / 100.0, 0.0, 1.0);
-                var barGrid = new Grid { Height = 7, VerticalAlignment = VerticalAlignment.Center };
-                barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, ratio), GridUnitType.Star) });
-                barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1.0 - ratio), GridUnitType.Star) });
-                var fill = new Border
-                {
-                    Background = q.Stale ? UiKit.MutedBrush : (isLow ? UiKit.WarningBrush : UiKit.AccentBrush),
-                    CornerRadius = new CornerRadius(3.5)
-                };
-                Grid.SetColumn(fill, 0);
-                barGrid.Children.Add(fill);
-                track.Children.Add(barGrid);
-
-                if (pace is not null && pace.IdealRemainingPercent >= 0)
-                {
-                    var tickRatio = Math.Clamp(pace.IdealRemainingPercent / 100.0, 0.015, 0.985);
-                    var tickGrid = new Grid { IsHitTestVisible = false };
-                    tickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(tickRatio, GridUnitType.Star) });
-                    tickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1.0 - tickRatio), GridUnitType.Star) });
-                    var tick = new Border
-                    {
-                        Width = 2.4,
-                        Height = 9.5,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 0, -1.2, 0),
-                        CornerRadius = new CornerRadius(1.2),
-                        Background = pace.IsWarning ? UiKit.WarningBrush : UiKit.TextBrush,
-                        BorderBrush = UiKit.SurfaceBrush,
-                        BorderThickness = new Thickness(0.5),
-                        Opacity = pace.IsWarning ? 0.98 : 0.85
-                    };
-                    Grid.SetColumn(tick, 0);
-                    tickGrid.Children.Add(tick);
-                    track.Children.Add(tickGrid);
-                }
-
-                track.ToolTip = pace is not null
+                // 24-Segment Precision Instrument Bar + Linear-Time Benchmark Pace Needle
+                var activeBarBrush = isCritical ? UiKit.ErrCoralBrush : isLow ? UiKit.GateAmberBrush : UiKit.ToolAccentBrush(tool);
+                var segMeter = UiKit.SegmentedQuotaBar(
+                    remVal,
+                    activeBarBrush,
+                    height: 7.5,
+                    idealTickPercent: pace is not null && pace.IdealRemainingPercent >= 0 ? pace.IdealRemainingPercent : null,
+                    tickWarning: pace?.IsWarning == true,
+                    stale: q.Stale,
+                    segments: 24);
+                segMeter.Margin = new Thickness(0, 5.5, 0, 5.5);
+                segMeter.ToolTip = pace is not null
                     ? (pace.IdealRemainingPercent >= 0
                         ? $"剩余 {UsageFormatting.Percentage(q.Remaining)} · 线性时间基准剩余 {UsageFormatting.Percentage(pace.IdealRemainingPercent)} ({pace.Label})"
                         : $"剩余 {UsageFormatting.Percentage(q.Remaining)} · {pace.Label}")
                     : null;
-                qRow.Children.Add(track);
+                qRow.Children.Add(segMeter);
 
                 var subDock = new DockPanel();
                 if (!string.IsNullOrEmpty(pace?.Label))
                 {
                     var paceColor = pace.State == "exhausted"
-                        ? UiKit.DangerBrush
+                        ? UiKit.ErrCoralBrush
                         : pace.IsWarning
-                            ? UiKit.WarningBrush
+                            ? UiKit.GateAmberBrush
                             : pace.State == "ahead"
-                                ? UiKit.GreenBrush
+                                ? UiKit.OkEmeraldBrush
                                 : UiKit.MutedBrush;
                     var paceTxt = new TextBlock
                     {
@@ -6881,7 +7062,7 @@ public partial class MainWindow : Window
             col.Children.Add(UiKit.Body(note, 13, UiKit.MutedBrush));
         }
 
-        return UiKit.Card(col, 20);
+        return UiKit.SpecularCard(col, new Thickness(20), UiKit.CardRadius, rail: UiKit.ToolAccentBrush(tool), activeGlow: false);
     }
 
     private Border BuildLocalTokenProviderCard(string tool, UsageProviderDto? provider, string? reportDay)
@@ -6949,8 +7130,8 @@ public partial class MainWindow : Window
         numRow.Children.Add(new TextBlock
         {
             Text = exactStr,
-            FontFamily = UiKit.AppFont,
-            FontSize = 25,
+            FontFamily = UiKit.MonoFont,
+            FontSize = 24,
             FontWeight = FontWeights.SemiBold,
             Foreground = UiKit.TextBrush,
             VerticalAlignment = VerticalAlignment.Bottom
@@ -7010,7 +7191,7 @@ public partial class MainWindow : Window
         var weekDates = Enumerable.Range(0, 7).Select(i => weekMonday.AddDays(i)).ToList();
         var weekMax = Math.Max(1L, weekDates.Select(TokensOn).Where(v => v.HasValue).Select(v => v!.Value).DefaultIfEmpty(0L).Max());
         var weekdays = new[] { "一", "二", "三", "四", "五", "六", "日" };
-        var barAccent = tool == "claude" ? UiKit.ClaudeInkBrush : UiKit.AccentBrush;
+        var barAccent = UiKit.ToolAccentBrush(tool);
 
         var chartGrid = new UniformGrid { Columns = 7, Height = 112, Margin = new Thickness(0, 2, 0, 10) };
         for (var i = 0; i < 7; i++)
@@ -7106,8 +7287,8 @@ public partial class MainWindow : Window
                     var pct = new TextBlock
                     {
                         Text = UsageFormatting.Percentage(s.Percent),
-                        FontFamily = UiKit.AppFont,
-                        FontSize = 13,
+                        FontFamily = UiKit.MonoFont,
+                        FontSize = 12.8,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = UiKit.TextBrush
                     };
@@ -7116,30 +7297,18 @@ public partial class MainWindow : Window
                     top.Children.Add(pct);
                     itemCol.Children.Add(top);
 
-                    var ratio = Math.Clamp(s.Percent / 100.0, 0.02, 1.0);
-                    var shareTrack = new Grid { Height = 4.5, Margin = new Thickness(0, 4.5, 0, 4) };
-                    shareTrack.Children.Add(new Border { Background = UiKit.GlassTrackBrush, CornerRadius = new CornerRadius(2.25) });
-                    var shareGrid = new Grid();
-                    shareGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
-                    shareGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1.0 - ratio), GridUnitType.Star) });
-                    var shareFill = new Border
-                    {
-                        Background = barAccent,
-                        CornerRadius = new CornerRadius(2.25),
-                        Opacity = Math.Max(0.45, 1.0 - idx * 0.14)
-                    };
-                    Grid.SetColumn(shareFill, 0);
-                    shareGrid.Children.Add(shareFill);
-                    shareTrack.Children.Add(shareGrid);
-                    itemCol.Children.Add(shareTrack);
+                    var shareBar = UiKit.SegmentedQuotaBar(s.Percent, barAccent, height: 4.5, segments: 20);
+                    shareBar.Margin = new Thickness(0, 4.5, 0, 4);
+                    shareBar.Opacity = Math.Max(0.55, 1.0 - idx * 0.12);
+                    itemCol.Children.Add(shareBar);
 
-                    itemCol.Children.Add(UiKit.Body($"{UsageFormatting.ExactTokens(s.Tokens)} Token", 11.5, UiKit.MutedBrush));
+                    itemCol.Children.Add(UiKit.Mono($"{UsageFormatting.ExactTokens(s.Tokens)} Token", 11.2, false, UiKit.MutedBrush));
                     col.Children.Add(itemCol);
                 }
             }
         }
 
-        return UiKit.Card(col, 20);
+        return UiKit.SpecularCard(col, new Thickness(20), UiKit.CardRadius, rail: UiKit.ToolAccentBrush(tool), activeGlow: false);
     }
 
     // ==================== ACCOUNT & SETTINGS PAGE ====================

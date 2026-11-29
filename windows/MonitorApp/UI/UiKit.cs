@@ -46,6 +46,12 @@ public static class UiKit
     public static SolidColorBrush AccentHoverBrush { get; private set; } = null!;
     public static SolidColorBrush OnAccentBrush { get; private set; } = null!;
     public static SolidColorBrush ClaudeInkBrush { get; private set; } = null!;
+    public static SolidColorBrush CodexInkBrush { get; private set; } = null!;
+    public static SolidColorBrush AgyInkBrush { get; private set; } = null!;
+    public static SolidColorBrush LiveCyanBrush { get; private set; } = null!;
+    public static SolidColorBrush GateAmberBrush { get; private set; } = null!;
+    public static SolidColorBrush OkEmeraldBrush { get; private set; } = null!;
+    public static SolidColorBrush ErrCoralBrush { get; private set; } = null!;
     public static SolidColorBrush GreenBrush { get; private set; } = null!;
     public static SolidColorBrush WarningBrush { get; private set; } = null!;
     public static SolidColorBrush DangerBrush { get; private set; } = null!;
@@ -162,10 +168,16 @@ public static class UiKit
             AccentBrush = Hex(0xAF, 0xC8, 0xDF);
             AccentHoverBrush = Hex(0xC2, 0xD7, 0xEB);
             OnAccentBrush = Hex(0x13, 0x1A, 0x22);
-            ClaudeInkBrush = Hex(0xCD, 0xA9, 0x91);
+            ClaudeInkBrush = Hex(0xE5, 0x98, 0x72);
+            CodexInkBrush = Hex(0x34, 0xD3, 0x99);
+            AgyInkBrush = Hex(0x81, 0x8C, 0xF8);
+            LiveCyanBrush = Hex(0x4C, 0xC9, 0xF0);
+            GateAmberBrush = Hex(0xF5, 0x9E, 0x0B);
+            OkEmeraldBrush = Hex(0x34, 0xD3, 0x99);
+            ErrCoralBrush = Hex(0xFB, 0x71, 0x85);
             GreenBrush = Hex(0x6C, 0xCB, 0x98);
-            WarningBrush = Hex(0xE3, 0xBF, 0x86);
-            DangerBrush = Hex(0xED, 0xAB, 0xAB);
+            WarningBrush = Hex(0xF2, 0xBE, 0x68);
+            DangerBrush = Hex(0xF2, 0x8B, 0x8B);
 
             CanvasBrush = DiagonalGradient((0.0, cTop), (0.5, cMid), (1.0, cBot));
             MicaCanvasBrush = DiagonalGradient(
@@ -260,9 +272,15 @@ public static class UiKit
             AccentHoverBrush = Hex(0x37, 0x59, 0x74);
             OnAccentBrush = Hex(0xFF, 0xFF, 0xFF);
             ClaudeInkBrush = Hex(0x96, 0x66, 0x4F);
+            CodexInkBrush = Hex(0x0D, 0x8A, 0x6A);
+            AgyInkBrush = Hex(0x4F, 0x46, 0xE5);
+            LiveCyanBrush = Hex(0x02, 0x84, 0xC7);
+            GateAmberBrush = Hex(0xB4, 0x53, 0x09);
+            OkEmeraldBrush = Hex(0x05, 0x96, 0x69);
+            ErrCoralBrush = Hex(0xE1, 0x1D, 0x48);
             GreenBrush = Hex(0x2B, 0x7A, 0x57);
-            WarningBrush = Hex(0x8A, 0x60, 0x1E);
-            DangerBrush = Hex(0xA4, 0x43, 0x43);
+            WarningBrush = Hex(0x9A, 0x64, 0x16);
+            DangerBrush = Hex(0xB4, 0x3C, 0x3C);
 
             CanvasBrush = DiagonalGradient((0.0, cTop), (0.48, cMid), (1.0, cBot));
             MicaCanvasBrush = DiagonalGradient(
@@ -673,7 +691,7 @@ public static class UiKit
             FontFamily = AppFont,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = tool == "claude" ? ClaudeInkBrush : AccentBrush,
+            Foreground = ToolAccentBrush(tool),
             VerticalAlignment = VerticalAlignment.Center
         };
         row.Children.Add(brandText);
@@ -734,6 +752,98 @@ public static class UiKit
         return border;
     }
 
+    public static SolidColorBrush ToolAccentBrush(string? tool) => tool switch
+    {
+        "claude" => ClaudeInkBrush,
+        "codex" => CodexInkBrush,
+        "antigravity" => AgyInkBrush,
+        _ => AccentBrush
+    };
+
+    public static SolidColorBrush StatusAccentBrush(string? status) => status switch
+    {
+        "waiting" => GateAmberBrush,
+        "error" => ErrCoralBrush,
+        "running" => LiveCyanBrush,
+        "online" => OkEmeraldBrush,
+        _ => MutedBrush
+    };
+
+    public static SolidColorBrush RailBrush(string? status, string? tool) => status switch
+    {
+        "waiting" => GateAmberBrush,
+        "error" => ErrCoralBrush,
+        "running" => LiveCyanBrush,
+        "online" => OkEmeraldBrush,
+        "completed" or "idle" => ToolAccentBrush(tool),
+        _ => LineBrush
+    };
+
+    public static SolidColorBrush TintPillFill(SolidColorBrush tint, byte darkAlpha = 0x26, byte lightAlpha = 0x18)
+    {
+        var c = tint.Color;
+        return HexA(IsDark ? darkAlpha : lightAlpha, c.R, c.G, c.B);
+    }
+
+    public static string StatusCallsignPrefix(string? status, string? pendingKind = null) => status switch
+    {
+        "running" => "LIVE",
+        "waiting" => pendingKind == "question" ? "ASK" : pendingKind == "approval" ? "GATE" : "HOLD",
+        "completed" => "DONE",
+        "error" => "ERR",
+        "idle" => "IDLE",
+        "online" => "LINK",
+        "offline" => "OFF",
+        _ => "SYNC"
+    };
+
+    public static Border StatusCallsignBadge(string? status, string? pendingKind, string chineseLabel, bool compact = false)
+    {
+        var prefix = StatusCallsignPrefix(status, pendingKind);
+        var active = status is "running" or "waiting" or "error" or "online";
+        var accent = StatusAccentBrush(status);
+        var fill = active ? TintPillFill(accent) : SoftBrush;
+        var txt = new TextBlock
+        {
+            FontFamily = AppFont,
+            FontSize = compact ? 10.5 : 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap
+        };
+        txt.Inlines.Add(new System.Windows.Documents.Run(prefix)
+        {
+            FontFamily = MonoFont,
+            FontWeight = FontWeights.Bold,
+            Foreground = active ? accent : MutedBrush
+        });
+        txt.Inlines.Add(new System.Windows.Documents.Run(" · " + chineseLabel)
+        {
+            FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = active ? accent : MutedBrush
+        });
+        return new Border
+        {
+            Background = fill,
+            BorderBrush = active ? TintPillFill(accent, 0x54, 0x38) : Brushes.Transparent,
+            BorderThickness = new Thickness(active ? 0.8 : 0),
+            CornerRadius = new CornerRadius(compact ? 4.5 : 5.5),
+            Padding = compact ? new Thickness(5.5, 1.5, 6.0, 1.5) : new Thickness(7.5, 2.5, 8.0, 2.5),
+            SnapsToDevicePixels = true,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = txt
+        };
+    }
+
+    public static TextBlock Mono(string text, double size = 12.0, bool bold = false, Brush? color = null) => new()
+    {
+        Text = text,
+        FontFamily = MonoFont,
+        FontSize = size,
+        FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+        Foreground = color ?? TextBrush,
+        TextWrapping = TextWrapping.NoWrap
+    };
+
     public static Border Card(UIElement child, double padding = 20, double radius = CardRadius)
     {
         return new Border
@@ -746,6 +856,265 @@ public static class UiKit
             SnapsToDevicePixels = true,
             Child = WrapWithTopSpecular(child, padding, radius)
         };
+    }
+
+    /// <summary>
+    /// Precision Specular Telemetry Card with 1px top specular catchlight, 3px left semantic/brand rail, and optional active ambient glow.
+    /// </summary>
+    public static Border SpecularCard(
+        UIElement child,
+        Thickness padding,
+        double radius = CardRadius,
+        SolidColorBrush? rail = null,
+        bool activeGlow = false,
+        bool selected = false)
+    {
+        var innerGrid = new Grid();
+        if (activeGlow && rail is not null)
+        {
+            var rc = rail.Color;
+            var wash = HorizontalGradient(
+                (0.0, Color.FromArgb(IsDark ? (byte)0x22 : (byte)0x14, rc.R, rc.G, rc.B)),
+                (0.45, Color.FromArgb(0x00, rc.R, rc.G, rc.B)));
+            innerGrid.Children.Add(new Border
+            {
+                Margin = new Thickness(-padding.Left, -padding.Top, -padding.Right, -padding.Bottom),
+                CornerRadius = new CornerRadius(Math.Max(0, radius - 1)),
+                Background = wash,
+                IsHitTestVisible = false
+            });
+        }
+        if (rail is not null)
+        {
+            innerGrid.Children.Add(new Border
+            {
+                Width = 3.2,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(-padding.Left, -padding.Top + 5, 0, -padding.Bottom + 5),
+                CornerRadius = new CornerRadius(0, 1.8, 1.8, 0),
+                Background = rail,
+                IsHitTestVisible = false
+            });
+        }
+        innerGrid.Children.Add(child);
+        var sheenInset = Math.Max(6, radius * 0.55);
+        innerGrid.Children.Add(new Border
+        {
+            Height = 1,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(sheenInset - padding.Left, -padding.Top, sheenInset - padding.Right, 0),
+            Background = TopSpecularSheenBrush,
+            IsHitTestVisible = false
+        });
+
+        Brush rim = selected
+            ? AccentBrush
+            : (activeGlow && rail is not null ? TintPillFill(rail, 0x82, 0x62) : GlassRimBrush);
+
+        return new Border
+        {
+            Background = selected ? GlassSelectedCardBrush : GlassCardBrush,
+            BorderBrush = rim,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(radius),
+            Padding = padding,
+            ClipToBounds = true,
+            SnapsToDevicePixels = true,
+            Child = innerGrid
+        };
+    }
+
+    public static FrameworkElement DotMatrixPulse(int columns, string mode, SolidColorBrush tint)
+        => new DotMatrixElement(columns, mode, tint);
+
+    public static FrameworkElement SegmentedQuotaBar(
+        double fillPercent,
+        SolidColorBrush activeBrush,
+        double height = 7.5,
+        double? idealTickPercent = null,
+        bool tickWarning = false,
+        bool stale = false,
+        int segments = 24)
+        => new SegmentedQuotaElement(fillPercent, activeBrush, height, idealTickPercent, tickWarning, stale, segments);
+
+    private sealed class DotMatrixElement : FrameworkElement
+    {
+        private readonly int _cols;
+        private readonly string _mode;
+        private readonly Color _tint;
+        private double _phase;
+        private System.Windows.Threading.DispatcherTimer? _timer;
+
+        public DotMatrixElement(int columns, string mode, SolidColorBrush tint)
+        {
+            _cols = Math.Max(3, columns);
+            _mode = mode ?? "standby";
+            _tint = tint.Color;
+            const double dot = 2.6;
+            const double gap = 2.2;
+            Width = _cols * dot + (_cols - 1) * gap;
+            Height = 2 * dot + gap;
+            IsHitTestVisible = false;
+            SnapsToDevicePixels = true;
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
+            IsVisibleChanged += (_, _) => SyncTimer();
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e) => SyncTimer();
+        private void OnUnloaded(object sender, RoutedEventArgs e) => StopTimer();
+
+        private void SyncTimer()
+        {
+            if (IsLoaded && IsVisible && _mode is "running" or "waiting")
+            {
+                if (_timer is null)
+                {
+                    _timer = new System.Windows.Threading.DispatcherTimer
+                    {
+                        Interval = TimeSpan.FromMilliseconds(_mode == "waiting" ? 90 : 65)
+                    };
+                    _timer.Tick += (_, _) =>
+                    {
+                        _phase = (_phase + 0.065) % 1.0;
+                        InvalidateVisual();
+                    };
+                }
+                if (!_timer.IsEnabled) _timer.Start();
+            }
+            else
+            {
+                StopTimer();
+            }
+        }
+
+        private void StopTimer()
+        {
+            if (_timer is { IsEnabled: true }) _timer.Stop();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            const double dot = 2.6;
+            const double gap = 2.2;
+            const double r = dot / 2.0;
+            for (var row = 0; row < 2; row++)
+            {
+                var cy = row * (dot + gap) + r;
+                for (var col = 0; col < _cols; col++)
+                {
+                    var cx = col * (dot + gap) + r;
+                    double intensity = _mode switch
+                    {
+                        "running" => ComputeWave(row, col),
+                        "waiting" => ComputeBeacon(row, col),
+                        "error" => (col == 0 || col == _cols - 1 || (col + row) % 2 == 0) ? 0.96 : 0.25,
+                        "online" => col >= _cols - 3 ? 0.92 : (row == 1 ? 0.48 : 0.24),
+                        _ => (col == _cols - 1 && row == 0) || (col == _cols - 2 && row == 1) ? 0.55 : 0.20
+                    };
+                    var alpha = (byte)Math.Clamp(Math.Round(255.0 * intensity), 0, 255);
+                    var b = new SolidColorBrush(Color.FromArgb(alpha, _tint.R, _tint.G, _tint.B));
+                    b.Freeze();
+                    dc.DrawEllipse(b, null, new Point(cx, cy), r, r);
+                }
+            }
+        }
+
+        private double ComputeWave(int row, int col)
+        {
+            var wavePos = _phase * _cols;
+            var dist = Math.Abs(((col - wavePos + _cols * 1.5) % _cols) - _cols * 0.5);
+            var rowShift = row == 1 ? 0.14 : 0.0;
+            return Math.Clamp(1.08 - (dist + rowShift) * 0.42, 0.20, 1.0);
+        }
+
+        private double ComputeBeacon(int row, int col)
+        {
+            var primary = (row + col) % 2 == 0;
+            var pulse = 0.5 + 0.5 * Math.Sin(_phase * Math.PI * 2.0);
+            return primary ? (0.48 + 0.52 * pulse) : (0.95 - 0.55 * pulse);
+        }
+    }
+
+    private sealed class SegmentedQuotaElement : FrameworkElement
+    {
+        private readonly double _fillPct;
+        private readonly SolidColorBrush _activeBrush;
+        private readonly double _trackHeight;
+        private readonly double? _tickPct;
+        private readonly bool _tickWarn;
+        private readonly bool _stale;
+        private readonly int _segments;
+
+        public SegmentedQuotaElement(
+            double fillPercent,
+            SolidColorBrush activeBrush,
+            double trackHeight,
+            double? idealTickPercent,
+            bool tickWarning,
+            bool stale,
+            int segments)
+        {
+            _fillPct = Math.Clamp(fillPercent, 0.0, 100.0);
+            _activeBrush = activeBrush;
+            _trackHeight = Math.Max(3.5, trackHeight);
+            _tickPct = idealTickPercent;
+            _tickWarn = tickWarning;
+            _stale = stale;
+            _segments = Math.Max(8, segments);
+            Height = _tickPct.HasValue ? _trackHeight + 3.6 : _trackHeight;
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            SnapsToDevicePixels = true;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            var w = ActualWidth;
+            var h = ActualHeight > 0 ? ActualHeight : Height;
+            if (w <= 0 || h <= 0) return;
+
+            var top = (h - _trackHeight) / 2.0;
+            var gap = w < 150 ? 1.4 : 1.9;
+            var cellW = Math.Max(1.6, (w - gap * (_segments - 1)) / _segments);
+            var radius = Math.Min(1.6, _trackHeight * 0.26);
+
+            var isExhausted = !_stale && _fillPct <= 0.5;
+            var trackCol = isExhausted ? ErrCoralBrush.Color : SoftBrush.Color;
+            var trackFill = HexA(
+                isExhausted ? (IsDark ? (byte)0x42 : (byte)0x34) : (IsDark ? (byte)0xB8 : (byte)0xCC),
+                trackCol.R, trackCol.G, trackCol.B);
+            for (var i = 0; i < _segments; i++)
+            {
+                var left = i * (cellW + gap);
+                dc.DrawRoundedRectangle(trackFill, null, new Rect(left, top, cellW, _trackHeight), radius, radius);
+            }
+
+            if (_fillPct > 0.05)
+            {
+                var fillRight = w * (_fillPct / 100.0);
+                var ac = _stale ? MutedBrush.Color : _activeBrush.Color;
+                var activeFill = HexA(_stale ? (byte)0x78 : (byte)0xF4, ac.R, ac.G, ac.B);
+                dc.PushClip(new RectangleGeometry(new Rect(0, 0, fillRight, h)));
+                for (var i = 0; i < _segments; i++)
+                {
+                    var left = i * (cellW + gap);
+                    dc.DrawRoundedRectangle(activeFill, null, new Rect(left, top, cellW, _trackHeight), radius, radius);
+                }
+                dc.Pop();
+            }
+
+            if (!_stale && _tickPct is { } tp && !double.IsNaN(tp) && tp >= 0.0 && tp <= 100.0)
+            {
+                var tickRatio = Math.Clamp(tp / 100.0, 0.015, 0.985);
+                var tickW = 2.2;
+                var left = Math.Clamp(w * tickRatio - tickW / 2.0, 0.0, Math.Max(0.0, w - tickW));
+                dc.DrawRoundedRectangle(SurfaceBrush, null, new Rect(left - 0.8, 0, tickW + 1.6, h), tickW, tickW);
+                var needleBrush = _tickWarn ? GateAmberBrush : TextBrush;
+                dc.DrawRoundedRectangle(needleBrush, null, new Rect(left, 0.4, tickW, Math.Max(2.0, h - 0.8)), tickW / 2.0, tickW / 2.0);
+            }
+        }
     }
 
     public static TextBlock Heading(string text, double size = 18) => new()
