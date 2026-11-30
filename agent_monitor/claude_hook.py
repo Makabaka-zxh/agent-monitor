@@ -114,7 +114,7 @@ def record_event(payload: dict, *, state_dir: Path | str | None = None,
             from .failure_reasons import failure_code_for_claude
         except ImportError:  # Hook may be invoked by its absolute script path.
             from failure_reasons import failure_code_for_claude
-        failure = failure_code_for_claude(payload.get("error"))
+        failure = failure_code_for_claude(payload.get("error"), stop_reason=payload.get("stop_reason"))
         if failure:
             minimal["failure_code"] = failure
     # Independent files prevent asynchronous hooks overwriting one another out

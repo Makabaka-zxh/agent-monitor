@@ -50,12 +50,13 @@ public final class NativeUpdateActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); ui = new NativeUi(this);
         pageHeader = ui.row();
-        pageHeader.setPadding(ui.dp(6), ui.dp(6), ui.dp(18), ui.dp(4));
+        pageHeader.setGravity(Gravity.CENTER_VERTICAL);
+        pageHeader.setPadding(ui.dp(6), ui.dp(2), ui.dp(18), ui.dp(2));
         pageHeader.setBackground(ui.compactHeaderMaterial());
         pageHeader.setClickable(true);
         pageHeader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         pageHeader.addView(ui.iconButton("back", "返回", this::finish));
-        pageHeader.addView(ui.heading("应用更新", 22));
+        pageHeader.addView(ui.heading("应用更新", 18.5f));
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
@@ -82,7 +83,7 @@ public final class NativeUpdateActivity extends Activity {
                 rightInset = insets.getSystemWindowInsetRight(); bottomInset = insets.getSystemWindowInsetBottom();
             }
             view.setPadding(leftInset, 0, rightInset, 0);
-            pageHeader.setPadding(ui.dp(6), topInset + ui.dp(6), ui.dp(18), ui.dp(4));
+            pageHeader.setPadding(ui.dp(6), topInset + ui.dp(2), ui.dp(18), ui.dp(2));
             content.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), bottomInset + ui.dp(24));
             return insets;
         });

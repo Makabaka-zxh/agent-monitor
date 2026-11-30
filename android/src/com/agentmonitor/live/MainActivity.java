@@ -10,7 +10,13 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
@@ -81,6 +87,10 @@ public final class MainActivity extends Activity {
     private boolean opaqueCompactHeader;
     private float compactTitleAlpha;
     private float expandedTitleAlpha;
+    private float bodyTopMaskStrength;
+    private int bodyTopMaskClearance;
+    private int cachedMaskClearance = -1;
+    private final Paint bodyTopMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int expandedRootOpening;
     private long workspaceEnteredElapsed;
     private String renderedPage = "", currentSettingsSheet = "", pendingSettingsSheet = "";
@@ -228,7 +238,7 @@ public final class MainActivity extends Activity {
             }
             view.setPadding(leftInset, 0, rightInset, imeVisible ? imeBottom : 0);
             if (pageHeader != null) {
-                pageHeader.setPadding(0, statusInsetTop, 0, 0);
+                pageHeader.setPadding(0, statusInsetTop, 0, ui.dp(10));
             }
             expandedRootOpening = -1;
             updateNavigationInsets();
@@ -240,16 +250,17 @@ public final class MainActivity extends Activity {
         titleBar = ui.row(); pageHeader.addView(titleBar, wrap());
         headerMeta = ui.column(); pageHeader.addView(headerMeta, wrap());
         pageRule = new View(this);
-        pageRule.setBackgroundColor(NativeUi.withAlpha(ui.line, ui.dark ? 150 : 130));
+        pageRule.setBackgroundColor(Color.TRANSPARENT);
+        pageRule.setVisibility(View.GONE);
         pageRule.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
-        ruleParams.setMarginStart(ui.dp(20)); ruleParams.setMarginEnd(ui.dp(20));
+        LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(-1, 0);
         pageHeader.addView(pageRule, ruleParams);
         stage = new FrameLayout(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 // Give the scroll viewport its starting clearance in the same measure pass.
                 measureChildWithMargins(pageHeader, widthSpec, 0, heightSpec, 0);
-                int height = pageHeader.getMeasuredHeight();
+                int height = Math.max(0, pageHeader.getMeasuredHeight() - ui.dp(8));
+                bodyTopMaskClearance = height;
                 // Every scrolling page starts below its measured header and can move behind its tint.
                 // A collapsing root owns its opening in the content and only reserves a pinned panel.
                 boolean scrollsBehindHeader = scroll != null || list != null;
@@ -257,11 +268,33 @@ public final class MainActivity extends Activity {
                 boolean pinned = integratedHeader && headerNeedsClearance();
                 updateContentPadding(scrollsBehindHeader && (!integratedHeader || pinned) ? height : 0);
                 updateExpandedRootSpacing(pinned);
+                syncBodyTopMask(!loadedToken.isEmpty() && scrollsBehindHeader ? (integratedHeader && !pinned ? bodyTopMaskStrength : 1f) : 0f);
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
-        body = new FrameLayout(this); stage.addView(body, new FrameLayout.LayoutParams(-1, -1));
+        bodyTopMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+        body = new FrameLayout(this) {
+            @Override protected void dispatchDraw(Canvas canvas) {
+                super.dispatchDraw(canvas);
+                if (bodyTopMaskStrength > 0.005f && bodyTopMaskClearance > 0 && getWidth() > 0) {
+                    int maskEnd = bodyTopMaskClearance + ui.dp(14);
+                    if (cachedMaskClearance != bodyTopMaskClearance) {
+                        cachedMaskClearance = bodyTopMaskClearance;
+                        float plateau = Math.max(0.1f, (bodyTopMaskClearance - ui.dp(6)) / (float) maskEnd);
+                        float mid = Math.min(0.92f, plateau + (1f - plateau) * 0.5f);
+                        bodyTopMaskPaint.setShader(new LinearGradient(
+                                0, 0, 0, maskEnd,
+                                new int[]{0xFF000000, 0xFF000000, 0x80000000, 0x00000000},
+                                new float[]{0f, plateau, mid, 1f},
+                                Shader.TileMode.CLAMP));
+                    }
+                    bodyTopMaskPaint.setAlpha(Math.round(bodyTopMaskStrength * 255f));
+                    canvas.drawRect(0, 0, getWidth(), maskEnd, bodyTopMaskPaint);
+                }
+            }
+        };
+        stage.addView(body, new FrameLayout.LayoutParams(-1, -1));
         stage.addView(pageHeader, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         bottomBar = new NativeGlassNavigation(ui, body, root, NativeNavigationPolicy.tabForPage(page, taskReturnDevice), key -> { if (!page.equals(key)) navigate(key, ""); });
         FrameLayout.LayoutParams navigation = new FrameLayout.LayoutParams(ui.dp(320), ui.dp(72), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -565,23 +598,24 @@ public final class MainActivity extends Activity {
         overlayHeader = !loadedToken.isEmpty() && rootPage();
         integratedHeader = overlayHeader && usesCollapsingTitle();
         compactTitleAlpha = 0f; expandedTitleAlpha = 1f;
-        pageRule.setVisibility(integratedHeader ? View.INVISIBLE : View.VISIBLE);
-        pageRule.setAlpha(1f);
+        pageRule.setVisibility(View.GONE);
         // Do not pass taps on fixed toolbar gaps into a row passing beneath them.
         pageHeader.setClickable(!integratedHeader);
         pageHeader.setFocusable(false);
         updateHeaderSurface();
-        headerMeta.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(overlayHeader ? 6 : 16));
-        // The back glyph remains aligned with the reading column inside its 48 dp hit area.
-        int titlePadding = ui.dp(overlayHeader ? (page.equals("tasks") || page.equals("usage") ? 4 : 2) : 12);
-        titleBar.setPadding(ui.dp(!loadedToken.isEmpty() && !rootPage() ? 8 : 20), titlePadding,
-                ui.dp(overlayHeader ? 14 : rootPage() ? 20 : 10), titlePadding);
+        headerMeta.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(overlayHeader ? 6 : 10));
+        // Compact 52dp bar height (2dp + 48dp touch target + 2dp) keeps fixed and collapsed toolbars sleek.
+        int titlePadding = ui.dp(2);
+        titleBar.setPadding(ui.dp(!loadedToken.isEmpty() && !rootPage() ? 10 : 20), titlePadding,
+                ui.dp(overlayHeader ? 12 : rootPage() ? 20 : 12), titlePadding);
         if (loadedToken.isEmpty()) { buildLogin(); updateNavigationInsets(); return; }
-        if (!rootPage()) addTitleAction(ui.iconButton("back", "返回", this::back));
+        if (!rootPage()) addTitleAction(ui.headerIconButton("back", "返回", this::back));
         titleHeading = ui.column(); titleHeading.setGravity(Gravity.CENTER_VERTICAL); titleHeading.setMinimumHeight(ui.dp(48));
-        title = ui.heading(pageTitle(), rootPage() ? 23 : page.equals("task") ? 18 : 20);
-        title.setMaxLines(2); title.setMinHeight(ui.dp(48)); title.setGravity(Gravity.CENTER_VERTICAL); titleHeading.addView(title, wrap());
-        if (integratedHeader) title.setAlpha(0f);
+        title = ui.heading(pageTitle(), page.equals("task") ? 18.5f : 19.5f);
+        title.setMaxLines(1);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setMinHeight(ui.dp(48)); title.setGravity(Gravity.CENTER_VERTICAL); titleHeading.addView(title, wrap());
+        if (integratedHeader) { title.setAlpha(0f); title.setTranslationY(ui.dp(6)); }
         connection = ui.text("", 14, false); connection.setTextColor(ui.warning);
         int warningInset = overlayHeader ? ui.dp(10) : 0;
         // A healthy connection has no placeholder; warnings occupy their own readable line.
@@ -608,21 +642,22 @@ public final class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0, -2, 1);
-        headingParams.gravity = Gravity.CENTER_VERTICAL; titleBar.addView(titleHeading, headingParams);
+        headingParams.gravity = Gravity.CENTER_VERTICAL;
+        if (!rootPage()) headingParams.setMarginStart(ui.dp(2));
+        titleBar.addView(titleHeading, headingParams);
         if (page.equals("tasks") || page.equals("devices") || page.equals("usage")) {
             titleActions = ui.headerActions();
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-2, -2);
-            actionParams.gravity = Gravity.CENTER_VERTICAL; actionParams.leftMargin = ui.dp(12); titleBar.addView(titleActions, actionParams);
+            actionParams.gravity = Gravity.CENTER_VERTICAL; actionParams.leftMargin = ui.dp(8); titleBar.addView(titleActions, actionParams);
             if (page.equals("usage")) {
                 addTitleAction(ui.headerIconButton("bell", "用量提醒设置", () -> UsageAlerts.showSettings(this)));
                 addTitleAction(ui.headerIconButton("refresh", "刷新用量", () -> { nextUsage = 0; fetchUsage(); }));
-            } else {
+            } else if (page.equals("devices")) {
                 addTitleAction(ui.headerIconButton("scan", "扫码连接电脑", this::scanComputerPairing));
-                if (page.equals("tasks")) {
-                    addTitleAction(ui.headerIconButton("plus", "新建远程任务", () -> showNewTaskSheet("")));
-                    taskSearchToggle = ui.headerIconButton("search", "展开搜索", () -> setTaskSearchExpanded(!taskSearchExpanded, true));
-                    addTitleAction(taskSearchToggle); updateSearchToggle();
-                }
+            } else {
+                taskSearchToggle = ui.headerIconButton("search", "展开搜索", () -> setTaskSearchExpanded(!taskSearchExpanded, true));
+                addTitleAction(taskSearchToggle); updateSearchToggle();
+                addTitleAction(ui.headerIconButton("plus", "新建远程任务", () -> showNewTaskSheet("")));
             }
         } else if (page.equals("task")) {
             titleActions = ui.headerActions();
@@ -712,11 +747,21 @@ public final class MainActivity extends Activity {
     }
     private void updateCollapsingTitle(int offset) {
         if (expandedRootTitle == null || title == null) return;
-        int collapseSpan = ui.dp(136);
+        int collapseSpan = ui.dp(132);
         float progress = Math.max(0f, Math.min(1f, offset / (float) Math.max(1, collapseSpan)));
         boolean motion = ui.motionEnabled();
-        compactTitleAlpha = motion ? ramp(progress, .12f, .62f) : progress < .35f ? 0f : 1f;
-        expandedTitleAlpha = motion ? 1f - ramp(progress, .05f, .55f) : 1f - compactTitleAlpha;
+        compactTitleAlpha = motion ? ramp(progress, .36f, .78f) : progress < .45f ? 0f : 1f;
+        expandedTitleAlpha = motion ? 1f - ramp(progress, .04f, .48f) : 1f - compactTitleAlpha;
+        if (motion) {
+            float heroScale = 1f - 0.07f * ramp(progress, 0f, .55f);
+            expandedRootTitle.setScaleX(heroScale);
+            expandedRootTitle.setScaleY(heroScale);
+            expandedRootTitle.setTranslationY(-progress * ui.dp(16));
+        } else {
+            expandedRootTitle.setScaleX(1f);
+            expandedRootTitle.setScaleY(1f);
+            expandedRootTitle.setTranslationY(0f);
+        }
         updateIntegratedHeader();
     }
     private boolean headerNeedsClearance() {
@@ -726,9 +771,21 @@ public final class MainActivity extends Activity {
         opaqueCompactHeader = ui.reducedTransparencyEnabled();
         compactHeaderSurface = ui.compactHeaderMaterial(opaqueCompactHeader);
         pageHeader.setBackground(compactHeaderSurface);
-        pageHeader.setPadding(0, statusInsetTop, 0, 0);
+        pageHeader.setPadding(0, statusInsetTop, 0, ui.dp(10));
         if (integratedHeader) updateIntegratedHeader();
-        systemBars.setColors(integratedHeader ? ui.bg : ui.headerTopColor(), ui.bg);
+        systemBars.setColors(ui.bg, ui.bg);
+    }
+    private void syncBodyTopMask(float nextStrength) {
+        float clamped = Math.max(0f, Math.min(1f, nextStrength));
+        boolean needLayer = clamped > 0.005f;
+        int targetLayer = needLayer ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE;
+        if (body != null && body.getLayerType() != targetLayer) {
+            body.setLayerType(targetLayer, null);
+        }
+        if (Math.abs(bodyTopMaskStrength - clamped) > 0.004f) {
+            bodyTopMaskStrength = clamped;
+            if (body != null) body.invalidate();
+        }
     }
     private void updateIntegratedHeader() {
         if (!integratedHeader) return;
@@ -736,17 +793,21 @@ public final class MainActivity extends Activity {
         float chrome = pinned ? 1f : compactTitleAlpha;
         boolean compactOwnsHeading = compactTitleAlpha >= .45f;
         boolean compactOwnsControls = pinned || compactOwnsHeading;
-        // Keep the expanded hero clear; when compact controls take over, their opaque backdrop must not fade.
         if (opaqueCompactHeader) chrome = compactOwnsControls ? 1f : 0f;
         if (compactHeaderSurface != null) compactHeaderSurface.setAlpha(Math.round(chrome * 255f));
-        if (title != null) title.setAlpha(pinned ? 1f : compactTitleAlpha);
-        pageRule.setAlpha(chrome);
-        pageRule.setVisibility(chrome > 0f ? View.VISIBLE : View.INVISIBLE);
+        syncBodyTopMask(pinned ? 1f : chrome);
+        float compactShift = (ui.motionEnabled() && !pinned) ? (1f - compactTitleAlpha) * ui.dp(6) : 0f;
+        if (title != null) {
+            title.setAlpha(pinned ? 1f : compactTitleAlpha);
+            title.setTranslationY(compactShift);
+        }
         // Make the active chrome a tap shield; at the expanded top the transparent overlay passes touches through.
         pageHeader.setClickable(compactOwnsControls);
         if (titleActions != null) {
-            // Fade the title and its surface without dimming the active search button.
-            titleActions.setVisibility(compactOwnsControls ? View.VISIBLE : View.INVISIBLE);
+            float actionsAlpha = pinned ? 1f : compactTitleAlpha;
+            titleActions.setAlpha(actionsAlpha);
+            titleActions.setTranslationY(compactShift);
+            titleActions.setVisibility(actionsAlpha > 0.02f ? View.VISIBLE : View.INVISIBLE);
         }
         if (titleHeading != null) titleHeading.setImportantForAccessibility(compactOwnsHeading ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         if (expandedRootTitle != null) {
@@ -764,7 +825,8 @@ public final class MainActivity extends Activity {
     }
     /** Keep controls centered on the title, independently of connection messages. */
     private void addTitleAction(View action) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48));
+        int actionWidth = ui.dp(titleActions == null ? 46 : 42);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(actionWidth, ui.dp(48));
         params.gravity = Gravity.CENTER_VERTICAL; (titleActions == null ? titleBar : titleActions).addView(action, params);
     }
     private String pageTitle() { String settings = NativeNavigationPolicy.settingsTitle(page); if (!settings.isEmpty()) return settings; switch (page) { case "tasks": return "工作台"; case "devices": return "我的电脑"; case "account": return "我的"; case "profile": return "个人资料"; case "sync": return "结果同步"; case "sync-diagnostics": return "同步链路诊断"; case "sessions": return "登录设备"; case "usage": return "用量"; case "pairing": return "添加电脑"; case "pairing-confirm": return "确认电脑"; case "device": return "电脑详情"; default: return "任务详情"; } }

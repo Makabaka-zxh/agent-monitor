@@ -112,7 +112,7 @@ def extract_final(records: list[dict], tool: str) -> dict | None:
                         isinstance(block, dict) and block.get("type") in {"text", "image"} for block in blocks)
                         and not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks)):
                     started = stamp
-            if record.get("type") == "assistant":
+            if record.get("type") == "assistant" and not record.get("isApiErrorMessage"):
                 stop_reason = message.get("stop_reason")
                 content = message.get("content")
                 has_tool_call = isinstance(content, list) and any(

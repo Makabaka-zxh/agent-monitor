@@ -116,6 +116,8 @@ public class CoreTests
     [InlineData("gpt-5.3-codex-spark", "GPT-5.3-Codex-Spark")]
     [InlineData("gpt-oss-120b-high", "GPT-OSS 120B (High)")]
     [InlineData("claude-opus-4-7-high", "Claude Opus 4.7 (High)")]
+    [InlineData("Fable", "Claude Fable")]
+    [InlineData("Sonnet 4.6", "Claude Sonnet 4.6")]
     [InlineData("gemini-3.1-pro-high-agy", "Gemini 3.1 Pro (High)")]
     [InlineData("gpt-6.4-nova", "GPT-6.4 Nova")]
     public void FormatModelName_FormatsFamilyAndFutureSlugsWithoutRawLowercase(string raw, string expected)
@@ -333,10 +335,13 @@ public class CoreTests
         Assert.Equal(1, ultraNarrowMain.UsageColumns);
         Assert.False(ultraNarrowMain.TaskDetailInspector);
 
+        var midMain = ResponsiveLayoutPolicy.PlanMainShell(1020);
+        Assert.Equal(2, midMain.UsageColumns);
+
         var defaultMain = ResponsiveLayoutPolicy.PlanMainShell(1180);
         Assert.False(defaultMain.CollapseSidebar);
         Assert.Equal(208.0, defaultMain.SidebarWidth);
-        Assert.Equal(2, defaultMain.UsageColumns);
+        Assert.Equal(3, defaultMain.UsageColumns);
         Assert.Equal(2, defaultMain.DevicesColumns);
         Assert.False(defaultMain.TaskDetailInspector);
         Assert.True(ResponsiveLayoutPolicy.PlanMainShell(1240).TaskDetailInspector);

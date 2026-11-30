@@ -184,7 +184,7 @@ public final class NativeUi {
         TextView result = text(value, size); result.setTextColor(muted); return result;
     }
     public TextView body(String value) { return body(value, 15); }
-    public TextView heading(String value, int size) {
+    public TextView heading(String value, float size) {
         TextView result = text(value, size, true);
         applyControlSpacing(result);
         if ("bing".equals(backgroundMode)) {
@@ -264,26 +264,16 @@ public final class NativeUi {
     /** A quiet light field behind navigation, fading into the solid reading surface. */
     public Drawable headerLight() {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{headerTopColor(), "bing".equals(backgroundMode) ? (0xe6000000 | (bg & 0x00ffffff)) : bg});
+                new int[]{bg, "bing".equals(backgroundMode) ? (0xe6000000 | (bg & 0x00ffffff)) : bg});
     }
-    /** A translucent tint over live content, with an opaque accessibility fallback. */
+    /** Seamless frosted-glass or feathered-canvas top/bottom bar material with zero boxy slab. */
     public Drawable compactHeaderMaterial() {
         return compactHeaderMaterial(reducedTransparencyEnabled());
     }
     Drawable compactHeaderMaterial(boolean opaque) {
-        int tint = headerTopColor();
-        if (opaque) return new ColorDrawable(tint);
-        if ("bing".equals(backgroundMode)) {
-            return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{(dark ? 0xf2000000 : 0xf4000000) | (tint & 0x00ffffff),
-                            (dark ? 0xeb000000 : 0xee000000) | (tint & 0x00ffffff),
-                            (dark ? 0xde000000 : 0xe4000000) | (bg & 0x00ffffff)});
-        }
-        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xfd000000 | (tint & 0x00ffffff),
-                        0xfb000000 | (tint & 0x00ffffff), 0xf5000000 | (bg & 0x00ffffff)});
+        return new FrostedBarDrawable(opaque);
     }
-    public int headerTopColor() { return NativeAppearancePolicy.header(backgroundMode, dark); }
+    public int headerTopColor() { return bg; }
     /** Each header action owns its material; the group adds no second capsule or shadow. */
     public LinearLayout headerActions() {
         return row();
@@ -346,12 +336,15 @@ public final class NativeUi {
         setHeaderIconSelected(result, false);
         return result;
     }
-    /** Selection changes the same inset material rather than replacing it with a full-size fill. */
+    /** Selection changes the same inset circular pill rather than a full-bleed bar. */
     public void setHeaderIconSelected(View action, boolean selected) {
         action.setSelected(selected);
-        if (action instanceof Icon) ((Icon) action).setInk(selected ? accent : muted);
-        int material = selected ? soft : Color.TRANSPARENT;
-        action.setBackground(new InsetDrawable(ripple(material, 18), dp(6)));
+        if (action instanceof Icon) ((Icon) action).setInk(selected ? accent : text);
+        int idlePill = ("bing".equals(backgroundMode) || liquidGlass)
+                ? (dark ? 0x28FFFFFF : 0x76FFFFFF)
+                : withAlpha(soft, dark ? 155 : 195);
+        int material = selected ? withAlpha(accent, dark ? 68 : 42) : idlePill;
+        action.setBackground(new InsetDrawable(ripple(material, 18), dp(4), dp(6), dp(4), dp(6)));
     }
     public View icon(String name, int size) {
         Icon result = new Icon(name, muted); result.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
@@ -777,6 +770,90 @@ public final class NativeUi {
             fillPaint.setColorFilter(colorFilter);
             glowPaint.setColorFilter(colorFilter);
             strokePaint.setColorFilter(colorFilter);
+        }
+
+        @Override public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** Seamless zero-edge atmospheric top scrim (dissolves to 0% alpha with no horizontal cut line). */
+    private final class FrostedBarDrawable extends Drawable {
+        private final boolean forceOpaque;
+        private final Paint washPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect boundsRect = new Rect();
+        private int barAlpha = 255;
+        private String cachedKey = "";
+
+        FrostedBarDrawable(boolean forceOpaque) {
+            this.forceOpaque = forceOpaque;
+            edgePaint.setStyle(Paint.Style.STROKE);
+            edgePaint.setStrokeWidth(Math.max(1f, dp(0.65f)));
+        }
+
+        @Override protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            boundsRect.set(bounds);
+            cachedKey = "";
+        }
+
+        private void ensureWashShader(boolean overWallpaper) {
+            int w = boundsRect.width(), h = boundsRect.height();
+            String key = w + "x" + h + ":" + dark + ":" + overWallpaper + ":" + bg;
+            if (key.equals(cachedKey) || h <= 0) return;
+            cachedKey = key;
+            int rgb = bg & 0x00FFFFFF;
+            if (overWallpaper) {
+                int tintRgb = dark ? 0x000D1117 : 0x00F2F6FA;
+                int s0 = (dark ? 0x42000000 : 0x58000000) | tintRgb;
+                int s1 = (dark ? 0x24000000 : 0x32000000) | tintRgb;
+                int s2 = 0x00000000 | tintRgb;
+                washPaint.setShader(new LinearGradient(
+                        0, boundsRect.top, 0, boundsRect.bottom,
+                        new int[]{s0, s1, s2},
+                        new float[]{0f, 0.55f, 1f},
+                        Shader.TileMode.CLAMP));
+            } else {
+                int s0 = 0x18000000 | rgb;
+                int s1 = 0x00000000 | rgb;
+                washPaint.setShader(new LinearGradient(
+                        0, boundsRect.top, 0, boundsRect.bottom,
+                        new int[]{s0, s1},
+                        new float[]{0f, 1f},
+                        Shader.TileMode.CLAMP));
+            }
+        }
+
+        @Override public void draw(Canvas canvas) {
+            if (boundsRect.isEmpty() || barAlpha <= 0) return;
+            if (forceOpaque) {
+                washPaint.setShader(null);
+                washPaint.setColor(withAlpha(bg, barAlpha));
+                canvas.drawRect(boundsRect, washPaint);
+                edgePaint.setColor(withAlpha(line, (barAlpha * 110) / 255));
+                float y = boundsRect.bottom - edgePaint.getStrokeWidth() * 0.5f;
+                canvas.drawLine(boundsRect.left, y, boundsRect.right, y, edgePaint);
+                return;
+            }
+
+            boolean overWp = "bing".equals(backgroundMode);
+            ensureWashShader(overWp);
+            washPaint.setAlpha(barAlpha);
+            canvas.drawRect(boundsRect, washPaint);
+        }
+
+        @Override public void setAlpha(int alpha) {
+            int clamped = Math.max(0, Math.min(255, alpha));
+            if (barAlpha != clamped) {
+                barAlpha = clamped;
+                invalidateSelf();
+            }
+        }
+
+        @Override public void setColorFilter(ColorFilter colorFilter) {
+            washPaint.setColorFilter(colorFilter);
+            edgePaint.setColorFilter(colorFilter);
         }
 
         @Override public int getOpacity() {

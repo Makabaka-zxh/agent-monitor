@@ -190,14 +190,12 @@ public final class NativeTaskResults {
         diffCard = new NativeDiffCard(ui, diffSlot);
 
         composerView = ui.column();
-        composerView.setBackground(ui.compactHeaderMaterial(ui.reducedTransparencyEnabled()));
+        composerView.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0);
         composerView.setClickable(true);
-        View dockRule = new View(activity);
-        dockRule.setBackgroundColor(ui.line);
-        composerView.addView(dockRule, new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(1))));
 
         replyCard = ui.column();
-        replyCard.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(8));
+        replyCard.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        replyCard.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
 
         suggestionScroll = new HorizontalScrollView(activity);
         suggestionScroll.setHorizontalScrollBarEnabled(false);

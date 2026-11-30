@@ -461,24 +461,139 @@ public static class UiKit
         return brush;
     }
 
+    private static WeakReference<BitmapSource>? _cachedBlurSourceRef;
+    private static int _cachedBlurQuantizedRadius = -1;
+    private static BitmapSource? _cachedBlurredWallpaper;
+    private static readonly Dictionary<string, BitmapSource> BrandSourceCache = new(StringComparer.Ordinal);
+
+    private static BitmapSource GetPreBlurredWallpaper(BitmapSource source, double blurRadius)
+    {
+        if (blurRadius <= 0.35)
+            return source;
+
+        var quantKey = Math.Clamp((int)Math.Round(blurRadius * 2.0), 1, 64);
+        if (_cachedBlurSourceRef is not null
+            && _cachedBlurSourceRef.TryGetTarget(out var prevSrc)
+            && ReferenceEquals(prevSrc, source)
+            && _cachedBlurQuantizedRadius == quantKey
+            && _cachedBlurredWallpaper is not null)
+        {
+            return _cachedBlurredWallpaper;
+        }
+
+        try
+        {
+            var srcW = Math.Max(1, source.PixelWidth);
+            var srcH = Math.Max(1, source.PixelHeight);
+            const double targetMaxSide = 440.0;
+            var scale = Math.Min(1.0, targetMaxSide / Math.Max(srcW, srcH));
+            BitmapSource working = scale < 0.999
+                ? new TransformedBitmap(source, new ScaleTransform(scale, scale))
+                : source;
+            if (working.Format != PixelFormats.Bgra32 && working.Format != PixelFormats.Pbgra32)
+                working = new FormatConvertedBitmap(working, PixelFormats.Bgra32, null, 0);
+
+            var w = Math.Max(2, working.PixelWidth);
+            var h = Math.Max(2, working.PixelHeight);
+            var pixels = new int[w * h];
+            working.CopyPixels(pixels, w * 4, 0);
+
+            var scaledRadius = Math.Clamp((int)Math.Round(blurRadius * scale * 0.85), 1, 28);
+            var scratch = new int[w * h];
+            for (var pass = 0; pass < 3; pass++)
+            {
+                BoxBlurPass(pixels, scratch, w, h, scaledRadius, horizontal: true);
+                BoxBlurPass(scratch, pixels, w, h, scaledRadius, horizontal: false);
+            }
+
+            var wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+            wb.WritePixels(new Int32Rect(0, 0, w, h), pixels, w * 4, 0);
+            wb.Freeze();
+
+            _cachedBlurSourceRef = new WeakReference<BitmapSource>(source);
+            _cachedBlurQuantizedRadius = quantKey;
+            _cachedBlurredWallpaper = wb;
+            return wb;
+        }
+        catch
+        {
+            return source;
+        }
+    }
+
+    private static void BoxBlurPass(int[] input, int[] output, int w, int h, int radius, bool horizontal)
+    {
+        var div = radius * 2 + 1;
+        if (horizontal)
+        {
+            for (var y = 0; y < h; y++)
+            {
+                var row = y * w;
+                int sumR = 0, sumG = 0, sumB = 0;
+                for (var k = -radius; k <= radius; k++)
+                {
+                    var sx = Math.Clamp(k, 0, w - 1);
+                    var c = input[row + sx];
+                    sumR += (c >> 16) & 0xFF;
+                    sumG += (c >> 8) & 0xFF;
+                    sumB += c & 0xFF;
+                }
+                for (var x = 0; x < w; x++)
+                {
+                    output[row + x] = unchecked((int)0xFF000000) | ((sumR / div) << 16) | ((sumG / div) << 8) | (sumB / div);
+                    var outX = Math.Max(0, x - radius);
+                    var inX = Math.Min(w - 1, x + radius + 1);
+                    var cOut = input[row + outX];
+                    var cIn = input[row + inX];
+                    sumR += ((cIn >> 16) & 0xFF) - ((cOut >> 16) & 0xFF);
+                    sumG += ((cIn >> 8) & 0xFF) - ((cOut >> 8) & 0xFF);
+                    sumB += (cIn & 0xFF) - (cOut & 0xFF);
+                }
+            }
+        }
+        else
+        {
+            for (var x = 0; x < w; x++)
+            {
+                int sumR = 0, sumG = 0, sumB = 0;
+                for (var k = -radius; k <= radius; k++)
+                {
+                    var sy = Math.Clamp(k, 0, h - 1);
+                    var c = input[sy * w + x];
+                    sumR += (c >> 16) & 0xFF;
+                    sumG += (c >> 8) & 0xFF;
+                    sumB += c & 0xFF;
+                }
+                for (var y = 0; y < h; y++)
+                {
+                    output[y * w + x] = unchecked((int)0xFF000000) | ((sumR / div) << 16) | ((sumG / div) << 8) | (sumB / div);
+                    var outY = Math.Max(0, y - radius);
+                    var inY = Math.Min(h - 1, y + radius + 1);
+                    var cOut = input[outY * w + x];
+                    var cIn = input[inY * w + x];
+                    sumR += ((cIn >> 16) & 0xFF) - ((cOut >> 16) & 0xFF);
+                    sumG += ((cIn >> 8) & 0xFF) - ((cOut >> 8) & 0xFF);
+                    sumB += (cIn & 0xFF) - (cOut & 0xFF);
+                }
+            }
+        }
+    }
+
     public static void PopulateBackdrop(Grid backdropLayer, bool compact = false)
     {
         backdropLayer.Children.Clear();
 
         if (ActiveWallpaperImage is not null && ActiveBackgroundMode is "bing" or "custom")
         {
-            var blurRadius = ActiveWallpaperBlur;
-            var blurEffect = new BlurEffect { Radius = blurRadius, RenderingBias = RenderingBias.Performance };
+            var rawSource = ActiveWallpaperImage;
             var img = new Image
             {
-                Source = ActiveWallpaperImage,
+                Source = GetPreBlurredWallpaper(rawSource, ActiveWallpaperBlur),
                 Stretch = Stretch.UniformToFill,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = blurRadius > 0.2 ? new Thickness(-blurRadius * 1.25) : new Thickness(0),
-                Effect = blurRadius > 0.2 ? blurEffect : null
+                VerticalAlignment = VerticalAlignment.Center
             };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
             backdropLayer.Children.Add(img);
 
             var baseCol = BgBrush.Color;
@@ -491,18 +606,8 @@ public static class UiKit
 
             void OnLiveWallpaperVisualChanged()
             {
-                var nextBlur = ActiveWallpaperBlur;
-                if (nextBlur > 0.2)
-                {
-                    blurEffect.Radius = nextBlur;
-                    if (img.Effect is null) img.Effect = blurEffect;
-                    img.Margin = new Thickness(-nextBlur * 1.25);
-                }
-                else
-                {
-                    img.Effect = null;
-                    img.Margin = new Thickness(0);
-                }
+                if (ActiveWallpaperImage is { } cur)
+                    img.Source = GetPreBlurredWallpaper(cur, ActiveWallpaperBlur);
                 var c = BgBrush.Color;
                 var a = ComputeWallpaperVeilAlpha(ActiveWallpaperOpacity, IsDark);
                 veilBorder.Background = HexA(a, c.R, c.G, c.B);
@@ -651,6 +756,27 @@ public static class UiKit
         return wrapper;
     }
 
+    private static BitmapSource? GetCachedResourceBitmap(string file)
+    {
+        if (BrandSourceCache.TryGetValue(file, out var cached))
+            return cached;
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri($"pack://application:,,,/Resources/{file}", UriKind.Absolute);
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            bmp.Freeze();
+            BrandSourceCache[file] = bmp;
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static Image BrandImage(string? toolOrIcon, double size = 30)
     {
         var file = toolOrIcon switch
@@ -664,14 +790,10 @@ public static class UiKit
         {
             Width = size,
             Height = size,
-            Stretch = Stretch.Uniform
+            Stretch = Stretch.Uniform,
+            Source = GetCachedResourceBitmap(file)
         };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-        try
-        {
-            img.Source = new BitmapImage(new Uri($"pack://application:,,,/Resources/{file}", UriKind.Absolute));
-        }
-        catch { }
         return img;
     }
 
@@ -937,11 +1059,85 @@ public static class UiKit
         int segments = 24)
         => new SegmentedQuotaElement(fillPercent, activeBrush, height, idealTickPercent, tickWarning, stale, segments);
 
+    public static FrameworkElement SmoothQuotaBar(
+        double fillPercent,
+        SolidColorBrush activeBrush,
+        double height = 7.0,
+        double? idealTickPercent = null,
+        bool tickWarning = false,
+        bool stale = false)
+        => new SmoothQuotaElement(fillPercent, activeBrush, height, idealTickPercent, tickWarning, stale);
+
+    private sealed class SmoothQuotaElement : FrameworkElement
+    {
+        private readonly double _fillPct;
+        private readonly SolidColorBrush _activeBrush;
+        private readonly double _trackHeight;
+        private readonly double? _tickPct;
+        private readonly bool _tickWarn;
+        private readonly bool _stale;
+
+        public SmoothQuotaElement(
+            double fillPercent,
+            SolidColorBrush activeBrush,
+            double trackHeight,
+            double? idealTickPercent,
+            bool tickWarning,
+            bool stale)
+        {
+            _fillPct = Math.Clamp(fillPercent, 0.0, 100.0);
+            _activeBrush = activeBrush;
+            _trackHeight = Math.Max(4.0, trackHeight);
+            _tickPct = idealTickPercent;
+            _tickWarn = tickWarning;
+            _stale = stale;
+            Height = _tickPct.HasValue ? _trackHeight + 4.0 : _trackHeight;
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            SnapsToDevicePixels = true;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            var w = ActualWidth;
+            var h = ActualHeight > 0 ? ActualHeight : Height;
+            if (w <= 0 || h <= 0) return;
+
+            var top = (h - _trackHeight) / 2.0;
+            var r = _trackHeight / 2.0;
+            var isExhausted = !_stale && _fillPct <= 0.5;
+            var trackCol = isExhausted ? ErrCoralBrush.Color : SoftBrush.Color;
+            var trackFill = HexA(
+                isExhausted ? (IsDark ? (byte)0x42 : (byte)0x2E) : (IsDark ? (byte)0xC4 : (byte)0xD8),
+                trackCol.R, trackCol.G, trackCol.B);
+            dc.DrawRoundedRectangle(trackFill, null, new Rect(0, top, w, _trackHeight), r, r);
+
+            if (_fillPct > 0.05)
+            {
+                var fillW = Math.Max(_trackHeight, w * (_fillPct / 100.0));
+                fillW = Math.Min(w, fillW);
+                var ac = _stale ? MutedBrush.Color : _activeBrush.Color;
+                var activeFill = HexA(_stale ? (byte)0x78 : (byte)0xF4, ac.R, ac.G, ac.B);
+                dc.DrawRoundedRectangle(activeFill, null, new Rect(0, top, fillW, _trackHeight), r, r);
+            }
+
+            if (!_stale && _tickPct is { } tp && !double.IsNaN(tp) && tp >= 0.0 && tp <= 100.0)
+            {
+                var tickRatio = Math.Clamp(tp / 100.0, 0.015, 0.985);
+                const double tickW = 2.0;
+                var left = Math.Clamp(w * tickRatio - tickW / 2.0, 0.0, Math.Max(0.0, w - tickW));
+                dc.DrawRoundedRectangle(SurfaceBrush, null, new Rect(left - 1.0, 0, tickW + 2.0, h), tickW, tickW);
+                var needleBrush = _tickWarn ? GateAmberBrush : MutedBrush;
+                dc.DrawRoundedRectangle(needleBrush, null, new Rect(left, 0.5, tickW, Math.Max(2.0, h - 1.0)), tickW / 2.0, tickW / 2.0);
+            }
+        }
+    }
+
     private sealed class DotMatrixElement : FrameworkElement
     {
         private readonly int _cols;
         private readonly string _mode;
-        private readonly Color _tint;
+        private readonly SolidColorBrush[] _palette;
         private double _phase;
         private System.Windows.Threading.DispatcherTimer? _timer;
 
@@ -949,7 +1145,15 @@ public static class UiKit
         {
             _cols = Math.Max(3, columns);
             _mode = mode ?? "standby";
-            _tint = tint.Color;
+            var tc = tint.Color;
+            _palette = new SolidColorBrush[16];
+            for (var i = 0; i < 16; i++)
+            {
+                var a = (byte)Math.Clamp((int)Math.Round((i / 15.0) * 255.0), 0, 255);
+                var b = new SolidColorBrush(Color.FromArgb(a, tc.R, tc.G, tc.B));
+                b.Freeze();
+                _palette[i] = b;
+            }
             const double dot = 2.6;
             const double gap = 2.2;
             Width = _cols * dot + (_cols - 1) * gap;
@@ -972,11 +1176,11 @@ public static class UiKit
                 {
                     _timer = new System.Windows.Threading.DispatcherTimer
                     {
-                        Interval = TimeSpan.FromMilliseconds(_mode == "waiting" ? 90 : 65)
+                        Interval = TimeSpan.FromMilliseconds(220)
                     };
                     _timer.Tick += (_, _) =>
                     {
-                        _phase = (_phase + 0.065) % 1.0;
+                        _phase = (_phase + 0.10) % 1.0;
                         InvalidateVisual();
                     };
                 }
@@ -1013,10 +1217,8 @@ public static class UiKit
                         "online" => col >= _cols - 3 ? 0.92 : (row == 1 ? 0.48 : 0.24),
                         _ => (col == _cols - 1 && row == 0) || (col == _cols - 2 && row == 1) ? 0.55 : 0.20
                     };
-                    var alpha = (byte)Math.Clamp(Math.Round(255.0 * intensity), 0, 255);
-                    var b = new SolidColorBrush(Color.FromArgb(alpha, _tint.R, _tint.G, _tint.B));
-                    b.Freeze();
-                    dc.DrawEllipse(b, null, new Point(cx, cy), r, r);
+                    var bucket = Math.Clamp((int)Math.Round(intensity * 15.0), 0, 15);
+                    dc.DrawEllipse(_palette[bucket], null, new Point(cx, cy), r, r);
                 }
             }
         }

@@ -141,6 +141,17 @@ public static class UsageFormatting
         return $"{clean} · {window}";
     }
 
+    public static string QuotaRowTitle(UsageQuotaDto quota, bool hideHorizonSuffix)
+    {
+        if (!hideHorizonSuffix) return QuotaDisplayTitle(quota);
+        var rawTarget = !string.IsNullOrWhiteSpace(quota.BucketLabel) ? quota.BucketLabel!.Trim() : (quota.Model?.Trim() ?? "");
+        if (string.IsNullOrEmpty(rawTarget))
+            return WindowTitle(quota.WindowMinutes, quota.Label);
+        var clean = FormatModelName(rawTarget);
+        var stripped = Regex.Replace(clean, @"\s*·\s*(?:[0-9]+\s*(?:小时|天|周|分钟)|每(?:周|日|月))额度$", "");
+        return string.IsNullOrWhiteSpace(stripped) ? clean : stripped.Trim();
+    }
+
     public static string ResetText(UsageQuotaDto quota, DateTimeOffset now, bool stale = false)
     {
         if (quota.IsExpired(now)) return "已到重置时间，等待新额度";
@@ -340,6 +351,10 @@ public static class UsageFormatting
         return version;
     }
 
+    private static readonly Regex BareClaudeFamilyRegex = new(
+        @"^(?:claude\s+)?(opus|sonnet|haiku|fable|mythos)(?:\s+([0-9]{1,2}(?:[.-][0-9]{1,2})?))?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     public static string FormatModelName(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return OtherModelLabel;
@@ -349,6 +364,12 @@ public static class UsageFormatting
             return OtherModelLabel;
         if (trimmed.Contains(" · ") || trimmed.Contains(" / "))
             return trimmed;
+
+        if (BareClaudeFamilyRegex.Match(trimmed) is { Success: true } bareClaude)
+        {
+            var ver = bareClaude.Groups[2].Success ? " " + bareClaude.Groups[2].Value.Replace('-', '.') : "";
+            return "Claude " + TitleWord(bareClaude.Groups[1].Value) + ver;
+        }
 
         if (ClaudeModelRegex.Match(trimmed) is { Success: true } claude)
         {
@@ -700,6 +721,7 @@ public sealed class LocalUiSettings
     public bool CompactShowToolStrip { get; set; } = true;
     public bool CompactShowTodayTokens { get; set; } = true;
     public bool CompactShowTaskMeta { get; set; } = true;
+    public string ClaudeQuotaHorizon { get; set; } = "5h"; // "5h" | "weekly"
     public string AntigravityQuotaHorizon { get; set; } = "5h"; // "5h" | "weekly"
 
     public static (double Opacity, double Blur) PresetValues(string? style) => style switch
@@ -892,7 +914,7 @@ public static class ResponsiveLayoutPolicy
         var contentW = Math.Max(480.0, w - railW - 24.0);
         var taskListW = w < 840.0 ? 284.0 : w < 1080.0 ? 342.0 : w < 1320.0 ? 364.0 : 392.0;
         var taskDetailW = contentW - taskListW;
-        var usageCols = contentW >= 1040.0 ? 3 : contentW >= 660.0 ? 2 : 1;
+        var usageCols = contentW >= 925.0 ? 3 : contentW >= 640.0 ? 2 : 1;
         var devCols = contentW >= 820.0 ? 2 : 1;
         var accountBento = contentW >= 1020.0;
         var detailInspector = taskDetailW >= 600.0;

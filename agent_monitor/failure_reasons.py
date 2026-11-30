@@ -10,7 +10,7 @@ from typing import Literal
 
 FailureCode = Literal["quota_exhausted", "rate_limit", "authentication_failed", "billing_error",
     "account_restricted", "service_unavailable", "network_error", "context_limit",
-    "invalid_request", "model_unavailable", "output_limit", "permission_denied"]
+    "invalid_request", "model_unavailable", "output_limit", "permission_denied", "safety_refusal"]
 
 # All public descriptions are fixed and independent of an error's free text.
 FAILURES = {
@@ -18,14 +18,15 @@ FAILURES = {
     "rate_limit": ("rate_limit", "服务报告请求被限流，尚不能据此判断账户额度是否耗尽。", "按服务提供的等待时间恢复请求，避免连续重试。"),
     "authentication_failed": ("authentication", "服务报告登录或凭据验证失败。", "在电脑端检查对应服务的登录状态；不要把凭据粘贴到任务中。"),
     "billing_error": ("billing", "服务报告账户计费状态异常。", "在对应服务中检查计费状态；此提示不会自动充值或开启额外用量。"),
-    "account_restricted": ("account_restricted", "服务报告账户或组织访问受限。", "在对应服务中核对账户状态或联系组织管理员。"),
+    "account_restricted": ("account_restricted", "服务报告账户或组织访问受限（或需完成账户验证）。", "在对应服务中核对账户验证状态或联系组织管理员。"),
     "service_unavailable": ("service_unavailable", "服务报告暂时繁忙或内部异常。", "稍后再确认服务状态；不要把它当作本地代码已经出错。"),
-    "network_error": ("network", "服务报告连接失败或响应流中断。", "确认连接与服务状态后再继续，避免重复提交可能已执行的操作。"),
+    "network_error": ("network", "服务报告连接受阻、请求被拦截或响应流中断。", "确认网络环境与服务状态后再继续，避免重复提交可能已执行的操作。"),
     "context_limit": ("context_limit", "服务报告本轮上下文超过可用长度。", "缩减输入或在确认保留必要上下文后开始新一轮；不要持续重试相同输入。"),
     "invalid_request": ("invalid_request", "服务报告请求参数不受支持或无效。", "检查当前模型支持的参数及客户端版本。"),
     "model_unavailable": ("model_unavailable", "服务报告所选模型不可用。", "刷新该账户的可用模型列表后重新选择。"),
     "output_limit": ("output_limit", "服务报告本轮输出达到长度限制。", "检查已生成的结果，再决定是否分段继续。"),
     "permission_denied": ("permission", "执行环境报告权限限制。", "核对具体操作所需的最小权限；不要自动扩大权限或跳过确认。"),
+    "safety_refusal": ("safety_refusal", "服务报告本轮内容触发安全策略拦截，并非代码或参数错误。", "调整提示词表述或开启新会话后再试；不要原样反复提交同一请求。"),
 }
 FAILURE_LABELS = {code: description[1] for code, description in FAILURES.items()}
 
@@ -43,10 +44,14 @@ _HTTP = {"HttpConnectionFailed", "httpConnectionFailed", "http_connection_failed
 _CLAUDE = {
     "rate_limit": "rate_limit", "overloaded": "service_unavailable",
     "authentication_failed": "authentication_failed", "oauth_org_not_allowed": "account_restricted",
-    "account_on_hold": "account_restricted", "billing_error": "billing_error",
+    "account_on_hold": "account_restricted", "verification_required": "account_restricted",
+    "billing_error": "billing_error",
     "invalid_request": "invalid_request", "model_not_found": "model_unavailable",
     "server_error": "service_unavailable", "max_output_tokens": "output_limit",
     "cloud_credential_error": "authentication_failed",
+    "refusal": "safety_refusal", "content_policy": "safety_refusal", "safety_refusal": "safety_refusal",
+    "quota_exhausted": "quota_exhausted", "usage_limit_exceeded": "quota_exhausted",
+    "prompt_too_long": "context_limit", "context_length_exceeded": "context_limit",
 }
 
 
@@ -54,7 +59,9 @@ def normalize_failure_code(value) -> str:
     return value if isinstance(value, str) and value in FAILURES else ""
 
 
-def failure_code_for_claude(error_type) -> str:
+def failure_code_for_claude(error_type, *, stop_reason=None) -> str:
+    if stop_reason == "refusal":
+        return "safety_refusal"
     return _CLAUDE.get(error_type, "") if isinstance(error_type, str) else ""
 
 

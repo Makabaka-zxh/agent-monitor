@@ -46,16 +46,92 @@ def test_no_free_text_inference_or_conflict_elision(error):
 @pytest.mark.parametrize("name,code", [
     ("rate_limit", "rate_limit"), ("overloaded", "service_unavailable"),
     ("authentication_failed", "authentication_failed"), ("oauth_org_not_allowed", "account_restricted"),
-    ("account_on_hold", "account_restricted"), ("billing_error", "billing_error"),
+    ("account_on_hold", "account_restricted"), ("verification_required", "account_restricted"),
+    ("billing_error", "billing_error"),
     ("invalid_request", "invalid_request"), ("model_not_found", "model_unavailable"),
     ("server_error", "service_unavailable"), ("max_output_tokens", "output_limit"),
-    ("cloud_credential_error", "authentication_failed"), ("unknown", ""),
-    ("quota is exhausted", ""), ([], ""),
+    ("cloud_credential_error", "authentication_failed"), ("refusal", "safety_refusal"),
+    ("quota_exhausted", "quota_exhausted"), ("prompt_too_long", "context_limit"),
+    ("unknown", ""), ("quota is exhausted", ""), ([], ""),
 ])
 def test_claude_explicit_type_and_unknown(name, code):
     assert failure_code_for_claude(name) == code
     if code:
         assert ErrorAnalysis.model_validate(runtime_analysis(code)).source == "runtime_event"
+
+
+def test_claude_safety_refusal_quota_and_post_error_recovery(monkeypatch, tmp_path):
+    state = tmp_path / "state"
+    monkeypatch.setattr(collector, "state_directory", lambda: state)
+    monkeypatch.setattr(collector, "utc_now", lambda: NOW)
+    monkeypatch.setattr(claude_hook, "utc_now", lambda: NOW)
+    folder = tmp_path / "claude" / "projects" / "synthetic-proj"
+    folder.mkdir(parents=True)
+
+    # 1. Opus/Fable safety classifier sets error="invalid_request" + stop_reason="refusal" -> refined to safety_refusal
+    refusal_rows = [
+        {"type": "user", "sessionId": "refusal-sess", "promptId": "p1", "timestamp": NOW.isoformat(),
+         "message": {"content": "synthetic prompt"}},
+        {"type": "assistant", "sessionId": "refusal-sess", "isApiErrorMessage": True, "error": "invalid_request",
+         "timestamp": (NOW + timedelta(seconds=2)).isoformat(),
+         "message": {"role": "assistant", "stop_reason": "refusal",
+                     "content": [{"type": "text", "text": "API Error: safeguards flagged this session"}]}},
+    ]
+    (folder / "refusal-sess.jsonl").write_text("\n".join(map(json.dumps, refusal_rows)) + "\n", encoding="utf-8")
+    claude_hook.record_event({"hook_event_name": "StopFailure", "session_id": "refusal-sess",
+                              "prompt_id": "p1", "error": "invalid_request"}, state_dir=state, received_ns=10)
+
+    # 2. 5-hour quota exhaustion sets error="rate_limit" + synthetic limit banner -> refined to quota_exhausted
+    quota_rows = [
+        {"type": "user", "sessionId": "quota-sess", "promptId": "p2", "timestamp": NOW.isoformat(),
+         "message": {"content": "synthetic prompt"}},
+        {"type": "assistant", "sessionId": "quota-sess", "isApiErrorMessage": True, "error": "rate_limit",
+         "timestamp": (NOW + timedelta(seconds=2)).isoformat(),
+         "message": {"role": "assistant", "stop_reason": "stop_sequence",
+                     "content": [{"type": "text", "text": "You've hit your 5-hour limit · resets 2:00am"}]}},
+        {"type": "last-prompt", "sessionId": "quota-sess"},
+    ]
+    (folder / "quota-sess.jsonl").write_text("\n".join(map(json.dumps, quota_rows)) + "\n", encoding="utf-8")
+    claude_hook.record_event({"hook_event_name": "StopFailure", "session_id": "quota-sess",
+                              "prompt_id": "p2", "error": "rate_limit"}, state_dir=state, received_ns=20)
+
+    # 3. Session that later completed a clean turn in transcript clears stale StopFailure hook
+    recovered_rows = [
+        *refusal_rows,
+        {"type": "assistant", "sessionId": "recovered-sess",
+         "timestamp": (NOW + timedelta(seconds=10)).isoformat(),
+         "message": {"role": "assistant", "stop_reason": "end_turn",
+                     "content": [{"type": "text", "text": "Clean answer"}]}},
+        {"type": "system", "subtype": "stop_hook_summary", "sessionId": "recovered-sess",
+         "timestamp": (NOW + timedelta(seconds=11)).isoformat()},
+    ]
+    for r in recovered_rows:
+        r["sessionId"] = "recovered-sess"
+    (folder / "recovered-sess.jsonl").write_text("\n".join(map(json.dumps, recovered_rows)) + "\n", encoding="utf-8")
+    claude_hook.record_event({"hook_event_name": "StopFailure", "session_id": "recovered-sess",
+                              "prompt_id": "p1", "error": "invalid_request"}, state_dir=state, received_ns=30)
+
+    by_id = {
+        t["id"]: t
+        for t in collector.collect_snapshot(tmp_path / "codex", tmp_path / "claude", include_output=True)["tasks"]
+    }
+    assert by_id["claude:refusal-sess"]["failure_code"] == "safety_refusal"
+    assert by_id["claude:refusal-sess"]["error_analysis"]["category"] == "safety_refusal"
+    assert by_id["claude:quota-sess"]["failure_code"] == "quota_exhausted"
+    assert by_id["claude:quota-sess"]["error_analysis"]["category"] == "quota_exhausted"
+    assert by_id["claude:quota-sess"]["output"] == ""  # Synthetic API error banner never leaked as final answer
+    assert by_id["claude:recovered-sess"]["status"] == "idle"
+    assert by_id["claude:recovered-sess"]["failure_code"] == ""
+
+
+def test_codex_retrying_error_event_stays_running(tmp_path):
+    records = [
+        event("turn_started", 0, turn_id="one"),
+        event("error", 1, turn_id="one", will_retry=True, message="stream hiccup, retrying"),
+    ]
+    task = parse(tmp_path, records)
+    assert task["status"] == "running"
+    assert task["failure_code"] == "" and task["error_analysis"] is None
 
 
 def event(kind, index, **fields):

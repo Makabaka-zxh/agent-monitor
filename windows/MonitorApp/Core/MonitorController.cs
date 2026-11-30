@@ -46,6 +46,11 @@ public sealed class MonitorController : IDisposable
     private CancellationTokenSource? _browserLoopCts;
     private bool _qrPollInFlight;
     private bool _filterInitialized;
+    private string? _cachedUiSettingsJson;
+    private string? _cachedAlertKey;
+    private UsageAlertSettings? _cachedAlertSettings;
+    private UsageAlertRecord? _cachedAlertState;
+    private string? _cachedAlertStateJson;
 
     public MonitorController()
     {
@@ -78,39 +83,74 @@ public sealed class MonitorController : IDisposable
     {
         if (string.IsNullOrEmpty(Origin) || string.IsNullOrEmpty(TokenFingerprint))
             return new UsageAlertSettings();
-        return DpapiVault.Read<UsageAlertSettings>(Origin, "alert-settings:" + TokenFingerprint) ?? new UsageAlertSettings();
+        var key = Origin + "|" + TokenFingerprint;
+        if (_cachedAlertKey == key && _cachedAlertSettings is not null)
+            return new UsageAlertSettings
+            {
+                Enabled = _cachedAlertSettings.Enabled,
+                ThresholdPercent = _cachedAlertSettings.ThresholdPercent,
+                NotifyReset = _cachedAlertSettings.NotifyReset
+            };
+        var loaded = DpapiVault.Read<UsageAlertSettings>(Origin, "alert-settings:" + TokenFingerprint) ?? new UsageAlertSettings();
+        _cachedAlertKey = key;
+        _cachedAlertSettings = loaded;
+        return new UsageAlertSettings
+        {
+            Enabled = loaded.Enabled,
+            ThresholdPercent = loaded.ThresholdPercent,
+            NotifyReset = loaded.NotifyReset
+        };
     }
 
     public void SaveAlertSettings(UsageAlertSettings settings)
     {
         if (string.IsNullOrEmpty(Origin) || string.IsNullOrEmpty(TokenFingerprint)) return;
+        _cachedAlertKey = Origin + "|" + TokenFingerprint;
+        _cachedAlertSettings = settings;
         DpapiVault.Write(Origin, "alert-settings:" + TokenFingerprint, settings);
         NotifyChanged();
     }
 
     public LocalUiSettings ReadUiSettings()
     {
+        if (_cachedUiSettingsJson is not null)
+        {
+            try
+            {
+                return System.Text.Json.JsonSerializer.Deserialize<LocalUiSettings>(_cachedUiSettingsJson) ?? new LocalUiSettings();
+            }
+            catch { }
+        }
         var path = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Monitor", "ui-settings.json");
         try
         {
             if (System.IO.File.Exists(path))
-                return System.Text.Json.JsonSerializer.Deserialize<LocalUiSettings>(System.IO.File.ReadAllText(path)) ?? new LocalUiSettings();
+            {
+                var raw = System.IO.File.ReadAllText(path);
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<LocalUiSettings>(raw) ?? new LocalUiSettings();
+                _cachedUiSettingsJson = System.Text.Json.JsonSerializer.Serialize(parsed);
+                return parsed;
+            }
         }
         catch { }
-        return new LocalUiSettings();
+        var fallback = new LocalUiSettings();
+        _cachedUiSettingsJson = System.Text.Json.JsonSerializer.Serialize(fallback);
+        return fallback;
     }
 
     public void SaveUiSettings(LocalUiSettings settings)
     {
+        var json = System.Text.Json.JsonSerializer.Serialize(settings);
+        _cachedUiSettingsJson = json;
         var path = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Monitor", "ui-settings.json");
         try
         {
             System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-            System.IO.File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(settings));
+            System.IO.File.WriteAllText(path, json);
         }
         catch { }
         NotifyChanged();
@@ -653,7 +693,7 @@ public sealed class MonitorController : IDisposable
         var wasFirstScreen = LastSuccess is null;
         var sw = Stopwatch.StartNew();
         var epoch = _generation;
-        NotifyChanged();
+        if (wasFirstScreen) NotifyChanged();
         try
         {
             var res = await Api.JsonAsync<WorkbenchResponse>(Origin, "/api/native/workbench", System.Net.Http.HttpMethod.Get, token: login.Token);
@@ -766,9 +806,19 @@ public sealed class MonitorController : IDisposable
         if (string.IsNullOrEmpty(Origin) || string.IsNullOrEmpty(TokenFingerprint)) return;
         var settings = ReadAlertSettings();
         var recordKey = "alert-state:" + TokenFingerprint;
-        var state = DpapiVault.Read<UsageAlertRecord>(Origin, recordKey) ?? new UsageAlertRecord();
-        var fired = UsageAlertEvaluator.Evaluate(summary, settings, state, DateTimeOffset.UtcNow);
-        DpapiVault.Write(Origin, recordKey, state);
+        var cacheTag = Origin + "|" + recordKey;
+        if (_cachedAlertState is null || _cachedAlertKey != Origin + "|" + TokenFingerprint)
+        {
+            _cachedAlertState = DpapiVault.Read<UsageAlertRecord>(Origin, recordKey) ?? new UsageAlertRecord();
+            _cachedAlertStateJson = System.Text.Json.JsonSerializer.Serialize(_cachedAlertState);
+        }
+        var fired = UsageAlertEvaluator.Evaluate(summary, settings, _cachedAlertState, DateTimeOffset.UtcNow);
+        var nextJson = System.Text.Json.JsonSerializer.Serialize(_cachedAlertState);
+        if (nextJson != _cachedAlertStateJson)
+        {
+            _cachedAlertStateJson = nextJson;
+            DpapiVault.Write(Origin, recordKey, _cachedAlertState);
+        }
         foreach (var item in fired)
         {
             QuotaAlertTriggered?.Invoke(item.Title, item.Body);

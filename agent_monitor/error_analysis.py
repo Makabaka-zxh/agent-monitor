@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Category = Literal["syntax", "dependency", "permission", "authentication", "rate_limit", "quota_exhausted",
                    "network", "timeout", "test_failure", "unknown", "billing", "account_restricted",
-                   "service_unavailable", "context_limit", "invalid_request", "model_unavailable", "output_limit"]
+                   "service_unavailable", "context_limit", "invalid_request", "model_unavailable",
+                   "output_limit", "safety_refusal"]
 
 
 class ErrorLocation(BaseModel):
@@ -38,7 +39,9 @@ class ErrorAnalysis(BaseModel):
 # Labels, explanations and advice are fixed text, not extracted prose. Match
 # explicit exception/error reports rather than guessing from ordinary keywords.
 RULES = (
-    ("quota_exhausted", r"\b(?:insufficient_quota|UsageLimitExceeded|usage_limit_exceeded)\b|\b(?:API|token|usage) quota (?:exceeded|exhausted)\b|(?:使用|用量|本周|本月)?额度(?:已)?(?:用完|耗尽)|(?:模型|API|账户|账号|本周|本月)(?:已)?达到使用上限",
+    ("safety_refusal", r"\b(?:safeguards flagged|stopped by a safety classifier|content_policy_violation)\b|触发(?:了)?安全策略",
+     "最终输出报告本轮内容触发安全策略拦截；并非代码或参数错误。", "调整提示词表述或开启新会话后再试；不要原样反复提交同一请求。", "安全策略检查"),
+    ("quota_exhausted", r"\b(?:insufficient_quota|UsageLimitExceeded|usage_limit_exceeded)\b|\b(?:API|token|usage) quota (?:exceeded|exhausted)\b|\bhit your (?:[0-9]+[- ](?:hour|day|week)|weekly|daily|monthly|session|usage) limit\b|(?:使用|用量|本周|本月)?额度(?:已)?(?:用完|耗尽)|(?:模型|API|账户|账号|本周|本月)(?:已)?达到使用上限",
      "最终输出报告了可用额度耗尽；尚未独立核验账户额度。", "查看对应账户的额度与恢复时间，等待额度恢复；不要反复重试或自动使用额外付费额度。", "账户额度"),
     ("syntax", r"\b(?:SyntaxError|IndentationError|TabError)\b|error TS\d{3,5}\b|语法错误|编译失败",
      "最终输出报告了语法或编译错误；尚未独立验证根因。", "检查所报告位置的语法、类型及相邻代码，再运行对应检查。", "编译或解析"),

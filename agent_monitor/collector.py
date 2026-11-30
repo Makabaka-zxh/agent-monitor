@@ -621,11 +621,14 @@ def _parse_codex_window(path: Path, head: list[dict], tail: list[dict], *,
                 failure_turn = turn if isinstance(turn, str) else ""
                 status, evidence = ("error" if failed else "completed"), stamp
             elif kind in {"error", "turn_failed", "task_failed"}:
-                turn = payload.get("turn_id")
-                explicit = failure_code_for_codex(payload)
-                failure_code = explicit if has_codex_error_info(payload) else (failure_code if status == "error" and isinstance(turn, str) and turn and turn == failure_turn else "")
-                failure_turn = turn if isinstance(turn, str) else ""
-                status, evidence = "error", stamp
+                if kind == "error" and (payload.get("will_retry") is True or payload.get("retrying") is True):
+                    status, evidence = "running", stamp
+                else:
+                    turn = payload.get("turn_id")
+                    explicit = failure_code_for_codex(payload)
+                    failure_code = explicit if has_codex_error_info(payload) else (failure_code if status == "error" and isinstance(turn, str) and turn and turn == failure_turn else "")
+                    failure_turn = turn if isinstance(turn, str) else ""
+                    status, evidence = "error", stamp
             elif kind in {"turn_aborted", "shutdown_complete"}:
                 status, evidence = "idle", stamp
             elif kind == "user_message" and status in {"completed", "error", "idle"}:
@@ -680,8 +683,49 @@ def _parse_codex_window(path: Path, head: list[dict], tail: list[dict], *,
     return task
 
 
+_CLAUDE_API_QUOTA_RE = re.compile(
+    r"\bhit your (?:[0-9]+[- ](?:hour|day|week)|weekly|daily|monthly|session|usage) limit\b"
+    r"|\busage limit (?:reached|exceeded)\b",
+    re.IGNORECASE,
+)
+_CLAUDE_API_SAFETY_RE = re.compile(
+    r"\bsafeguards flagged\b|\bsafety classifier\b|\bcontent_policy_violation\b",
+    re.IGNORECASE,
+)
+_CLAUDE_API_CONTEXT_RE = re.compile(
+    r"\bprompt is too long\b|\bcontext (?:window|length) exceeded\b|\bmaximum context length\b",
+    re.IGNORECASE,
+)
+_CLAUDE_API_NETBLOCK_RE = re.compile(
+    r"\bRequest blocked before it reached Anthropic's API\b|\bnetwork this request came from isn't allowed\b",
+    re.IGNORECASE,
+)
+
+
+def _claude_api_error_code(record: dict, message: dict) -> str:
+    """Classify synthetic Claude CLI API-error banners into fixed FailureCode enums."""
+    from .failure_reasons import failure_code_for_claude
+    stop_reason = message.get("stop_reason")
+    raw_err = record.get("error")
+    code = failure_code_for_claude(raw_err, stop_reason=stop_reason)
+    if code == "safety_refusal":
+        return code
+    banner = _assistant_text(message.get("content"))[:400]
+    if raw_err == "rate_limit" and _CLAUDE_API_QUOTA_RE.search(banner):
+        return "quota_exhausted"
+    if raw_err == "invalid_request":
+        if _CLAUDE_API_SAFETY_RE.search(banner):
+            return "safety_refusal"
+        if _CLAUDE_API_CONTEXT_RE.search(banner):
+            return "context_limit"
+        if _CLAUDE_API_NETBLOCK_RE.search(banner):
+            return "network_error"
+    return code
+
+
 def _claude_session(path: Path, *, include_output: bool = False,
                     workspace_sink: dict | None = None) -> tuple[dict | None, dict]:
+    from .failure_reasons import runtime_analysis
     head, tail, gap = _read_window(path)
     if not head and not tail:
         return None, {}
@@ -691,6 +735,7 @@ def _claude_session(path: Path, *, include_output: bool = False,
     latest_prompt_id = ""
     turn_finished_assistant = False
     inferred_status = "unknown"
+    transcript_failure_code = ""
     if gap:
         for record in head:
             if record.get("isSidechain") is True:
@@ -728,6 +773,7 @@ def _claude_session(path: Path, *, include_output: bool = False,
         if kind == "user":
             turn_finished_assistant = False
             inferred_status = "unknown"
+            transcript_failure_code = ""
         elif kind == "assistant" and isinstance(message, dict):
             content = message.get("content")
             has_tool_call = isinstance(content, list) and any(
@@ -737,15 +783,22 @@ def _claude_session(path: Path, *, include_output: bool = False,
                 )
                 for block in content
             )
-            if message.get("stop_reason") in {"end_turn", "stop_sequence"} and not has_tool_call:
+            if record.get("isApiErrorMessage") is True and not has_tool_call:
+                turn_finished_assistant = False
+                inferred_status = "unknown"
+                transcript_failure_code = _claude_api_error_code(record, message)
+            elif message.get("stop_reason") in {"end_turn", "stop_sequence"} and not has_tool_call:
                 turn_finished_assistant = True
+                transcript_failure_code = ""
             else:
                 turn_finished_assistant = False
                 inferred_status = "unknown"
+                transcript_failure_code = ""
         elif turn_finished_assistant and (
             kind == "last-prompt" or (kind == "system" and record.get("subtype") == "stop_hook_summary")
         ):
             inferred_status = "idle"
+            transcript_failure_code = ""
         if kind == "user" and stamp and isinstance(message, dict) and not any(
             record.get(flag) for flag in ("isMeta", "isCompactSummary", "isVisibleInTranscriptOnly", "toolUseResult")
         ):
@@ -766,10 +819,42 @@ def _claude_session(path: Path, *, include_output: bool = False,
     _add_final_preview(task, tail, "claude", include_output)
     return task, {
         "prompt_at": latest_prompt, "prompt_id": latest_prompt_id,
+        "transcript_failure_code": transcript_failure_code,
         # This stays inside the collection call; raw evidence is never added to
         # the task snapshot. A failing current hook is required before use.
         "error_final": _current_turn_final(tail, "claude") if include_output else None,
     }
+
+
+def _find_claude_session_file(projects_base: Path, session_id: str) -> Path | None:
+    """Locate <projects>/<dir>/<session_id>.jsonl without directory-wide full scans."""
+    if not session_id or "/" in session_id or "\\" in session_id or not projects_base.is_dir():
+        return None
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    target_name = f"{session_id}.jsonl"
+    try:
+        base_info = projects_base.lstat()
+        if not stat.S_ISDIR(base_info.st_mode) or getattr(base_info, "st_file_attributes", 0) & reparse:
+            return None
+        with os.scandir(projects_base) as entries:
+            for idx, entry in enumerate(entries):
+                if idx >= 512:
+                    break
+                try:
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    dinfo = entry.stat(follow_symlinks=False)
+                    if getattr(dinfo, "st_file_attributes", 0) & reparse:
+                        continue
+                    candidate = Path(entry.path) / target_name
+                    cinfo = candidate.lstat()
+                    if stat.S_ISREG(cinfo.st_mode) and not (getattr(cinfo, "st_file_attributes", 0) & reparse):
+                        return candidate
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    return None
 
 
 def parse_claude_session(path: Path, *, include_output: bool = False) -> dict | None:
@@ -1042,6 +1127,7 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
                 detail += f" {unreadable} 个日志暂时不可读。"
             sources.append({"tool": tool, "available": base.is_dir(), "mode": "local_log", "detail": detail})
         hooks = _hook_tasks(limit, now) if limit else []
+        extra_hook_lookups = 0
         for hook in hooks:
             from .failure_reasons import runtime_analysis
             if include_output and hook["status"] == "error":
@@ -1050,8 +1136,17 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
                 hook["failure_code"] = ""
             hook_prompt = hook.pop("_prompt_id", "")
             existing = tasks.get(hook["id"])
+            prompt = claude_prompts.get(hook["id"], {})
+            if existing is None and hook["status"] == "error" and extra_hook_lookups < 6:
+                sid = hook["id"].removeprefix("claude:")
+                found_path = _find_claude_session_file(claude_home / "projects", sid)
+                if found_path is not None:
+                    extra_hook_lookups += 1
+                    try:
+                        existing, prompt = _claude_session(found_path, include_output=include_output)
+                    except (OSError, ValueError, TypeError, RecursionError):
+                        existing, prompt = None, {}
             if existing:
-                prompt = claude_prompts.get(hook["id"], {})
                 prompt_time = prompt.get("prompt_at")
                 hook_time = _timestamp(hook["updated_at"])
                 same_prompt = bool(hook_prompt and hook_prompt == prompt.get("prompt_id"))
@@ -1062,12 +1157,21 @@ def _collect_snapshot(codex_home=None, claude_home=None, include_output=False, l
                 # prompt and unrelated metadata must not erase authoritative state.
                 if not same_prompt and prompt_time and hook_time and prompt_time > hook_time:
                     continue
+                existing_time = _timestamp(existing.get("updated_at"))
+                if (hook["status"] == "error" and existing["status"] == "idle"
+                        and existing_time and hook_time and (existing_time - hook_time).total_seconds() > 2):
+                    continue
                 hook["title"] = existing["title"]
                 hook["output"] = existing["output"]
                 hook["final_result_id"] = existing.get("final_result_id", "")
                 hook["final_result_at"] = existing.get("final_result_at", "")
                 hook["project"] = existing["project"] or hook["project"]
                 hook["project_id"] = existing.get("project_id", "") or hook.get("project_id", "")
+                refined_code = prompt.get("transcript_failure_code", "")
+                if (include_output and hook["status"] == "error" and refined_code
+                        and (not hook["failure_code"] or hook["failure_code"] in {"invalid_request", "rate_limit"})):
+                    hook["failure_code"] = refined_code
+                    hook["error_analysis"] = runtime_analysis(refined_code)
                 final = prompt.get("error_final")
                 # Match the existing final identity as well as a fresh prompt. A
                 # A hook-only failure may have a fixed runtime error enum; without

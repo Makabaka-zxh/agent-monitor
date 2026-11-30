@@ -27,7 +27,7 @@ class NativeUi {
     int headerTopColor() {
         return bg;
     }
-    TextView heading(String s,int n) {
+    TextView heading(String s,float n) {
         return new TextView(s);
     }
     int dp(int n) {

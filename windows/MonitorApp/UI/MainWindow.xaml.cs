@@ -41,6 +41,14 @@ public partial class MainWindow : Window
     private BingWallpaperInfo? _bingInfo;
     private bool _bingFetching;
     private double _accountScrollOffset;
+    private double _usageScrollOffset;
+    private double _devicesScrollOffset;
+    private string _lastTitleBarSignature = "";
+    private string _lastSidebarSignature = "";
+    private string _lastTaskListSignature = "";
+    private string _lastUsageSignature = "";
+    private string _lastDevicesSignature = "";
+    private string _lastAccountSignature = "";
 
     private bool _editingServer;
     private string _serverDraft = "";
@@ -446,8 +454,14 @@ public partial class MainWindow : Window
 
     // ==================== LIQUID GLASS TITLEBAR ====================
 
-    private void RebuildTitleBar()
+    private void RebuildTitleBar(bool force = false)
     {
+        var effectiveW = ActualWidth > 180 ? ActualWidth : Width;
+        var titleSig = $"{_controller.Connected}|{_compactMode}|{Topmost}|{WindowState}|{_controller.IsFresh}|{_controller.OnlineDeviceCount}|{(effectiveW < 340 ? 0 : effectiveW < 348 ? 1 : 2)}|{UiKit.IsDark}";
+        if (!force && TitleBarHost.Child is not null && titleSig == _lastTitleBarSignature)
+            return;
+        _lastTitleBarSignature = titleSig;
+
         var barH = _compactMode ? 34.0 : 40.0;
         TitleBarHost.Height = barH;
         TitleBarHost.Background = UiKit.GlassHeaderBrush;
@@ -460,7 +474,6 @@ public partial class MainWindow : Window
         barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var effectiveW = ActualWidth > 180 ? ActualWidth : Width;
         var compactSideInset = effectiveW < 340 ? 10.0 : 12.0;
 
         var leftGrid = new Grid
@@ -908,21 +921,86 @@ public partial class MainWindow : Window
         }
         else if (_page == NavPage.Devices && _selectedDeviceId is null && _pageBodyHost is not null && prev?.DevicesColumns != plan.DevicesColumns)
         {
+            _lastDevicesSignature = "";
             _pageBodyHost.Content = BuildDevicesContent();
         }
         else if (_page == NavPage.Usage && _pageBodyHost is not null && prev?.UsageColumns != plan.UsageColumns)
         {
+            _lastUsageSignature = "";
             _pageBodyHost.Content = BuildUsageContent();
         }
         else if (_page == NavPage.Account && _pageBodyHost is not null && prev?.AccountTwoColumnBento != plan.AccountTwoColumnBento)
         {
+            _lastAccountSignature = "";
             _pageBodyHost.Content = BuildAccountContent();
         }
     }
 
+    private string ComputeUsagePageSignature(MainShellPlan plan)
+    {
+        var ui = _controller.ReadUiSettings();
+        var sb = new System.Text.StringBuilder(256);
+        sb.Append(plan.UsageColumns).Append('|')
+          .Append(UiKit.IsDark).Append('|')
+          .Append(_controller.UsageRefreshing).Append('|')
+          .Append(_controller.UsageError).Append('|')
+          .Append(_controller.Usage?.Day).Append('|')
+          .Append(ui.ClaudeQuotaHorizon).Append('|')
+          .Append(ui.AntigravityQuotaHorizon).Append('|')
+          .Append(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60).Append('|');
+        foreach (var kv in _selectedQuotaSource) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
+        foreach (var kv in _selectedUsageWeek) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
+        foreach (var kv in _selectedUsageDay) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
+        if (_controller.Usage?.Providers is { } provs)
+        {
+            foreach (var p in provs)
+            {
+                sb.Append(p.Tool).Append(':').Append(p.TodayTokens).Append(':');
+                if (p.Quotas is { } qs)
+                {
+                    foreach (var q in qs)
+                        sb.Append(q.Key).Append(',').Append(q.BucketId).Append(',').Append(q.Remaining).Append(',').Append(q.ResetsAt).Append(',').Append(q.Stale).Append(';');
+                }
+                if (p.History?.Days is { Count: > 0 } ds)
+                {
+                    var last = ds[^1];
+                    sb.Append(ds.Count).Append(',').Append(last.Day).Append(',').Append(last.Tokens).Append(';');
+                }
+            }
+        }
+        if (_controller.Usage?.QuotaChecks is { } chks)
+        {
+            foreach (var c in chks) sb.Append(c.Tool).Append(':').Append(c.EffectiveState).Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private string ComputeDevicesPageSignature(MainShellPlan plan)
+    {
+        var sb = new System.Text.StringBuilder(192);
+        sb.Append(plan.DevicesColumns).Append('|')
+          .Append(UiKit.IsDark).Append('|')
+          .Append(_selectedDeviceId).Append('|')
+          .Append(_controller.IsFresh).Append('|')
+          .Append(_controller.Collector.Status?.Paired).Append('|')
+          .Append(_controller.Collector.Status?.Service).Append('|')
+          .Append(_controller.Collector.Status?.Mode).Append('|')
+          .Append(_controller.ActivePairingCode?.Code).Append('|');
+        foreach (var d in _controller.Devices)
+            sb.Append(d.Id).Append(':').Append(d.Name).Append(':').Append(d.Online).Append(':').Append(d.LastSeen).Append(':').Append(d.DevPorts?.Count ?? 0).Append(';');
+        return sb.ToString();
+    }
+
+    private string ComputeAccountPageSignature(MainShellPlan plan)
+    {
+        var ui = _controller.ReadUiSettings();
+        var u = _controller.Account?.User;
+        return $"{plan.AccountTwoColumnBento}|{UiKit.IsDark}|{ui.ThemeMode}|{ui.BackgroundMode}|{ui.WallpaperStyle}|{ui.WallpaperOpacity:F2}|{ui.WallpaperBlur:F1}|{ui.CloseToTray}|{_controller.SyncOutput}|{u?.Username}|{u?.DisplayName}|{u?.Avatar?.Length ?? 0}|{_controller.Account?.GoogleLinked}|{_controller.Account?.Sessions?.Count ?? -1}|{_controller.Account?.NativeDevices?.Count ?? -1}|{_controller.OnlineDeviceCount}|{_controller.IsFresh}";
+    }
+
     private void RenderAll(bool forceShell)
     {
-        RebuildTitleBar();
+        RebuildTitleBar(force: forceShell);
 
         if (!_controller.Connected)
         {
@@ -932,6 +1010,11 @@ public partial class MainWindow : Window
             _mountedConnectedState = false;
             _mountedPage = null;
             _lastMainPlan = null;
+            _lastSidebarSignature = "";
+            _lastTaskListSignature = "";
+            _lastUsageSignature = "";
+            _lastDevicesSignature = "";
+            _lastAccountSignature = "";
             RootHost.Content = BuildLoginScreen();
             return;
         }
@@ -950,31 +1033,60 @@ public partial class MainWindow : Window
                            || _mountedCompactState != false
                            || _mountedPage != _page;
 
-        _lastMainPlan = CurrentMainShellPlan();
+        var plan = CurrentMainShellPlan();
+        _lastMainPlan = plan;
 
         if (shellChanged)
         {
             _mountedConnectedState = true;
             _mountedCompactState = false;
             _mountedPage = _page;
+            _lastSidebarSignature = "";
+            _lastTaskListSignature = "";
+            _lastUsageSignature = "";
+            _lastDevicesSignature = "";
+            _lastAccountSignature = "";
             RootHost.Content = BuildWorkspaceShell();
         }
 
-        UpdateSidebarState();
+        UpdateSidebarState(force: shellChanged);
         switch (_page)
         {
             case NavPage.Tasks:
-                UpdateTasksPageInPlace();
+                UpdateTasksPageInPlace(force: shellChanged);
                 break;
             case NavPage.Devices:
                 if (_pageBodyHost is not null)
-                    _pageBodyHost.Content = _selectedDeviceId is null ? BuildDevicesContent() : BuildDeviceDetailContent(_selectedDeviceId);
+                {
+                    var devSig = ComputeDevicesPageSignature(plan);
+                    if (shellChanged || _pageBodyHost.Content is null || devSig != _lastDevicesSignature)
+                    {
+                        _lastDevicesSignature = devSig;
+                        _pageBodyHost.Content = _selectedDeviceId is null ? BuildDevicesContent() : BuildDeviceDetailContent(_selectedDeviceId);
+                    }
+                }
                 break;
             case NavPage.Usage:
-                if (_pageBodyHost is not null) _pageBodyHost.Content = BuildUsageContent();
+                if (_pageBodyHost is not null)
+                {
+                    var usageSig = ComputeUsagePageSignature(plan);
+                    if (shellChanged || _pageBodyHost.Content is null || usageSig != _lastUsageSignature)
+                    {
+                        _lastUsageSignature = usageSig;
+                        _pageBodyHost.Content = BuildUsageContent();
+                    }
+                }
                 break;
             case NavPage.Account:
-                if (_pageBodyHost is not null) _pageBodyHost.Content = BuildAccountContent();
+                if (_pageBodyHost is not null)
+                {
+                    var accSig = ComputeAccountPageSignature(plan);
+                    if (shellChanged || _pageBodyHost.Content is null || accSig != _lastAccountSignature)
+                    {
+                        _lastAccountSignature = accSig;
+                        _pageBodyHost.Content = BuildAccountContent();
+                    }
+                }
                 break;
         }
     }
@@ -3578,20 +3690,25 @@ public partial class MainWindow : Window
         return grid;
     }
 
-    private void UpdateSidebarState()
+    private void UpdateSidebarState(bool force = false)
     {
         var plan = _lastMainPlan ?? CurrentMainShellPlan();
         var collapsed = plan.CollapseSidebar;
+        var activeTaskCount = _controller.IsFresh
+            ? _controller.Tasks.Count(t => !t.Archived && t.Stale != true && t.EffectiveStatus is "running" or "waiting" or "error")
+            : 0;
+        var hasWaitingTask = _controller.IsFresh
+            && _controller.Tasks.Any(t => !t.Archived && t.Stale != true && t.EffectiveStatus == "waiting");
+        var onlineDevCount = _controller.IsFresh ? _controller.OnlineDeviceCount : 0;
+        var userLabel = _controller.Account?.User?.DisplayOrUsername;
+        var sideSig = $"{_page}|{collapsed}|{_controller.IsFresh}|{activeTaskCount}|{hasWaitingTask}|{onlineDevCount}|{userLabel}|{UiKit.IsDark}";
+        if (!force && sideSig == _lastSidebarSignature && _sidebarNavHost is { Children.Count: > 0 })
+            return;
+        _lastSidebarSignature = sideSig;
 
         if (_sidebarNavHost is not null)
         {
             _sidebarNavHost.Children.Clear();
-            var activeTaskCount = _controller.IsFresh
-                ? _controller.Tasks.Count(t => !t.Archived && t.Stale != true && t.EffectiveStatus is "running" or "waiting" or "error")
-                : 0;
-            var hasWaitingTask = _controller.IsFresh
-                && _controller.Tasks.Any(t => !t.Archived && t.Stale != true && t.EffectiveStatus == "waiting");
-            var onlineDevCount = _controller.IsFresh ? _controller.OnlineDeviceCount : 0;
 
             foreach (var (nav, glyph, label) in new[]
                      {
@@ -3752,7 +3869,6 @@ public partial class MainWindow : Window
         if (_sidebarBottomHost is not null)
         {
             _sidebarBottomHost.Children.Clear();
-            var userLabel = _controller.Account?.User?.DisplayOrUsername;
             var onlinePart = _controller.IsFresh
                 ? $"● {_controller.OnlineDeviceCount} 台在线"
                 : "○ 连接待更新";
@@ -4240,7 +4356,7 @@ public partial class MainWindow : Window
         return UiKit.SpecularCard(stack, new Thickness(12.5, 9.5, 11.5, 9.5), UiKit.CardRadius, rail: deckAccent, activeGlow: activeGlow);
     }
 
-    private void UpdateTasksPageInPlace()
+    private void UpdateTasksPageInPlace(bool force = false)
     {
         var plan = _lastMainPlan ?? CurrentMainShellPlan();
         var narrowList = plan.TaskListWidth < 340;
@@ -4252,12 +4368,45 @@ public partial class MainWindow : Window
                 : $"匹配 {visible.Count} 项";
         }
 
-        if (_telemetryDeckHost is not null)
+        var sigBuilder = new System.Text.StringBuilder(256);
+        sigBuilder.Append(narrowList).Append('|')
+                  .Append(UiKit.IsDark).Append('|')
+                  .Append(_controller.IsFresh).Append('|')
+                  .Append(_controller.OnlineDeviceCount).Append('|')
+                  .Append(_controller.Tool).Append('|')
+                  .Append(_controller.Scope).Append('|')
+                  .Append(_controller.SearchQuery).Append('|')
+                  .Append(_controller.ConnectionMessage).Append('|')
+                  .Append(_selectedTaskId).Append('|')
+                  .Append(_controller.PendingTasks.Count).Append('|');
+        foreach (var tf in Enum.GetValues<ToolFilter>())
+            sigBuilder.Append(_controller.Tasks.Count(t => t.Matches(tf, _controller.Scope, _controller.IsFresh, _controller.SearchQuery))).Append(',');
+        var nowForSig = DateTimeOffset.UtcNow;
+        var lowestForSig = FindLowestQuota(nowForSig);
+        sigBuilder.Append(lowestForSig?.Tool).Append(':').Append(lowestForSig?.Quota.Remaining).Append('|')
+                  .Append((_controller.Usage?.Providers ?? []).Sum(p => p.TodayTokens ?? 0)).Append('|');
+        foreach (var t in visible)
+        {
+            sigBuilder.Append(t.Id).Append(':')
+                      .Append(t.Title).Append(':')
+                      .Append(t.EffectiveStatus).Append(':')
+                      .Append(t.EffectivePendingKind).Append(':')
+                      .Append(t.Archived).Append(':')
+                      .Append(t.Stale).Append(':')
+                      .Append(t.Project).Append(':')
+                      .Append(t.DeviceName).Append(':')
+                      .Append(UsageFormatting.RelativeTime(t.UpdatedAt, nowForSig)).Append(';');
+        }
+        var nextListSig = sigBuilder.ToString();
+        var skipLeftListRebuild = !force && nextListSig == _lastTaskListSignature && _taskListHost is { Children.Count: > 0 };
+        _lastTaskListSignature = nextListSig;
+
+        if (!skipLeftListRebuild && _telemetryDeckHost is not null)
         {
             _telemetryDeckHost.Content = BuildTelemetryCockpitCard(narrowList);
         }
 
-        if (_pendingEntryHost is not null)
+        if (!skipLeftListRebuild && _pendingEntryHost is not null)
         {
             var pendingTasks = _controller.PendingTasks;
             if (pendingTasks.Count > 0)
@@ -4291,7 +4440,7 @@ public partial class MainWindow : Window
             }
         }
 
-        if (_taskFilterHost is not null)
+        if (!skipLeftListRebuild && _taskFilterHost is not null)
         {
             _taskFilterHost.Children.Clear();
 
@@ -4321,7 +4470,7 @@ public partial class MainWindow : Window
             _taskFilterHost.Children.Add(scopeTabs);
         }
 
-        if (_taskListHost is not null)
+        if (!skipLeftListRebuild && _taskListHost is not null)
         {
             _taskListHost.Children.Clear();
             if (!string.IsNullOrEmpty(_controller.ConnectionMessage))
@@ -4441,14 +4590,6 @@ public partial class MainWindow : Window
                         bottomGrid.Children.Add(projTxt);
                     }
 
-                    if (isActivePulse)
-                    {
-                        var pulse = UiKit.DotMatrixPulse(5, effStatus, UiKit.StatusAccentBrush(effStatus));
-                        pulse.VerticalAlignment = VerticalAlignment.Center;
-                        pulse.Margin = new Thickness(8, 0, 0, 0);
-                        Grid.SetColumn(pulse, 2);
-                        bottomGrid.Children.Add(pulse);
-                    }
                     col.Children.Add(bottomGrid);
 
                     var box = UiKit.SpecularCard(
@@ -6472,6 +6613,17 @@ public partial class MainWindow : Window
     {
         var plan = _lastMainPlan ?? CurrentMainShellPlan();
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(28, 24, 28, 30) };
+        var savedOffset = _devicesScrollOffset;
+        scroll.Loaded += (_, _) =>
+        {
+            if (savedOffset > 0)
+                scroll.ScrollToVerticalOffset(savedOffset);
+        };
+        scroll.ScrollChanged += (_, _) =>
+        {
+            if (scroll.IsLoaded)
+                _devicesScrollOffset = scroll.VerticalOffset;
+        };
         var stack = new StackPanel { MaxWidth = 1180 };
         stack.Children.Add(UiKit.Heading("我的电脑", 24));
 
@@ -6732,20 +6884,114 @@ public partial class MainWindow : Window
         return scroll;
     }
 
-    // ==================== USAGE PAGE (1:1 macOS UsageView.swift Multi-Card Grid) ====================
+    // ==================== USAGE PAGE (Balanced 3-Lane / Masonry Dashboard) ====================
+
+    private static FrameworkElement BuildUsageCardLayout(IReadOnlyList<(FrameworkElement Card, int Weight)> items, int columns, double gap = 14.0)
+    {
+        if (items.Count == 0) return new Border();
+        foreach (var (card, _) in items)
+        {
+            if (card.Parent is Panel priorPanel)
+                priorPanel.Children.Remove(card);
+        }
+
+        var cols = Math.Max(1, Math.Min(columns, items.Count));
+        if (cols == 1)
+        {
+            var stack = new StackPanel();
+            for (var i = 0; i < items.Count; i++)
+            {
+                items[i].Card.Margin = new Thickness(0, 0, 0, i < items.Count - 1 ? gap : 0);
+                stack.Children.Add(items[i].Card);
+            }
+            return stack;
+        }
+
+        // 2-column mode with 3+ unequal cards: balanced vertical masonry eliminates dead grid holes
+        if (cols == 2 && items.Count > 2)
+        {
+            var masonry = new Grid();
+            masonry.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            masonry.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gap) });
+            masonry.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var colStacks = new[] { new StackPanel(), new StackPanel() };
+            var colWeights = new[] { 0, 0 };
+            foreach (var (card, weight) in items)
+            {
+                var target = colWeights[0] <= colWeights[1] ? 0 : 1;
+                if (colStacks[target].Children.Count > 0)
+                    card.Margin = new Thickness(0, gap, 0, 0);
+                else
+                    card.Margin = new Thickness(0);
+                colStacks[target].Children.Add(card);
+                colWeights[target] += Math.Max(1, weight);
+            }
+            Grid.SetColumn(colStacks[0], 0);
+            Grid.SetColumn(colStacks[1], 2);
+            masonry.Children.Add(colStacks[0]);
+            masonry.Children.Add(colStacks[1]);
+            return masonry;
+        }
+
+        // Single-row 2 or 3 equal-width, equal-height stretched columns
+        var grid = new Grid();
+        for (var c = 0; c < cols; c++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (c < cols - 1)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gap) });
+        }
+
+        var rows = (int)Math.Ceiling(items.Count / (double)cols);
+        for (var r = 0; r < rows; r++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (var idx = 0; idx < items.Count; idx++)
+        {
+            var r = idx / cols;
+            var c = idx % cols;
+            var el = items[idx].Card;
+            el.VerticalAlignment = VerticalAlignment.Stretch;
+            el.Margin = new Thickness(0, 0, 0, r < rows - 1 ? gap : 0);
+            Grid.SetRow(el, r);
+            Grid.SetColumn(el, c * 2);
+            grid.Children.Add(el);
+        }
+        return grid;
+    }
 
     private UIElement BuildUsageContent()
     {
         var plan = _lastMainPlan ?? CurrentMainShellPlan();
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(28, 24, 28, 32) };
-        var stack = new StackPanel { MaxWidth = 1380 };
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(24, 20, 24, 28) };
+        var savedOffset = _usageScrollOffset;
+        scroll.Loaded += (_, _) =>
+        {
+            if (savedOffset > 0)
+                scroll.ScrollToVerticalOffset(savedOffset);
+        };
+        scroll.ScrollChanged += (_, _) =>
+        {
+            if (scroll.IsLoaded)
+                _usageScrollOffset = scroll.VerticalOffset;
+        };
 
-        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 20) };
-        topBar.Children.Add(UiKit.Heading("用量", 24));
-        var topActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var stack = new StackPanel { MaxWidth = 1420 };
+
+        var topBar = new DockPanel { Margin = new Thickness(2, 0, 2, 18) };
+        var titleLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titleLeft.Children.Add(UiKit.Heading("用量", 23));
+        var subCaption = UiKit.Body("官方额度与本地 Token 统计", 12.5, UiKit.MutedBrush);
+        subCaption.VerticalAlignment = VerticalAlignment.Bottom;
+        subCaption.Margin = new Thickness(12, 0, 0, 3);
+        titleLeft.Children.Add(subCaption);
+        topBar.Children.Add(titleLeft);
+
+        var topActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         topActions.Children.Add(UiKit.SecondaryButton("提醒", () => Dialogs.ShowAlertSettings(this, _controller, OnQuotaAlertTriggered), glyph: "bell"));
         var refBtn = UiKit.SecondaryButton(_controller.UsageRefreshing ? "刷新中…" : "刷新", async () => await _controller.RefreshUsageAsync(), !_controller.UsageRefreshing, glyph: "refresh");
-        refBtn.Margin = new Thickness(10, 0, 0, 0);
+        refBtn.Margin = new Thickness(8, 0, 0, 0);
         topActions.Children.Add(refBtn);
         DockPanel.SetDock(topActions, Dock.Right);
         topBar.Children.Add(topActions);
@@ -6753,8 +6999,8 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(_controller.UsageError))
         {
-            var errBanner = UiKit.Body(_controller.UsageError, 13, UiKit.WarningBrush);
-            errBanner.Margin = new Thickness(0, 0, 0, 14);
+            var errBanner = UiKit.Body(_controller.UsageError, 12.5, UiKit.WarningBrush);
+            errBanner.Margin = new Thickness(2, 0, 0, 12);
             stack.Children.Add(errBanner);
         }
 
@@ -6774,66 +7020,152 @@ public partial class MainWindow : Window
             return hasVisible || hasCheck || (hasHistory && tool is "claude" or "antigravity");
         }).ToList();
 
-        // Section 1: Official Quotas (Fluid 1 / 2 / 3 Equal-Column Responsive Grid)
+        // Section 1: Official Quotas (3-Lane Equal-Height Row on Desktop / Masonry on Narrow)
         if (officialTools.Count > 0)
         {
-            var qSecTitle = UiKit.Heading("官方额度", 20);
-            qSecTitle.Margin = new Thickness(0, 0, 0, 14);
-            stack.Children.Add(qSecTitle);
+            var qSecHeader = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
+            qSecHeader.Children.Add(UiKit.Heading("官方额度", 16.5));
+            var qSecHint = UiKit.Body("按各工具登录账号独立展示真实剩余比例", 11.8, UiKit.MutedBrush);
+            DockPanel.SetDock(qSecHint, Dock.Right);
+            qSecHint.HorizontalAlignment = HorizontalAlignment.Right;
+            qSecHint.VerticalAlignment = VerticalAlignment.Center;
+            qSecHeader.Children.Add(qSecHint);
+            stack.Children.Add(qSecHeader);
 
-            var qCards = new List<FrameworkElement>();
+            var qCards = new List<(FrameworkElement Card, int Weight)>();
             foreach (var tool in officialTools)
             {
                 var p = providers.FirstOrDefault(x => x.Tool == tool);
-                var card = BuildOfficialQuotaCard(tool, p, checks, now);
-                qCards.Add(card);
+                var (card, rowWeight) = BuildOfficialQuotaCard(tool, p, checks, now);
+                qCards.Add((card, rowWeight));
             }
             var qCols = qCards.Count == 1
                 ? (plan.UsageColumns >= 2 ? 2 : 1)
                 : Math.Min(plan.UsageColumns, qCards.Count);
-            var qGrid = BuildResponsiveCardGrid(qCards, qCols, gap: 16.0);
-            qGrid.Margin = new Thickness(0, 0, 0, 26);
+            var qGrid = BuildUsageCardLayout(qCards, qCols, gap: 14.0);
+            qGrid.Margin = new Thickness(0, 0, 0, 22);
             stack.Children.Add(qGrid);
         }
 
-        // Section 2: Local Tokens (Fluid 1 / 2 / 3 Equal-Column Mon-Sun 90-Day Cards)
-        var lSecTitle = UiKit.Heading("本地 Token", 20);
-        lSecTitle.Margin = new Thickness(0, 4, 0, 14);
-        stack.Children.Add(lSecTitle);
+        // Section 2: Local Tokens (Matching 3-Lane Mon-Sun 90-Day Cards)
+        var lSecHeader = new DockPanel { Margin = new Thickness(2, 2, 2, 10) };
+        lSecHeader.Children.Add(UiKit.Heading("本地 Token", 16.5));
+        var lSecHint = UiKit.Body("北京时间周一至周日 · 最近 90 天去重统计", 11.8, UiKit.MutedBrush);
+        DockPanel.SetDock(lSecHint, Dock.Right);
+        lSecHint.HorizontalAlignment = HorizontalAlignment.Right;
+        lSecHint.VerticalAlignment = VerticalAlignment.Center;
+        lSecHeader.Children.Add(lSecHint);
+        stack.Children.Add(lSecHeader);
 
-        var lCards = new List<FrameworkElement>();
+        var lCards = new List<(FrameworkElement Card, int Weight)>();
         foreach (var tool in displayedTools)
         {
             var p = providers.FirstOrDefault(x => x.Tool == tool);
             var card = BuildLocalTokenProviderCard(tool, p, _controller.Usage?.Day);
-            lCards.Add(card);
+            var modelCount = p?.History?.Days?.LastOrDefault()?.Models?.Count ?? 0;
+            lCards.Add((card, 3 + Math.Min(3, modelCount)));
         }
         var lCols = lCards.Count == 1
             ? (plan.UsageColumns >= 2 ? 2 : 1)
             : Math.Min(plan.UsageColumns, lCards.Count);
-        stack.Children.Add(BuildResponsiveCardGrid(lCards, lCols, gap: 16.0));
+        stack.Children.Add(BuildUsageCardLayout(lCards, lCols, gap: 14.0));
 
         scroll.Content = stack;
         return scroll;
     }
 
-    private Border BuildOfficialQuotaCard(string tool, UsageProviderDto? provider, List<UsageQuotaCheckDto> checks, DateTimeOffset now)
+    private (Border Card, int Weight) BuildOfficialQuotaCard(string tool, UsageProviderDto? provider, List<UsageQuotaCheckDto> checks, DateTimeOffset now)
     {
         var brand = MonitorTask.BrandFor(tool);
         var sources = UsageFormatting.VisibleSources(provider, now);
         var chosenSrcId = _selectedQuotaSource.TryGetValue(tool, out var savedId) ? savedId : null;
         var activeSource = sources.FirstOrDefault(s => s.Id == chosenSrcId) ?? sources.FirstOrDefault();
 
+        var uiSettings = _controller.ReadUiSettings();
+        var rawQuotas = activeSource is null
+            ? []
+            : (tool == "antigravity" ? UsageFormatting.OrderAntigravityQuotas(activeSource.Quotas) : activeSource.Quotas);
+        var dualHorizons = (tool is "claude" or "antigravity") && UsageFormatting.HasDualQuotaHorizons(rawQuotas);
+        var rawHorizonPref = tool == "claude" ? uiSettings.ClaudeQuotaHorizon : uiSettings.AntigravityQuotaHorizon;
+        var horizon = UsageFormatting.NormalizeQuotaHorizon(rawHorizonPref);
+        var displayedQuotas = dualHorizons
+            ? UsageFormatting.FilterQuotasByHorizon(rawQuotas, horizon)
+            : rawQuotas;
+
+        var cardDock = new DockPanel { LastChildFill = true };
+
+        // Bottom subtle footer anchors equal-height cards cleanly across the row
+        var footerPanel = new StackPanel();
+        footerPanel.Children.Add(new Border
+        {
+            Height = 1,
+            Background = UiKit.GlassSubtleRimBrush,
+            Opacity = 0.55,
+            Margin = new Thickness(0, 10, 0, 8)
+        });
+        var footerDock = new DockPanel();
+        var todayTok = provider?.TodayTokens;
+        var footerLeftText = todayTok is > 0
+            ? $"今日记录 {UsageFormatting.CompactTokens(todayTok)} Token"
+            : (activeSource is not null ? $"来源 · {activeSource.Name}" : "等待同步额度");
+        var footerRightText = activeSource is not null && todayTok is > 0
+            ? activeSource.Name
+            : (dualHorizons ? (horizon == "weekly" ? "周窗口" : "5h 窗口") : "实时读数");
+        var footerRight = UiKit.Body(footerRightText, 11.2, UiKit.MutedBrush);
+        footerRight.TextWrapping = TextWrapping.NoWrap;
+        footerRight.TextTrimming = TextTrimming.CharacterEllipsis;
+        DockPanel.SetDock(footerRight, Dock.Right);
+        footerDock.Children.Add(footerRight);
+        var footerLeft = UiKit.Body(footerLeftText, 11.2, UiKit.MutedBrush);
+        footerLeft.TextWrapping = TextWrapping.NoWrap;
+        footerLeft.TextTrimming = TextTrimming.CharacterEllipsis;
+        footerDock.Children.Add(footerLeft);
+        footerPanel.Children.Add(footerDock);
+        DockPanel.SetDock(footerPanel, Dock.Bottom);
+        cardDock.Children.Add(footerPanel);
+
         var col = new StackPanel();
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+
+        // Unified Header Row: [Icon + Brand] ...... [5 小时 | 周额度] [?]
+        var head = new Grid { Margin = new Thickness(0, 0, 0, 12), MinHeight = 28 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        brandRow.Children.Add(UiKit.BrandImage(tool, 22));
-        var bName = UiKit.Heading(brand, 17);
-        bName.Margin = new Thickness(9, 0, 0, 0);
+        brandRow.Children.Add(UiKit.BrandImage(tool, 19));
+        var bName = UiKit.Heading(brand, 15);
+        bName.TextWrapping = TextWrapping.NoWrap;
+        bName.TextTrimming = TextTrimming.CharacterEllipsis;
+        bName.Margin = new Thickness(7, 0, 4, 0);
         brandRow.Children.Add(bName);
+        Grid.SetColumn(brandRow, 0);
         head.Children.Add(brandRow);
 
-        var infoBtn = UiKit.IconButton("help", $"查看 {brand} 官方额度说明", () =>
+        var headActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (dualHorizons)
+        {
+            var capturedTool = tool;
+            var seg = UiKit.SegmentedControl(
+                new[] { ("5h", "5 小时"), ("weekly", "周额度") }
+                    .Select(opt =>
+                    {
+                        var key = opt.Item1;
+                        return (opt.Item2, horizon == key, (Action)(() =>
+                        {
+                            if (horizon == key) return;
+                            var next = _controller.ReadUiSettings();
+                            if (capturedTool == "claude") next.ClaudeQuotaHorizon = key;
+                            else next.AntigravityQuotaHorizon = key;
+                            _controller.SaveUiSettings(next);
+                        }));
+                    }).ToList(),
+                equalColumns: false,
+                compact: true);
+            seg.Margin = new Thickness(0, 0, 4, 0);
+            headActions.Children.Add(seg);
+        }
+
+        var infoBtn = UiKit.IconButton("help", $"查看 {brand} 官方额度详情", () =>
         {
             var lines = new List<string>
             {
@@ -6841,10 +7173,7 @@ public partial class MainWindow : Window
             };
             if (activeSource is not null)
             {
-                var orderedAll = tool == "antigravity"
-                    ? UsageFormatting.OrderAntigravityQuotas(activeSource.Quotas)
-                    : activeSource.Quotas;
-                foreach (var q in orderedAll)
+                foreach (var q in rawQuotas)
                 {
                     var paceInfo = UsageFormatting.ComputeQuotaPace(q, now);
                     var paceLine = paceInfo is not null
@@ -6861,48 +7190,14 @@ public partial class MainWindow : Window
                 lines.Add($"额度读取{src}：{UsageFormatting.QuotaCheckText(c.EffectiveState)}");
             }
             Dialogs.ShowMessage(this, $"{brand} 官方额度", string.Join("\n\n", lines));
-        });
-        infoBtn.Width = 28;
-        infoBtn.Height = 28;
-        DockPanel.SetDock(infoBtn, Dock.Right);
-        infoBtn.HorizontalAlignment = HorizontalAlignment.Right;
-        head.Children.Add(infoBtn);
+        }, boxSize: 26, iconSize: 14.5);
+        headActions.Children.Add(infoBtn);
+        Grid.SetColumn(headActions, 1);
+        head.Children.Add(headActions);
         col.Children.Add(head);
 
         if (activeSource is not null)
         {
-            var allQuotas = tool == "antigravity"
-                ? UsageFormatting.OrderAntigravityQuotas(activeSource.Quotas)
-                : activeSource.Quotas;
-            var dualHorizons = tool == "antigravity" && UsageFormatting.HasDualQuotaHorizons(allQuotas);
-            var horizon = UsageFormatting.NormalizeQuotaHorizon(_controller.ReadUiSettings().AntigravityQuotaHorizon);
-            var displayedQuotas = dualHorizons
-                ? UsageFormatting.FilterQuotasByHorizon(allQuotas, horizon)
-                : allQuotas;
-
-            Border? BuildHorizonToggle()
-            {
-                if (!dualHorizons) return null;
-                var ctrl = UiKit.SegmentedControl(
-                    new[] { ("5h", "5 小时"), ("weekly", "周额度") }
-                        .Select(opt =>
-                        {
-                            var key = opt.Item1;
-                            return (opt.Item2, horizon == key, (Action)(() =>
-                            {
-                                if (horizon == key) return;
-                                var next = _controller.ReadUiSettings();
-                                next.AntigravityQuotaHorizon = key;
-                                _controller.SaveUiSettings(next);
-                                RenderAll(false);
-                            }));
-                        }).ToList(),
-                    equalColumns: false,
-                    compact: true);
-                ctrl.HorizontalAlignment = HorizontalAlignment.Right;
-                return ctrl;
-            }
-
             if (sources.Count > 1)
             {
                 var picker = UiKit.StyledComboBox();
@@ -6920,107 +7215,100 @@ public partial class MainWindow : Window
                         RenderAll(false);
                     }
                 };
-                if (BuildHorizonToggle() is { } seg)
-                {
-                    var topBar = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-                    topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    picker.Margin = new Thickness(0, 0, 10, 0);
-                    Grid.SetColumn(picker, 0);
-                    topBar.Children.Add(picker);
-                    seg.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(seg, 1);
-                    topBar.Children.Add(seg);
-                    col.Children.Add(topBar);
-                }
-                else
-                {
-                    picker.Margin = new Thickness(0, 0, 0, 12);
-                    col.Children.Add(picker);
-                }
+                picker.Margin = new Thickness(0, 0, 0, 12);
+                col.Children.Add(picker);
             }
-            else if (BuildHorizonToggle() is { } seg)
-            {
-                var topBar = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-                topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var srcLabel = new TextBlock
+            for (var idx = 0; idx < displayedQuotas.Count; idx++)
+            {
+                var q = displayedQuotas[idx];
+                var isLast = idx == displayedQuotas.Count - 1;
+                var qRow = new StackPanel { Margin = new Thickness(0, 0, 0, isLast ? 2 : 14) };
+
+                // Line 1: [Clean Scope Title] ...... [剩余 75% (Bold Tabular Hero)]
+                var l1 = new Grid();
+                l1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                l1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var rowTitle = new TextBlock
                 {
-                    Text = $"来源 · {activeSource.Name}",
+                    Text = UsageFormatting.QuotaRowTitle(q, dualHorizons),
                     FontFamily = UiKit.AppFont,
-                    FontSize = 12,
-                    Foreground = UiKit.MutedBrush,
-                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 13,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = UiKit.TextBrush,
+                    VerticalAlignment = VerticalAlignment.Bottom,
                     TextWrapping = TextWrapping.NoWrap,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(0, 0, 10, 0)
+                    Margin = new Thickness(0, 0, 8, 0)
                 };
-                Grid.SetColumn(srcLabel, 0);
-                topBar.Children.Add(srcLabel);
+                Grid.SetColumn(rowTitle, 0);
+                l1.Children.Add(rowTitle);
 
-                seg.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(seg, 1);
-                topBar.Children.Add(seg);
-                col.Children.Add(topBar);
-            }
-            else
-            {
-                var srcLabel = UiKit.Body($"来源 · {activeSource.Name}", 12, UiKit.MutedBrush);
-                srcLabel.Margin = new Thickness(0, 0, 0, 12);
-                col.Children.Add(srcLabel);
-            }
-
-            foreach (var q in displayedQuotas)
-            {
-                var qRow = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-                var l1 = new DockPanel();
-                l1.Children.Add(UiKit.Body(UsageFormatting.QuotaDisplayTitle(q), 12.5));
                 var remVal = Math.Clamp(q.Remaining ?? 0.0, 0.0, 100.0);
                 var isCritical = remVal <= 5.0;
                 var isLow = remVal <= 15.0;
+                var numColor = q.Stale
+                    ? UiKit.MutedBrush
+                    : (isCritical ? UiKit.ErrCoralBrush : isLow ? UiKit.GateAmberBrush : UiKit.TextBrush);
+
                 var remTxt = new TextBlock
                 {
                     FontFamily = UiKit.AppFont,
-                    FontSize = 12.5,
-                    Foreground = q.Stale ? UiKit.MutedBrush : (isCritical ? UiKit.ErrCoralBrush : isLow ? UiKit.GateAmberBrush : UiKit.TextBrush)
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    HorizontalAlignment = HorizontalAlignment.Right
                 };
-                remTxt.Inlines.Add(new System.Windows.Documents.Run(q.Stale ? "上次剩余 " : "剩余 ")
+                remTxt.Inlines.Add(new System.Windows.Documents.Run(q.Stale ? "上次 " : "剩余 ")
                 {
                     Foreground = UiKit.MutedBrush,
-                    FontSize = 11.8
+                    FontSize = 11.2
                 });
                 remTxt.Inlines.Add(new System.Windows.Documents.Run(UsageFormatting.Percentage(q.Remaining))
                 {
                     FontFamily = UiKit.MonoFont,
-                    FontWeight = FontWeights.SemiBold
+                    FontSize = 15.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = numColor
                 });
-                DockPanel.SetDock(remTxt, Dock.Right);
-                remTxt.HorizontalAlignment = HorizontalAlignment.Right;
+                Grid.SetColumn(remTxt, 1);
                 l1.Children.Add(remTxt);
                 qRow.Children.Add(l1);
 
                 var pace = UsageFormatting.ComputeQuotaPace(q, now);
-
-                // 24-Segment Precision Instrument Bar + Linear-Time Benchmark Pace Needle
                 var activeBarBrush = isCritical ? UiKit.ErrCoralBrush : isLow ? UiKit.GateAmberBrush : UiKit.ToolAccentBrush(tool);
-                var segMeter = UiKit.SegmentedQuotaBar(
+                var meter = UiKit.SmoothQuotaBar(
                     remVal,
                     activeBarBrush,
-                    height: 7.5,
+                    height: 6.5,
                     idealTickPercent: pace is not null && pace.IdealRemainingPercent >= 0 ? pace.IdealRemainingPercent : null,
                     tickWarning: pace?.IsWarning == true,
-                    stale: q.Stale,
-                    segments: 24);
-                segMeter.Margin = new Thickness(0, 5.5, 0, 5.5);
-                segMeter.ToolTip = pace is not null
+                    stale: q.Stale);
+                meter.Margin = new Thickness(0, 6.5, 0, 5.5);
+                meter.ToolTip = pace is not null
                     ? (pace.IdealRemainingPercent >= 0
-                        ? $"剩余 {UsageFormatting.Percentage(q.Remaining)} · 线性时间基准剩余 {UsageFormatting.Percentage(pace.IdealRemainingPercent)} ({pace.Label})"
-                        : $"剩余 {UsageFormatting.Percentage(q.Remaining)} · {pace.Label}")
-                    : null;
-                qRow.Children.Add(segMeter);
+                        ? $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）· 线性基准剩余 {UsageFormatting.Percentage(pace.IdealRemainingPercent)}（{pace.Label}）"
+                        : $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）· {pace.Label}")
+                    : $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）";
+                qRow.Children.Add(meter);
 
-                var subDock = new DockPanel();
+                // Line 2: [Reset Time Only] ...... [Pace Status]
+                var subGrid = new Grid();
+                subGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                subGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var resetTxt = new TextBlock
+                {
+                    Text = UsageFormatting.ResetText(q, now),
+                    FontFamily = UiKit.AppFont,
+                    FontSize = 11.5,
+                    Foreground = UiKit.MutedBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextWrapping = TextWrapping.NoWrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                Grid.SetColumn(resetTxt, 0);
+                subGrid.Children.Add(resetTxt);
+
                 if (!string.IsNullOrEmpty(pace?.Label))
                 {
                     var paceColor = pace.State == "exhausted"
@@ -7034,18 +7322,16 @@ public partial class MainWindow : Window
                     {
                         Text = pace.Label,
                         FontFamily = UiKit.AppFont,
-                        FontSize = 11.5,
-                        FontWeight = pace.IsWarning ? FontWeights.SemiBold : FontWeights.Normal,
+                        FontSize = 11.4,
+                        FontWeight = pace.IsWarning || pace.State == "exhausted" ? FontWeights.SemiBold : FontWeights.Normal,
                         Foreground = paceColor,
                         VerticalAlignment = VerticalAlignment.Center,
                         Margin = new Thickness(8, 0, 0, 0)
                     };
-                    DockPanel.SetDock(paceTxt, Dock.Right);
-                    paceTxt.HorizontalAlignment = HorizontalAlignment.Right;
-                    subDock.Children.Add(paceTxt);
+                    Grid.SetColumn(paceTxt, 1);
+                    subGrid.Children.Add(paceTxt);
                 }
-                subDock.Children.Add(UiKit.Body($"已用 {UsageFormatting.Percentage(q.Used)} · {UsageFormatting.ResetText(q, now)}", 11.5, UiKit.MutedBrush));
-                qRow.Children.Add(subDock);
+                qRow.Children.Add(subGrid);
                 col.Children.Add(qRow);
             }
         }
@@ -7055,14 +7341,18 @@ public partial class MainWindow : Window
             var note = chk is not null
                 ? (string.IsNullOrWhiteSpace(chk.SourceName) ? "" : $"来源 · {chk.SourceName}\n") + UsageFormatting.QuotaCheckText(chk.EffectiveState)
                 : tool == "claude"
-                ? "暂未收到官方额度读数 · 在电脑端登录 Claude Code 或开启状态栏同步后显示"
+                ? "暂未收到官方额度读数 · 在电脑端登录 Claude Code 后自动同步"
                 : tool == "antigravity"
                 ? "暂未收到官方额度读数 · 打开电脑端 Antigravity 后自动同步"
                 : "等待电脑提供官方额度";
-            col.Children.Add(UiKit.Body(note, 13, UiKit.MutedBrush));
+            var noteBlock = UiKit.Body(note, 12.5, UiKit.MutedBrush);
+            noteBlock.Margin = new Thickness(0, 6, 0, 6);
+            col.Children.Add(noteBlock);
         }
 
-        return UiKit.SpecularCard(col, new Thickness(20), UiKit.CardRadius, rail: UiKit.ToolAccentBrush(tool), activeGlow: false);
+        cardDock.Children.Add(col);
+        var cardBorder = UiKit.SpecularCard(cardDock, new Thickness(18, 16, 18, 14), UiKit.CardRadius, rail: UiKit.ToolAccentBrush(tool), activeGlow: false);
+        return (cardBorder, Math.Max(1, displayedQuotas.Count));
     }
 
     private Border BuildLocalTokenProviderCard(string tool, UsageProviderDto? provider, string? reportDay)
@@ -7100,11 +7390,11 @@ public partial class MainWindow : Window
         var col = new StackPanel();
 
         // Brand Header
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        brandRow.Children.Add(UiKit.BrandImage(tool, 22));
-        var bName = UiKit.Heading(brand, 17);
-        bName.Margin = new Thickness(9, 0, 0, 0);
+        brandRow.Children.Add(UiKit.BrandImage(tool, 20));
+        var bName = UiKit.Heading(brand, 15.5);
+        bName.Margin = new Thickness(8, 0, 0, 0);
         brandRow.Children.Add(bName);
         head.Children.Add(brandRow);
 
@@ -7113,9 +7403,7 @@ public partial class MainWindow : Window
             var helpText = "柱状图汇总所有已授权电脑采集到的本地对话记录，按北京时间（周一至周日）展示最近 90 天。\n\n" +
                            "点选任意柱状图可查看当日精确数字与模型 Token 占比；未提供模型标识的部分计入「其他模型」。";
             Dialogs.ShowMessage(this, $"{brand} 本地用量", helpText);
-        });
-        helpBtn.Width = 28;
-        helpBtn.Height = 28;
+        }, boxSize: 26, iconSize: 14.5);
         DockPanel.SetDock(helpBtn, Dock.Right);
         helpBtn.HorizontalAlignment = HorizontalAlignment.Right;
         head.Children.Add(helpBtn);
@@ -7123,15 +7411,15 @@ public partial class MainWindow : Window
 
         // Selected Day Headline
         var caption = activeDate == today ? "今日已记录" : $"{UsageCalendar.ShortDay(activeDate)} 已记录";
-        col.Children.Add(UiKit.Body(caption, 12, UiKit.MutedBrush));
+        col.Children.Add(UiKit.Body(caption, 11.8, UiKit.MutedBrush));
 
-        var numRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 14) };
+        var numRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 12) };
         var exactStr = UsageFormatting.ExactTokens(TokensOn(activeDate));
         numRow.Children.Add(new TextBlock
         {
             Text = exactStr,
             FontFamily = UiKit.MonoFont,
-            FontSize = 24,
+            FontSize = 22,
             FontWeight = FontWeights.SemiBold,
             Foreground = UiKit.TextBrush,
             VerticalAlignment = VerticalAlignment.Bottom
@@ -7140,10 +7428,10 @@ public partial class MainWindow : Window
         {
             Text = " Token",
             FontFamily = UiKit.AppFont,
-            FontSize = 12,
+            FontSize = 11.8,
             Foreground = UiKit.MutedBrush,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(5, 0, 0, 4)
+            Margin = new Thickness(5, 0, 0, 3)
         });
         col.Children.Add(numRow);
 
@@ -7297,7 +7585,7 @@ public partial class MainWindow : Window
                     top.Children.Add(pct);
                     itemCol.Children.Add(top);
 
-                    var shareBar = UiKit.SegmentedQuotaBar(s.Percent, barAccent, height: 4.5, segments: 20);
+                    var shareBar = UiKit.SmoothQuotaBar(s.Percent, barAccent, height: 5.0);
                     shareBar.Margin = new Thickness(0, 4.5, 0, 4);
                     shareBar.Opacity = Math.Max(0.55, 1.0 - idx * 0.12);
                     itemCol.Children.Add(shareBar);
@@ -7308,7 +7596,7 @@ public partial class MainWindow : Window
             }
         }
 
-        return UiKit.SpecularCard(col, new Thickness(20), UiKit.CardRadius, rail: UiKit.ToolAccentBrush(tool), activeGlow: false);
+        return UiKit.SpecularCard(col, new Thickness(18, 16, 18, 16), UiKit.CardRadius, rail: UiKit.ToolAccentBrush(tool), activeGlow: false);
     }
 
     // ==================== ACCOUNT & SETTINGS PAGE ====================
