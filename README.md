@@ -83,6 +83,12 @@ python -m agent_monitor.remote_agent run --status-only
 
 只有已接入实时控制通道的请求可以回传。仅靠日志发现的桌面会话、被桌面窗口占用的会话，以及无法完整展示范围的权限请求，需在来源电脑处理。[各工具支持情况和回执说明](docs/mobile-session-controls.md)
 
+## 远程回传验证到了哪一步
+
+仓库里的集成测试会创建临时账号和配对设备，让正式电脑连接器通过本机 HTTP 连到 Monitor 服务，再核对 Codex、Claude Code 和 Antigravity 协议端收到的决定。用例覆盖首轮新任务、同会话续接、重复提交、回包丢失和设备撤权。[连接器回传测试](tests/test_remote_connector_roundtrip.py)
+
+本次修复还用 Android 15 的 Robolectric 环境从原生界面完成了四次交互。Codex 同步选择、Claude 单次批准和 Antigravity 拒绝都只向对应工具转交了一次，并显示「电脑已收到」。Codex 异步选择在取得与原轮次匹配的成功应答后显示「已采用」。这些测试使用离线工具协议替身和回环传输。实体手机的系统通知、跨公网 HTTPS 和真实工具账号的表现仍需按实际环境验证。
+
 ## 平台与安装要求
 
 Android 安装包需要 Android 8.0+。Windows 客户端使用 WPF，macOS 客户端需要 macOS 14+。Mac 用户可从源码构建，目前没有经过 Apple 公证的安装包。iPhone 用户可使用浏览器。首页说明对应当前主分支，已发布安装包的功能和版本以对应 Release 的说明为准。

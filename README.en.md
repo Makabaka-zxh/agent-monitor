@@ -37,6 +37,12 @@ Update the server, the source computer's collector and the Android client togeth
 
 The first receipt covers submission from the phone and the wait for the computer. The computer reports forwarding after writing the decision to the tool channel. An adopted or rejected receipt requires confirmation associated with that request from the tool. Check the task separately for the execution result. Older stored receipts lack the original tool response for retrospective verification. Revoking access blocks decisions that the collector has yet to claim. A decision already claimed may be in flight or executing. Requests visible only in historical logs or already resolved on the computer cannot be answered from the phone. [Supported tools and receipt semantics](docs/mobile-session-controls.md)
 
+## How the reply path was verified
+
+The connector integration tests pair temporary devices to a local Monitor server. The production collector exchanges real HTTP messages with that server, and the tests inspect the decision received by each tool protocol. Scenarios include new and resumed sessions, duplicate submissions, lost responses and revocation. [Connector round-trip tests](tests/test_remote_connector_roundtrip.py)
+
+An additional Android 15 Robolectric check exercised the native controls. A Codex choice, a Claude one-time approval and an Antigravity denial each reached the intended tool exactly once and displayed the forwarding receipt. A fourth case displayed an adopted receipt after a Codex asynchronous choice received a success response for the original turn. This check used loopback transport and offline tool protocol doubles. Physical-device notifications, public-network HTTPS and live provider accounts still require verification in the target environment.
+
 ## Platforms and releases
 
 This page describes the main branch. See each release for the features in that build. Android requires API 26+. Windows uses WPF and the macOS client requires macOS 14+. No notarized Mac binary or native iPhone client is included. OEM live-notification support varies; official Xiaomi island/rear-screen authorization is still pending. The content preview is not an OEM rendering guarantee. Earlier network tests observed startup latency and intermittent TLS/timeouts whose root cause remains open. Usage is best-effort, not a billing record.
