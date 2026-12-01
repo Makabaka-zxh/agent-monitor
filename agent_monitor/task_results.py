@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from . import collector
-from .workspace_diff import DiffSummaryModel, collect_workspace_diff
+from .workspace_diff import DiffSummaryModel
 
 MAX_RESULT_CHARS = 200_000
 MAX_RESULT_SCAN_BYTES = 4 * 1024 * 1024
@@ -559,13 +559,6 @@ class LocalResults:
         final = dict(final, files=[], _paths={}, _antigravity_id=wanted, diff=None)
         roots = resolve_antigravity_deliverable_roots(wanted, base=self.antigravity_home)
         if roots is not None:
-            workspace_dir = roots[1]
-            if workspace_dir is not None:
-                final["diff"] = collect_workspace_diff(
-                    workspace_dir,
-                    started_at=final.get("started_at", ""),
-                    completed_at=final.get("completed_at", ""),
-                )
             for path, lo, hi in _antigravity_candidates(final, *roots):
                 try:
                     content = _read_verified_bytes(path, min_mtime=lo, max_mtime=hi)
@@ -590,13 +583,7 @@ class LocalResults:
             with self.lock:
                 cached = self.cache.get(source_id)
                 if cached and cached[0] == fingerprint:
-                    hit = dict(cached[1])
-                    hit["diff"] = collect_workspace_diff(
-                        session.cwd,
-                        started_at=hit.get("started_at", ""),
-                        completed_at=hit.get("completed_at", ""),
-                    )
-                    return hit
+                    return dict(cached[1], diff=None)
             final = read_extended_final(session.path, session.tool)
             if not final:
                 # A new turn's large tool payload may push the previous final
@@ -610,24 +597,14 @@ class LocalResults:
                         and cached[1]["_session"] == session):
                     with self.lock:
                         self.cache[source_id] = (fingerprint, cached[1])
-                    hit = dict(cached[1])
-                    hit["diff"] = collect_workspace_diff(
-                        session.cwd,
-                        started_at=hit.get("started_at", ""),
-                        completed_at=hit.get("completed_at", ""),
-                    )
-                    return hit
+                    return dict(cached[1], diff=None)
                 return None
             final = dict(
                 final,
                 files=[],
                 _session=session,
                 _paths={},
-                diff=collect_workspace_diff(
-                    session.cwd,
-                    started_at=final.get("started_at", ""),
-                    completed_at=final.get("completed_at", ""),
-                ),
+                diff=None,
             )
             for path in referenced_paths(final["text"], session.cwd):
                 try:
@@ -797,24 +774,8 @@ class TaskResults:
     def result(self, task_id: str):
         final, local = self._final(task_id)
         if not final:
-            live_diff = None
-            if local:
-                _, source, _ = self._task(task_id)
-                if source.startswith("antigravity:"):
-                    from .antigravity import resolve_antigravity_deliverable_roots
-
-                    roots = resolve_antigravity_deliverable_roots(
-                        source.removeprefix("antigravity:"),
-                        base=self.local.antigravity_home,
-                    )
-                    if roots is not None and roots[1] is not None:
-                        live_diff = collect_workspace_diff(roots[1])
-                else:
-                    session = self.local.resolve(source)
-                    if session is not None and session.cwd is not None:
-                        live_diff = collect_workspace_diff(session.cwd)
             return {"task_id": task_id, "available": False, "text": "", "result_id": "", "completed_at": "",
-                    "truncated": False, "files": [], "diff": live_diff, "txt_size": 0, "txt_sha256": "",
+                    "truncated": False, "files": [], "diff": None, "txt_size": 0, "txt_sha256": "",
                     "capability": "local" if local else "remote",
                     "reason": "还没有可读取的最终结果" if local else "等待电脑同步最终结果；旧版连接器需要更新"}
         encoded = final["text"].encode("utf-8")
@@ -823,7 +784,7 @@ class TaskResults:
             with self.store.lock, self.store.db:
                 self.store.db.execute("UPDATE final_files SET wanted=1 WHERE device_id=? AND source_id=? AND ready=0", (device, source))
         return {"task_id": task_id, "available": True, **{key: final[key] for key in ("text", "result_id", "completed_at", "truncated", "files")},
-                "diff": final.get("diff"), "txt_size": len(encoded), "txt_sha256": sha256(encoded),
+                "diff": None, "txt_size": len(encoded), "txt_sha256": sha256(encoded),
                 "capability": "local" if local else "remote", "reason": ""}
 
     def text(self, task_id: str, result_id: str):
@@ -862,20 +823,13 @@ class TaskResults:
         if sum(file.size for file in payload.files) > MAX_CACHE_BYTES // 2:
             raise HTTPException(413, "配套文件总量过大")
         existing = self.store.db.execute("SELECT result_id,payload FROM final_results WHERE device_id=? AND source_id=?", (device, source)).fetchone()
-        value = payload.model_dump(exclude={"source_id", "tool"})
-        if value.get("diff") is None:
-            value.pop("diff", None)
+        # Older connectors may send a whole-workspace diff with no task ownership.
+        value = payload.model_dump(exclude={"source_id", "tool", "diff"})
         if existing and existing["result_id"] == payload.result_id:
             prev = json.loads(existing["payload"])
-            prev_core = {k: v for k, v in prev.items() if k != "diff"}
-            next_core = {k: v for k, v in value.items() if k != "diff"}
-            if prev_core != next_core:
+            prev.pop("diff", None)
+            if prev != value:
                 raise HTTPException(409, "结果版本不一致")
-            if prev.get("diff") != value.get("diff") and "diff" in value:
-                self.store.db.execute(
-                    "UPDATE final_results SET payload=?,updated=? WHERE device_id=? AND source_id=?",
-                    (json.dumps(value, ensure_ascii=False), time.time(), device, source),
-                )
         else:
             if existing and json.loads(existing["payload"])["completed_at"] > payload.completed_at:
                 raise HTTPException(409, "已有更新的最终结果")

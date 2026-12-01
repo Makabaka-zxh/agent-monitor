@@ -943,6 +943,7 @@ class _Transport:
         if self.over_limit.is_set(): raise ExecutionIssue("protocol", "uncertain")
 
     def send_bytes(self, data, *, close=False):
+        self.check()
         result = queue.Queue(maxsize=1)
         def write():
             try:
@@ -1440,7 +1441,7 @@ class LocalReplyExecutor:
             return self._codex_turn(transport, target, run, turn_id, pending, environments, local_approval_environment, questions)
 
     def _codex_turn(self, transport, target, run, turn_id, pending, environments, local_approval_environment, questions):
-        seen, previews, forwarded_wires = {}, {}, {}
+        seen, previews = {}, {}
         failure_code = ""
         stopped_by_phone = False
         while True:
@@ -1457,13 +1458,9 @@ class LocalReplyExecutor:
                 item_id = control_params.get("itemId")
                 preview = previews.get(item_id) if isinstance(item_id, str) else None
                 stopped_by_phone = self._interactive(transport, target, run, turn_id, message, pending, seen,
-                    file_preview=preview, codex_local_command=local_command, forwarded_wires=forwarded_wires) or stopped_by_phone
+                    file_preview=preview, codex_local_command=local_command) or stopped_by_phone
                 continue
             mp = message.get("params", {})
-            if message.get("method") == "serverRequest/resolved" and mp.get("threadId") == target.session_id:
-                resolved_req = forwarded_wires.pop(mp.get("requestId"), None)
-                if resolved_req and getattr(self.interaction_handler, "supports_adoption_upgrade", False):
-                    self._resolve_control_by_id(resolved_req[0], resolved_req[1], "acknowledged", outcome="adopted")
             if message.get("method") == "item/started" and mp.get("threadId") == target.session_id and mp.get("turnId") == turn_id:
                 item = mp.get("item", {})
                 if item.get("type") == "fileChange" and isinstance(item.get("id"), str):
@@ -1530,28 +1527,18 @@ class LocalReplyExecutor:
         value = target.cwd.stat()
         if (value.st_dev, value.st_ino) != target.directory_identity: raise ExecutionIssue("changed")
 
-    def _resolve_control_by_id(self, request_id, revision, state, *, outcome=""):
+    def _resolve_control(self, request, state):
         callback = getattr(self.interaction_handler, "resolve", None)
         if callback:
             try:
-                if outcome:
-                    try:
-                        callback(request_id, revision, state, outcome=outcome)
-                        return
-                    except TypeError:
-                        pass
-                callback(request_id, revision, state)
+                callback(request.public["id"], request.public["revision"], state)
             except Exception: pass  # A lost acknowledgement must not replay an action.
 
-    def _resolve_control(self, request, state, *, outcome=""):
-        self._resolve_control_by_id(request.public["id"], request.public["revision"], state, outcome=outcome)
-
     def _interactive(self, transport, target, run, turn_id, message, pending, seen, *, file_preview=None,
-                     codex_local_command=False, prompt_rpc_id=None, forwarded_wires=None):
+                     codex_local_command=False, prompt_rpc_id=None):
         request = None
         canceled = threading.Event()
         acknowledged = False
-        desktop_handled = False
         try:
             request = normalize_request(target.tool, message, command_id=run.command_id,
                 source_id=target.source_id, session_id=target.session_id, turn_id=turn_id, file_preview=file_preview,
@@ -1588,7 +1575,7 @@ class LocalReplyExecutor:
                              (target.tool == "antigravity" and prompt_rpc_id is not None
                               and incoming.get("id") == prompt_rpc_id and "method" not in incoming))
                     if resolved:
-                        desktop_handled = True
+                        # The provider closed the request without identifying a decision.
                         return
                     if len(pending) >= 64: raise ExecutionIssue("protocol", "uncertain")
                     pending.append(incoming)
@@ -1607,16 +1594,14 @@ class LocalReplyExecutor:
                 is_deny = decision.get("decision") == "deny"
                 # Writing the original channel proves forwarding, not provider
                 # acceptance and certainly not successful tool execution.
-                self._resolve_control(request, "forwarded", outcome="rejected" if is_deny else "")
-                if not is_deny and forwarded_wires is not None:
-                    forwarded_wires[request.wire_id] = (request.public["id"], request.public["revision"])
+                self._resolve_control(request, "forwarded")
                 return ((target.tool == "codex" and response.get("result", {}).get("decision") == "cancel") or
                         (target.tool == "antigravity" and is_deny))
         finally:
             pending.extend(queued)
             canceled.set()
             if not acknowledged:
-                self._resolve_control(request, "cancelled", outcome="handled_on_desktop" if desktop_handled else "")
+                self._resolve_control(request, "cancelled")
 
     def _antigravity(self, transport, target, prompt, run, settings=None, *, staged_paths=None):
         is_new = bool(getattr(target, "is_new", False))

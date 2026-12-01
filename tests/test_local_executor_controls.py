@@ -135,13 +135,15 @@ class InteractiveChild(Child):
 
 class Handler:
     def __init__(self, decision='allow_once', callback=None):
-        self.requests, self.resolved = [], []
+        self.requests, self.resolved, self.outcomes = [], [], []
         self.decision, self.callback = decision, callback
     def __call__(self, request, cancelled):
         self.requests.append(request)
         if self.callback: self.callback()
         return {'decision': self.decision}
-    def resolve(self, request_id, revision, state): self.resolved.append(state)
+    def resolve(self, request_id, revision, state, *, outcome=""):
+        self.resolved.append(state)
+        self.outcomes.append(outcome)
 
 
 def options(target, tool, children, scenario):
@@ -336,7 +338,7 @@ def test_resolution_queued_before_start_response_prevents_late_approval(target):
     handler = Handler()
     events, children = execute(target, scenario='early-cancel', handler=handler)
     assert events[-1]['state'] == 'succeeded'
-    assert handler.resolved == ['cancelled']
+    assert handler.resolved == ['cancelled'] and handler.outcomes == ['']
     assert not any(r.get('id') == 'server-1' for r in children[0].requests)
 
 

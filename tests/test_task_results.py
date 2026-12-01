@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import time
 import zipfile
 
@@ -320,6 +321,32 @@ def test_filesystem_io_does_not_hold_store_lock_and_revoke_during_read_wins(hub,
     assert response.status_code == 401 and "完成了" not in response.text
 
 
+def test_results_do_not_inspect_a_shared_worktree(logs, hub, monkeypatch):
+    root = logs["root"]
+    sibling = logs["path"].with_name("sibling.jsonl")
+    sibling.write_text(json.dumps(row("session_meta", {"id": "sibling", "cwd": str(root)})) + "\n")
+    tracked = root / "unrelated.txt"
+    tracked.write_text("another session's commit")
+    for args in (["init", "-q"], ["add", tracked.name],
+                 ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                  "commit", "-qm", "another session's commit"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    def unexpected_git(*args, **kwargs):
+        pytest.fail("a task result must not read an unattributed Git diff")
+
+    monkeypatch.setattr("agent_monitor.workspace_diff._run_git", unexpected_git)
+    for cached in (False, True):
+        if cached:
+            tracked.write_text("another session's pending change")
+            (root / "untracked-draft.txt").write_text("an unrelated draft")
+        view = hub["native"].get("/api/native/tasks/result", params={"task_id": hub["task_id"]},
+                                 headers=hub["auth"]).json()
+        assert view["text"] == logs["text"]
+        assert view["diff"] is None
+        assert [file["name"] for file in view["files"]] == ["deliverable.txt"]
+
+
 def register_remote(hub, source="codex:remote-session"):
     store = hub["store"]
     paired = store.register(store.create_pairing()["code"], "Remote synthetic", "Linux")
@@ -352,6 +379,30 @@ def test_remote_final_and_files_upload_without_paths_then_download(hub):
     download = hub["native"].get("/api/native/tasks/result/file", headers=hub["auth"], params={"task_id": task_id, "result_id": payload["result_id"], "file_id": "f" * 64})
     assert download.status_code == 200 and download.content == content
     assert hub["native"].post("/api/agent/results", headers=auth, json=payload).json()["needed_files"] == []
+
+
+def test_legacy_workspace_diff_is_ignored_on_upload_replay_and_read(hub):
+    remote, auth = register_remote(hub)
+    client, store = hub["native"], hub["store"]
+    source = "codex:remote-session"
+    payload = upload_payload(source=source)
+    diff = {"source": "last_commit", "commit_title": "unrelated private draft",
+            "total_files": 1, "additions": 0, "deletions": 0, "files": []}
+    old_upload = {**payload, "diff": diff}
+    assert client.post("/api/agent/results", headers=auth, json=old_upload).status_code == 200
+    params = (remote["device_id"], source)
+    with store.lock, store.db:
+        stored = json.loads(store.db.execute(
+            "SELECT payload FROM final_results WHERE device_id=? AND source_id=?", params).fetchone()[0])
+        assert "diff" not in stored
+        # Existing databases may still contain a diff written by an older hub.
+        store.db.execute("UPDATE final_results SET payload=? WHERE device_id=? AND source_id=?",
+                         (json.dumps({**stored, "diff": diff}), *params))
+    for replay in (old_upload, payload):
+        assert client.post("/api/agent/results", headers=auth, json=replay).status_code == 200
+        view = client.get("/api/native/tasks/result", params={"task_id": ":".join(params)}, headers=hub["auth"])
+        assert view.status_code == 200 and view.json()["diff"] is None
+        assert view.json()["text"] == payload["text"] and "unrelated private draft" not in view.text
 
 
 def test_new_remote_result_marker_hides_previous_text_and_files_until_upload(hub):
@@ -521,7 +572,7 @@ def test_unupgraded_remote_does_not_offer_fake_downloads(hub):
     assert response.status_code == 200 and not response.json()["available"] and response.json()["files"] == []
 
 
-def test_connector_uploads_once_and_resumes_large_files_without_arbitrary_paths(hub, logs):
+def test_connector_uploads_once_and_resumes_large_files_without_arbitrary_paths(hub, logs, monkeypatch):
     from agent_monitor.remote_agent import AgentConfig, ResultSync
     remote, _ = register_remote(hub, logs["source_id"])
     content = b"safe-generated-data" * ((CHUNK_BYTES * 5) // 19 + 1)
@@ -539,6 +590,10 @@ def test_connector_uploads_once_and_resumes_large_files_without_arbitrary_paths(
                 if path == "/api/agent/results":
                     return hub["service"].upload(remote["device_id"], FinalUpload.model_validate(payload))
                 return hub["service"].upload_chunk(remote["device_id"], FileChunk.model_validate(payload))
+    read_result = logs["local"].read
+    def legacy_result(source_id):
+        return {**read_result(source_id), "diff": {"commit_title": "unrelated private draft"}}
+    monkeypatch.setattr(logs["local"], "read", legacy_result)
     sync = ResultSync(logs["local"])
     config = AgentConfig(ORIGIN, remote["device_id"], remote["token"], sync_output=True)
     snapshot = {"tasks": [task]}
@@ -551,7 +606,7 @@ def test_connector_uploads_once_and_resumes_large_files_without_arbitrary_paths(
     sync.sync(Client(), config, snapshot)
     assert len(sent) == count + 1 and sent[-1][0] == "/api/agent/results/status"
     for _, payload in sent:
-        assert not any(key in payload for key in ("path", "cwd", "_paths", "_session"))
+        assert not any(key in payload for key in ("path", "cwd", "_paths", "_session", "diff"))
     viewed = hub["service"].result(remote["device_id"] + ":" + task["id"])
     assert viewed["files"][0]["ready"] and viewed["files"][0]["sha256"] == sha256(content)
 

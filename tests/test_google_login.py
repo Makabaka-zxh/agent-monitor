@@ -52,6 +52,8 @@ def hub(tmp_path):
 
 
 def begin(client, mode="login", headers=None, **fields):
+    if mode == "link":
+        fields.setdefault("password", ACCOUNT["password"])
     response = client.post("/api/auth/google/start", json={"mode": mode, **fields},
                            headers=headers or {"Origin": ORIGIN})
     assert response.status_code == 200, response.text
@@ -117,6 +119,16 @@ def test_start_link_requires_session_csrf_and_same_origin(hub):
     assert client.post("/api/auth/google/start", json={"mode": "link"}, headers=csrf).status_code == 401
 
 
+def test_owner_must_reconfirm_monitor_password_before_creating_link_flow(hub):
+    app, client, csrf, _ = hub
+    for fields in ({}, {"password": "incorrect-password"}):
+        response = client.post("/api/auth/google/start", json={"mode": "link", **fields}, headers=csrf)
+        assert response.status_code == 403
+        assert google.FLOW_COOKIE not in response.cookies
+    assert not app.state.store.db.execute("SELECT 1 FROM google_identity").fetchone()
+    assert client.get("/api/me").status_code == 200
+
+
 def test_flow_cookie_pkce_and_provider_url_do_not_expose_secrets(hub, monkeypatch):
     app, client, csrf, _ = hub
     exchange, _ = provider(monkeypatch)
@@ -134,6 +146,8 @@ def test_flow_cookie_pkce_and_provider_url_do_not_expose_secrets(hub, monkeypatc
     assert cookie["path"] == "/api/auth/google"
     # A cross-site top-level callback omits the Strict App cookie in browsers.
     # The already-authorized flow must carry the still-live server session.
+    original_cookie = client.cookies.get(google.APP_COOKIE)
+    original_session = app.state.store.session(original_cookie)
     flow_secret = client.cookies.get(google.FLOW_COOKIE)
     client.cookies.clear()
     client.cookies.set(google.FLOW_COOKIE, flow_secret, path="/api/auth/google")
@@ -145,11 +159,10 @@ def test_flow_cookie_pkce_and_provider_url_do_not_expose_secrets(hub, monkeypatc
     expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     assert expected == query["code_challenge"]
     assert app.state.store.db.execute("SELECT subject FROM google_identity").fetchone()[0] == IDENTITY["sub"]
-    app_cookie = SimpleCookie()
-    for header in result.headers.get_list("set-cookie"):
-        app_cookie.load(header)
-    assert app_cookie[google.APP_COOKIE]["samesite"].lower() == "strict"
-    assert app_cookie[google.APP_COOKIE]["httponly"] and app_cookie[google.APP_COOKIE]["secure"]
+    assert google.APP_COOKIE not in result.cookies
+    assert app.state.store.session(original_cookie)["expires_at"] == original_session["expires_at"]
+    assert app.state.store.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+    assert ACCOUNT["password"] not in response.text
     assert result.headers["location"] == "/#/account"
     assert result.headers["cache-control"] == "no-store"
     assert result.headers["referrer-policy"] == "no-referrer"

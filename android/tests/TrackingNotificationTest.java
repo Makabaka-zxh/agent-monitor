@@ -1164,44 +1164,71 @@ public final class TrackingNotificationTest {
         Notification unlocked = service.notifications.lastNotification;
         check("等待批准".equals(TrackingService.trackingMessage), "pending_approval transitions running session to waiting display");
         check(!unlocked.requestPromotedOngoing && unlocked.shortCriticalText == null, "waiting on approval removes promoted running claim");
-        check(unlocked.actions != null && unlocked.actions.length == 3, "unlocked pending_approval adds approve, deny, and stop actions");
-        check("批准本次".contentEquals(unlocked.actions[0].title), "first action is allow_once");
-        check("拒绝".contentEquals(unlocked.actions[1].title), "second action is deny");
-        check("停止跟踪".contentEquals(unlocked.actions[2].title), "third action retains stop");
+        check(unlocked.actions != null && unlocked.actions.length == 3, "pending approval offers review, deny, and stop");
+        PendingIntent reviewAction = unlocked.actions[0].actionIntent;
+        check("查看并确认".contentEquals(unlocked.actions[0].title) && "activity".equals(reviewAction.kind)
+                && reviewAction.intent.component == MainActivity.class && (reviewAction.flags & PendingIntent.FLAG_IMMUTABLE) != 0,
+                "review opens the activity with an immutable intent");
+        check("拒绝".contentEquals(unlocked.actions[1].title) && "停止跟踪".contentEquals(unlocked.actions[2].title),
+                "deny and stop remain available");
         check(unlocked.bigText != null && unlocked.bigText.toString().contains("待批：允许运行 pytest 测试套件"),
-                "unlocked private expanded view includes approval summary");
+                "unlocked private view includes only the approval summary");
         publicSummary(unlocked.publicVersion, "Codex", "public version never leaks approval title or actions");
 
-        // Lockscreen redaction must strip all actions including quick-approve!
+        Intent oldAllow = new Intent(unlocked.actions[1].actionIntent.intent).putExtra("decision", "allow_once");
+        new ApprovalActionReceiver().onReceive(service, oldAllow);
+        handler(service).runPosted();
+        check(NativeApprovalSender.submissions.isEmpty(), "old approve broadcasts cannot submit decisions while unlocked");
+        check(reviewAction.intent.getStringExtra("decision") == null && !reviewAction.intent.getDataString().contains("quick-approval-task"),
+                "review intent carries no decision or task contents");
+        TrackingService.ApprovalReview review = TrackingService.ApprovalReview.from(reviewAction.intent);
+        check(review != null && "quick-approval-task".equals(review.taskId), "activity resolves the original tracked task");
+        org.json.JSONObject request = new org.json.JSONObject().put("id", review.requestId).put("revision", review.revision)
+                .put("turn_id", "turn-1").put("provider", "codex").put("kind", "approval").put("state", "pending")
+                .put("title", "Request").put("detail", "").put("operation", "Synthetic operation in this workspace").put("expires_at", 2000L);
+        org.json.JSONObject capabilities = new org.json.JSONObject().put("approvals", true);
+        check(review.matches(review.taskId, request, capabilities, 1000), "matching live request may be reviewed");
+        check(!review.matches("other-task", request, capabilities, 1000) && !review.matches(review.taskId, null, capabilities, 1000)
+                && !review.matches(review.taskId, request, capabilities, 2000), "wrong task, missing and expired request are refused");
+        check(!review.matches(review.taskId, request.put("revision", "other"), capabilities, 1000), "revision must match");
+        check(!review.matches(review.taskId, request.put("revision", review.revision).put("state", "cancelled"), capabilities, 1000),
+                "resolved requests cannot be approved");
+        check(!review.matches(review.taskId, request.put("state", "pending").put("operation", ""), capabilities, 1000),
+                "an approval without its operation cannot open a confirm sheet");
+
         screenEvent(service, Intent.ACTION_SCREEN_OFF);
         Notification locked = service.notifications.lastNotification;
-        check(locked.actions == null || locked.actions.length == 0, "locked screen exposes zero approval or stop actions");
-        // Broadcast while locked must be rejected fail-closed!
-        new ApprovalActionReceiver().onReceive(service, unlocked.actions[0].actionIntent.intent);
+        check(locked.actions == null || locked.actions.length == 0, "lockscreen omits all actions");
+        check(TrackingService.ApprovalReview.from(reviewAction.intent) == null && !review.current(), "locking invalidates review while locked");
+        new ApprovalActionReceiver().onReceive(service, unlocked.actions[1].actionIntent.intent);
         handler(service).runPosted();
-        ((java.util.concurrent.ExecutorService) field(service, "worker")).submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
-        handler(service).runPosted();
-        check(NativeApprovalSender.submissions.isEmpty(), "locked device rejects quick-approval broadcast");
+        check(NativeApprovalSender.submissions.isEmpty(), "locked device rejects direct denial");
 
-        // Unlock and tap "批准本次"
         screenEvent(service, Intent.ACTION_USER_PRESENT);
-        Notification reUnlocked = service.notifications.lastNotification;
-        check(reUnlocked.actions != null && reUnlocked.actions.length == 3, "unlocking restores quick-approval actions");
-        new ApprovalActionReceiver().onReceive(service, reUnlocked.actions[0].actionIntent.intent);
+        check(TrackingService.ApprovalReview.from(reviewAction.intent) == review, "re-opening an unchanged request is read-only");
+        String savedToken = SessionStore.currentToken;
+        SessionStore.currentToken = "";
+        check(!review.current() && TrackingService.ApprovalReview.from(reviewAction.intent) == null, "logout invalidates the review");
+        SessionStore.currentToken = savedToken;
+
+        approval.put("revision", "rev-2");
+        invoke(service, "applyPendingApproval", new Class<?>[]{org.json.JSONObject.class}, snap.optJSONObject("selectedTask"));
+        Notification changed = notification(service, "等待批准", true, false);
+        check(changed.actions[0].actionIntent != reviewAction && !review.current()
+                && TrackingService.ApprovalReview.from(reviewAction.intent) == null, "an old tap never reviews the replacement revision");
+        new ApprovalActionReceiver().onReceive(service, unlocked.actions[1].actionIntent.intent);
         handler(service).runPosted();
-        // Immediately after tap, actions collapse back to [停止跟踪] and duplicate tap is ignored
-        Notification confirming = service.notifications.lastNotification;
-        check(confirming.actions != null && confirming.actions.length == 1
-                && "停止跟踪".contentEquals(confirming.actions[0].title),
-                "submitting approval immediately removes duplicate approve/deny buttons");
-        new ApprovalActionReceiver().onReceive(service, reUnlocked.actions[1].actionIntent.intent);
+        check(NativeApprovalSender.submissions.isEmpty(), "an old denial never targets a new revision");
+        new ApprovalActionReceiver().onReceive(service, changed.actions[1].actionIntent.intent);
+        new ApprovalActionReceiver().onReceive(service, changed.actions[1].actionIntent.intent);
         handler(service).runPosted();
         ((java.util.concurrent.ExecutorService) field(service, "worker")).submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
         handler(service).runPosted();
         check(NativeApprovalSender.submissions.size() == 1
-                && "quick-approval-task|req-approve-1|rev-1|allow_once|offline-test-token".equals(NativeApprovalSender.submissions.get(0)),
-                "exactly one verified allow_once decision is transmitted");
-        check(TrackingService.generation == epoch, "approval submission keeps tracking session alive");
+                && "quick-approval-task|req-approve-1|rev-2|deny|offline-test-token".equals(NativeApprovalSender.submissions.get(0)),
+                "notification exposure and review never send allow; duplicate denial is transmitted once");
+        check(TrackingService.generation == epoch && TrackingService.ApprovalReview.from(changed.actions[0].actionIntent.intent) == null,
+                "denial ends the request and preserves tracking");
         service.onDestroy();
     }
     private static void unknownToolKeepsAppIdentity() throws Exception {

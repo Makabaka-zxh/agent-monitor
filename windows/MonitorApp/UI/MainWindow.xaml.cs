@@ -6310,8 +6310,8 @@ public partial class MainWindow : Window
                 chosenTxt.Margin = new Thickness(0, 10, 0, 0);
                 stack.Children.Add(chosenTxt);
             }
-            var isRejected = req.Outcome == "rejected" || receiptTrail.Contains("已拒绝");
-            var isAdopted = req.Outcome == "adopted" || receiptTrail.Contains("已采用");
+            var isRejected = (req.State is "acknowledged" or "cancelled") && req.Outcome == "rejected";
+            var isAdopted = req.State == "acknowledged" && req.Outcome == "adopted";
             var receiptText = !string.IsNullOrEmpty(receiptTrail)
                 ? receiptTrail
                 : SessionControlPolicy.StateLabel(req.State, req.Outcome);

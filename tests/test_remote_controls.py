@@ -19,11 +19,15 @@ class Executor:
 
 
 class Hub:
-    def __init__(self): self.calls = []; self.state = 'submitted'; self.catalog_event = threading.Event()
+    def __init__(self): self.calls = []; self.state = 'submitted'; self.catalog_event = threading.Event(); self.claimed = False
     def post(self, endpoint, payload, **kwargs):
         self.calls.append((endpoint, payload))
         if endpoint == '/api/agent/controls/poll':
-            return {'state': self.state, 'decision': {'decision': 'allow_once', 'decision_id': 'decision1'}}
+            decision = None
+            if self.state == 'submitted' and not self.claimed:
+                self.claimed = True
+                decision = {'decision': 'allow_once', 'decision_id': 'decision1'}
+            return {'state': self.state, 'decision': decision}
         if endpoint == '/api/agent/controls/catalog': self.catalog_event.set(); return {}
         return {'state': 'running'}
 
@@ -61,7 +65,9 @@ def test_request_poll_and_forwarded_receipt_stay_bound(tmp_path):
                'kind': 'approval', 'expires_at': time.time()+10}
     assert client.interactions(request, threading.Event())['decision'] == 'allow_once'
     client.interactions.resolve('request1', 'revision1', 'forwarded')
-    assert [p for p, _ in hub.calls] == ['/api/agent/controls/request', '/api/agent/controls/poll', '/api/agent/controls/resolve']
+    assert [p for p, _ in hub.calls] == ['/api/agent/controls/request', '/api/agent/controls/poll',
+                                        '/api/agent/controls/poll', '/api/agent/controls/resolve']
+    assert hub.calls[1] == hub.calls[2]
     submitted = hub.calls[0][1]
     assert submitted['command_id'] == ID and submitted['source_id'] == SOURCE
     assert 'command_id' not in submitted['request']

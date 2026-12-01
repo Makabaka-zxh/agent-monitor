@@ -18,6 +18,7 @@ from .failure_reasons import normalize_failure_code
 SESSION_SECONDS = 30 * 24 * 60 * 60
 ONLINE_SECONDS = 25
 QR_PAIRING_SECONDS = 600
+QR_CONSENT_VERSION = "desktop_v1"
 STATUS_PREVIEWS = {
     "running": "最近记录显示正在执行", "waiting": "等待在电脑端确认",
     "completed": "本轮响应已结束", "error": "本轮出现错误，请在电脑端查看",
@@ -100,7 +101,8 @@ class Store:
             include_reader INTEGER NOT NULL DEFAULT 0,
             reader_name TEXT NOT NULL DEFAULT '',
             challenge_hash TEXT NOT NULL DEFAULT '',
-            parent_session_id TEXT
+            parent_session_id TEXT,
+            consent_version TEXT
           );
         """)
         qr_columns = {row[1] for row in self.db.execute("PRAGMA table_info(qr_pairing)")}
@@ -111,9 +113,13 @@ class Store:
             ("reader_name", "TEXT NOT NULL DEFAULT ''"),
             ("challenge_hash", "TEXT NOT NULL DEFAULT ''"),
             ("parent_session_id", "TEXT"),
+            ("consent_version", "TEXT"),
         ):
             if column not in qr_columns:
                 self.db.execute(f"ALTER TABLE qr_pairing ADD COLUMN {column} {definition}")
+        # Old approvals did not record the capabilities shown on the confirming phone.
+        self.db.execute("""UPDATE qr_pairing SET status='pending',parent_session_id=NULL,consent_version=NULL
+                           WHERE status='approved' AND include_reader=1 AND consent_version IS NOT ?""", (QR_CONSENT_VERSION,))
         dev_columns = {row[1] for row in self.db.execute("PRAGMA table_info(devices)")}
         if "last_collected_at" not in dev_columns:
             self.db.execute("ALTER TABLE devices ADD COLUMN last_collected_at REAL")
@@ -359,23 +365,29 @@ class Store:
                 "include_reader": bool(row["include_reader"]),
             }
             if row["include_reader"]:
+                details["consent_version"] = QR_CONSENT_VERSION
                 details["reader_name"] = row["reader_name"] or f"{row['name']} · 桌面端"
             return details
 
-    def decide_qr_pairing(self, request_id: str, approved: bool, *, parent_session_id: str | None = None):
+    def decide_qr_pairing(self, request_id: str, approved: bool, *, parent_session_id: str | None = None, consent: dict | None = None):
         with self.lock, self.db:
             row = self._qr_request(request_id)
             if row["status"] != "pending":
                 raise PairingRequestError(409, "这个配对请求已经处理")
             now = time.time()
+            if approved and (row["include_reader"] or consent is not None):
+                expected = {"include_collector": bool(row["include_collector"]), "include_reader": bool(row["include_reader"]),
+                            "consent_version": QR_CONSENT_VERSION}
+                if consent != expected:
+                    raise PairingRequestError(403, "请使用新版确认页核对本次电脑连接的权限")
             if approved and row["include_reader"]:
                 if not parent_session_id or not self.valid_session_id(parent_session_id, now):
                     raise PairingRequestError(401, "请重新登录后再批准桌面端连接")
             status = "approved" if approved else "denied"
             saved_parent = parent_session_id if (approved and parent_session_id) else None
             changed = self.db.execute(
-                "UPDATE qr_pairing SET status=?, parent_session_id=? WHERE id=? AND status='pending' AND expires_at>?",
-                (status, saved_parent, request_id, now),
+                "UPDATE qr_pairing SET status=?, parent_session_id=?, consent_version=? WHERE id=? AND status='pending' AND expires_at>?",
+                (status, saved_parent, QR_CONSENT_VERSION if approved and consent else None, request_id, now),
             )
             if changed.rowcount != 1:
                 raise PairingRequestError(409, "这个配对请求已经处理或过期")
@@ -404,6 +416,8 @@ class Store:
                 raise PairingRequestError(403, "手机已拒绝此配对")
             if row["status"] == "consumed":
                 raise PairingRequestError(410, "配对凭据已经领取，请重新生成二维码")
+            if row["include_reader"] and row["consent_version"] != QR_CONSENT_VERSION:
+                raise PairingRequestError(409, "电脑登录权限未确认，请重新扫码")
             now = time.time()
             claimed = self.db.execute(
                 "UPDATE qr_pairing SET status='consumed' WHERE id=? AND status='approved' AND expires_at>?",

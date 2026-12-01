@@ -49,7 +49,8 @@ class Wire:
         return self.incoming.qsize()
 
 
-def test_running_codex_turn_routes_phone_selection_to_original_item(hub):
+@pytest.mark.parametrize("rejected", [False, True])
+def test_running_codex_turn_routes_phone_selection_to_original_item(hub, rejected):
     app, client, headers, task_id, *_ = hub
     command, response = send(hub)
     assert response.status_code == 200
@@ -91,14 +92,18 @@ def test_running_codex_turn_routes_phone_selection_to_original_item(hub):
         assert params["input"] == [{"type": "text", "text": envelope([
             {"questionItemId": '["request_user_input_async","synthetic-message",0]', "question": "选一个颜色", "answer": "蓝色"},
             {"questionItemId": '["request_user_input_async","synthetic-message",1]', "question": "补充说明", "answer": "稍后"}])}]
-        wire.incoming.put({"id": steering["id"], "result": {"turnId": TURN}})
+        outcome = "rejected" if rejected else "adopted"
+        state = "cancelled" if rejected else "acknowledged"
+        result = {"error": {"code": -32600}} if rejected else {"result": {"turnId": TURN}}
+        wire.incoming.put({"id": steering["id"], **result})
         until = time.monotonic() + 2
         while time.monotonic() < until:
             replay = client.post("/api/native/tasks/controls/decision", json=phone_answer, headers=headers).json()
-            if replay.get("state") == "acknowledged":
+            if replay.get("state") == state:
                 break
             time.sleep(.01)
-        assert replay["state"] == "acknowledged" and wire.sent.empty()
+        assert (replay["state"], replay["outcome"]) == (state, outcome) and wire.sent.empty()
+        assert replay["delivered"] and replay["delivered_at"] >= replay["submitted_at"]
     finally:
         wire.incoming.put({"method": "turn/completed", "params": {"threadId": SESSION, "turn": {"id": TURN, "status": "completed"}}})
         thread.join(3)
@@ -142,8 +147,8 @@ def test_steering_without_matching_acceptance_never_acknowledged_or_retried(resp
             return {"decision": "answer", "answers": [{"question_id": "q0", "choices": ["o1"]},
                                                       {"question_id": "q1", "text": "test"}]}
 
-        def resolve(self, key, revision, state):
-            finished.append(state)
+        def resolve(self, key, revision, state, *, outcome=""):
+            finished.append((state, outcome))
 
     wire = Wire()
     with CodexAsyncQuestions("command", SESSION, TURN, Handler()) as questions:
@@ -163,7 +168,7 @@ def test_steering_without_matching_acceptance_never_acknowledged_or_retried(resp
             questions.next(wire, [{"id": rpc["id"], **reply}])
         questions.next(wire, [question()])
         questions._send_decisions(wire)
-    assert wire.sent.empty() and finished == ["cancelled"]
+    assert wire.sent.empty() and finished == [("cancelled", "rejected" if response == "rejected" else "")]
 
 
 @pytest.mark.parametrize("already_queued", ["only_deltas", "desktop_answer", "turn_ended"])

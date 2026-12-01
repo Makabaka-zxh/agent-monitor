@@ -53,6 +53,7 @@ public final class NativeTaskResults {
         boolean visible();
         void failure(NativeApi.Failure failure);
         void notice(String message);
+        TrackingService.ApprovalReview takeNotificationReview();
     }
     private interface Received { void done(JSONObject value, NativeApi.Failure failure); }
     private final NativeUi ui;

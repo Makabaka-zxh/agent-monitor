@@ -135,8 +135,6 @@ def _canonical(value):
 
 
 class LocalHandler:
-    supports_adoption_upgrade = True
-
     def __init__(self, service):
         self.service = service
 
@@ -381,17 +379,23 @@ class TaskInteractions:
     def _public(row):
         payload = json.loads(row["payload"]) if row["payload"] else {}
         keys = row.keys()
+        outcome = row["outcome"] if "outcome" in keys else ""
+        if row["state"] == "forwarded" or (row["command_id"] == "" and row["provider"] == "claude" and row["state"] == "cancelled"):
+            outcome = ""
+        # Polling claims a decision before its HTTP response reaches the connector.
+        confirmed = bool(row["delivered"]) and (row["state"] in ("forwarded", "acknowledged")
+                                                 or (row["state"] == "cancelled" and outcome == "rejected"))
         result = {"id": row["id"], "revision": row["revision"], "kind": row["kind"], "provider": row["provider"],
             "title": payload.get("title", "请求已结束"), "detail": payload.get("detail", ""), "operation": payload.get("operation", ""),
             "questions": payload.get("questions", []), "expires_at": row["expires_at"], "state": row["state"],
-            "turn_id": row["turn_id"], "decision_id": row["decision_id"], "delivered": bool(row["delivered"])}
+            "turn_id": row["turn_id"], "decision_id": row["decision_id"], "delivered": confirmed}
         if "decision_kind" in keys and row["decision_kind"]:
             result["decision_kind"] = row["decision_kind"]
-        if "outcome" in keys and row["outcome"]:
-            result["outcome"] = row["outcome"]
+        if outcome == "handled_on_desktop" or (outcome and confirmed):
+            result["outcome"] = outcome
         if "submitted_at" in keys and row["submitted_at"] is not None:
             result["submitted_at"] = row["submitted_at"]
-        if "delivered_at" in keys and row["delivered_at"] is not None:
+        if confirmed and "delivered_at" in keys and row["delivered_at"] is not None:
             result["delivered_at"] = row["delivered_at"]
         if row["finished_at"] is not None:
             result["resolved_at"] = row["finished_at"]
@@ -542,7 +546,7 @@ class TaskInteractions:
             row = self._refresh(self._row(device_id, request_id, revision))
             decision = None
             if row["state"] == "submitted" and not row["delivered"]:
-                self.store.db.execute("UPDATE task_interactions SET delivered=1,delivered_at=? WHERE device_id=? AND id=?", (time.time(), device_id, request_id))
+                self.store.db.execute("UPDATE task_interactions SET delivered=1 WHERE device_id=? AND id=?", (device_id, request_id))
                 decision = json.loads(row["decision"])
             return {"state": row["state"], "decision": decision}
 
@@ -551,13 +555,23 @@ class TaskInteractions:
             raise HTTPException(422, "交互回执格式无效")
         with self.store.lock, self.store.db:
             row = self._refresh(self._row(device_id, request_id, revision))
-            upgrading_forwarded = row["state"] == "forwarded" and state == "acknowledged" and bool(row["delivered"])
+            # Legacy Codex connectors upgraded on serverRequest/resolved, which
+            # identifies the closed request but does not identify whose answer won.
+            upgrading_forwarded = (row["provider"] != "codex" and row["state"] == "forwarded"
+                                   and state == "acknowledged" and bool(row["delivered"]))
             if row["state"] not in OPEN and not upgrading_forwarded:
                 return self._public(row)
-            if state in ("forwarded", "acknowledged") and not upgrading_forwarded and (row["state"] != "submitted" or not row["delivered"]):
+            confirmed = state in ("forwarded", "acknowledged") or outcome == "rejected"
+            if confirmed and not upgrading_forwarded and (row["state"] != "submitted" or not row["delivered"]):
                 raise HTTPException(409, "尚未向原会话交付这个决定")
-            next_outcome = outcome or (row["outcome"] if "outcome" in row.keys() else "")
-            self.store.db.execute("UPDATE task_interactions SET state=?,outcome=?,payload='',decision='',finished_at=? WHERE device_id=? AND id=?", (state, next_outcome, time.time(), device_id, request_id))
+            # Older connectors attached a rejection to a write on the tool pipe.
+            # A forwarding receipt cannot establish the provider's final outcome.
+            outcome = "" if state == "forwarded" else outcome
+            now = time.time()
+            confirmed_at = now if confirmed else None
+            self.store.db.execute("""UPDATE task_interactions SET state=?,outcome=?,payload='',decision='',finished_at=?,
+                delivered_at=COALESCE(delivered_at,?) WHERE device_id=? AND id=?""",
+                (state, outcome, now, confirmed_at, device_id, request_id))
             return self._public(self._row(device_id, request_id, revision))
 
     def cancel_command(self, command_id):

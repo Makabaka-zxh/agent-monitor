@@ -150,8 +150,9 @@ class CodexAsyncQuestions:
                 if prompt.rpc_id == rpc_id:
                     result = message.get("result")
                     accepted = isinstance(result, dict) and result.get("turnId") == self.turn and "error" not in message
+                    rejected = isinstance(message.get("error"), dict)
                     self._finish(key, "acknowledged" if accepted else "cancelled",
-                                 outcome="adopted" if accepted else "rejected")
+                                 outcome="adopted" if accepted else "rejected" if rejected else "")
                     break
             return
         params = message.get("params")

@@ -647,9 +647,9 @@ public sealed class SessionPendingRequestDto
     [JsonPropertyName("delivered")] public bool? Delivered { get; set; }
     [JsonPropertyName("decision_kind")] public string? DecisionKind { get; set; }
     [JsonPropertyName("outcome")] public string? Outcome { get; set; }
-    [JsonPropertyName("submitted_at")] public string? SubmittedAt { get; set; }
-    [JsonPropertyName("delivered_at")] public string? DeliveredAt { get; set; }
-    [JsonPropertyName("resolved_at")] public string? ResolvedAt { get; set; }
+    [JsonPropertyName("submitted_at"), JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] public double? SubmittedAt { get; set; }
+    [JsonPropertyName("delivered_at"), JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] public double? DeliveredAt { get; set; }
+    [JsonPropertyName("resolved_at"), JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] public double? ResolvedAt { get; set; }
 }
 
 public sealed class TaskControlsResponseDto

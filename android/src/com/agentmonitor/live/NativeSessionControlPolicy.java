@@ -268,8 +268,8 @@ public final class NativeSessionControlPolicy {
         String state = request.optString("state");
         String outcome = nullableText(request, "outcome");
         if ("handled_on_desktop".equals(outcome)) return "已在电脑端处理，手机无需重复操作";
-        if ("adopted".equals(outcome)) return "电脑已收到并已采用；执行结果请看任务状态";
-        if ("rejected".equals(outcome)) return "电脑已收到并已拒绝本次请求";
+        if ("acknowledged".equals(state) && "adopted".equals(outcome)) return "电脑已收到并已采用；执行结果请看任务状态";
+        if (!"forwarded".equals(state) && "rejected".equals(outcome)) return "电脑已收到并已拒绝本次请求";
         if ("acknowledged".equals(state)) return "电脑已收到；执行结果请看任务状态";
         if ("forwarded".equals(state)) return "已交给电脑，等待任务结果";
         if ("submitted".equals(state)) return "已发送，等待电脑确认";
@@ -283,8 +283,6 @@ public final class NativeSessionControlPolicy {
         if (request == null || !request(request)) return sendingNow ? "手机已发送 → 等待电脑接收" : "";
         String state = nullableText(request, "state");
         String outcome = nullableText(request, "outcome");
-        String decisionKind = nullableText(request, "decision_kind");
-        boolean delivered = request.optBoolean("delivered");
         if ("handled_on_desktop".equals(outcome)) {
             return "已在电脑端处理";
         }
@@ -292,13 +290,12 @@ public final class NativeSessionControlPolicy {
             return "手机已发送 → 等待电脑接收";
         }
         if ("submitted".equals(state)) {
-            return delivered ? "手机已发送 → 电脑已收到" : "手机已发送 → 等待电脑接收";
+            return "手机已发送 → 等待电脑接收";
         }
-        if ("adopted".equals(outcome)) {
+        if ("acknowledged".equals(state) && "adopted".equals(outcome)) {
             return "手机已发送 → 电脑已收到 → 已采用";
         }
-        if ("rejected".equals(outcome)
-                || (("forwarded".equals(state) || "acknowledged".equals(state)) && "deny".equals(decisionKind))) {
+        if (!"forwarded".equals(state) && "rejected".equals(outcome)) {
             return "手机已发送 → 电脑已收到 → 已拒绝";
         }
         if ("forwarded".equals(state) || "acknowledged".equals(state)) {

@@ -812,6 +812,45 @@ async function foreignAndSecretUrlsAreRejected({ page, mock, count, routeTo }) {
   assert.equal(count('GET', QR_PATH), 0);
   assert.equal(mock.requests.filter((request) => request.pathname.includes('/pairing/requests/')).length, 0);
 }
+async function computerLoginConsentUsesDisplayedScope({page, mock, routeTo, count}) {
+  const request = mock.pairingRequests[QR_ID];
+  Object.assign(request, {include_collector:true, include_reader:true, consent_version:'future'});
+  await routeTo(`pairing-confirm/${QR_ID}`);
+  const approve = page.locator('[data-action="approve-pairing"]');
+  await page.getByText('无法核对本次权限，请更新客户端和服务后重新扫码。').waitFor();
+  assert.equal(await approve.isEnabled(), false);
+  assert.equal(await page.locator('[data-action="reject-pairing"]').isEnabled(), true);
+  assert.equal(count('POST', `${QR_PATH}/approve`), 0);
+  await routeTo('account');
+  request.consent_version = 'desktop_v1';
+  await routeTo(`pairing-confirm/${QR_ID}`);
+  await page.getByRole('heading', {name:'一键登录并连接'}).waitFor();
+  await approve.click();
+  await page.getByText('已确认连接', {exact:true}).waitFor();
+  const consent = mock.requests.find(entry => entry.pathname === `${QR_PATH}/approve`);
+  assert.deepEqual(consent.body, {include_collector:true, include_reader:true, consent_version:'desktop_v1'});
+}
+
+async function googleLinkRequiresPasswordBeforeStart({page, routeTo, holdNext, count}) {
+  await routeTo('profile');
+  const link = page.getByRole('button', {name:'关联 Google 账号'});
+  await link.click();
+  const dialog = page.locator('#google-link-dialog');
+  const password = page.locator('#google-link-password');
+  await password.fill('synthetic-cancelled-password');
+  await dialog.getByRole('button', {name:'取消'}).click();
+  assert.equal(count('POST', '/api/auth/google/start'), 0);
+  await link.click();
+  assert.equal(await password.inputValue(), '');
+  await password.fill('synthetic-owner-password');
+  const flow = holdNext('POST', '/api/auth/google/start');
+  await dialog.getByRole('button', {name:'验证并继续'}).click();
+  const request = await flow.started;
+  assert.deepEqual(request.body, {mode:'link', password:'synthetic-owner-password'});
+  assert.equal(await password.inputValue(), '');
+  await flow.reply({detail:'测试密码无效'}, 403);
+}
+
 async function qrRejectIsExplicitAndLateApprovalDoesNotNavigate({ page, count, routeTo, holdNext, settle }) {
   await routeTo(`pairing-confirm/${QR_ID}`);
   await page.locator('[data-action="reject-pairing"]').waitFor();
@@ -1124,7 +1163,7 @@ async function nativeFullAppConsentIsExplicit({page, mock, routeTo, count}) {
   Object.assign(mock.nativeRequests[NATIVE_ID], fullConsent());
   await routeTo(`native-connect/${NATIVE_ID}`);
   await page.getByRole('heading', {name:'完整工作台', exact:true}).waitFor();
-  assert.match(await page.locator('#main').textContent(), /查看任务与结果.*下载文件.*回复和归档任务.*管理资料.*同步设置.*已连接设备/);
+  assert.match(await page.locator('#main').textContent(), /查看任务与结果.*下载文件.*回复和归档任务.*管理资料.*同步设置.*已连接设备.*发起新任务.*回答所属会话的提问.*单次批准或拒绝/);
   assert.equal(count('POST', `${NATIVE_PATH}/approve`), 0);
   await page.locator('[data-action="approve-native"]').click();
   await page.getByRole('link', {name:'返回 Monitor', exact:true}).waitFor();
@@ -1739,6 +1778,8 @@ async function captureSmallPreviews(browser, directory) {
     ['old unauthorized profile save cannot log out a new session', (app) => oldProfileSaveCannotCrossSession(app, 401)],
     ['shipping CLI PNG decodes with real jsQR and requires explicit approval', qrImageDecodesWithoutAutoApproval],
     ['foreign and secret-bearing QR links are rejected without API calls', foreignAndSecretUrlsAreRejected],
+    ['desktop QR approval binds the displayed scope and version', computerLoginConsentUsesDisplayedScope],
+    ['Google account linking cancels or rechecks the Monitor password', googleLinkRequiresPasswordBeforeStart, {googleEnabled:true}],
     ['QR rejection is explicit and delayed approval preserves the current route', qrRejectIsExplicitAndLateApprovalDoesNotNavigate],
     ['login preserves the phone pairing deep link until explicit confirmation', loginPreservesPairingDeepLink, { authenticated: false, route: `pairing-confirm/${QR_ID}` }],
     ['delayed QR details cannot reopen a page after navigation', oldQrDetailsCannotReopenPage],

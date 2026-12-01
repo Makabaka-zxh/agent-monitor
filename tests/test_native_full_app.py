@@ -132,6 +132,20 @@ def test_ticket_handoff_sets_cookie_without_json_secrets_and_keeps_csrf(hub):
     assert browser.get("/api/native/devices").json()["devices"][0]["mode"] == "full_app"
 
 
+def test_managed_web_session_cannot_link_independent_google_identity(hub, tmp_path):
+    from test_google_login import write_config
+
+    write_config(tmp_path)
+    app, _, native, webview, _ = hub
+    claim, _, csrf = connect(hub)
+    result = webview.post("/api/auth/google/start", json={"mode": "link", "password": ACCOUNT["password"]}, headers=csrf)
+    assert result.status_code == 403
+    assert "agent_monitor_google_flow" not in result.cookies
+    assert native.delete("/api/native/session", headers=bearer(claim["reader_token"])).status_code == 200
+    assert webview.get("/api/me").status_code == 401
+    assert not app.state.store.db.execute("SELECT 1 FROM google_identity").fetchone()
+
+
 def test_ticket_requires_matching_reader_and_verifier_and_no_get_exchange(hub):
     _, _, native, _, _ = hub
     first, verifier = full_claim(hub)

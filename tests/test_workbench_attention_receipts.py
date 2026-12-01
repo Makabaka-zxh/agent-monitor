@@ -162,12 +162,12 @@ def test_acceptance_codex_filter_discovers_other_computer_claude_question_and_tr
     assert submitted["delivered"] is False
     assert submitted["decision_kind"] == "answer"
 
-    # Step 2: Computer B polls decision -> delivered=True ("手机已发送 -> 电脑已收到")
+    # Step 2: The hub has claimed the decision, but the computer has not confirmed delivery.
     polled = client.post("/api/agent/controls/poll", headers=agent_b, json={"request_id": q_id, "revision": "rev-1"}).json()
     assert polled["decision"]["decision"] == "answer"
     after_poll = client.get("/api/native/tasks/controls", headers=phone, params={"task_id": task_b_id}).json()["pending"][0]
     assert after_poll["state"] == "submitted"
-    assert after_poll["delivered"] is True
+    assert after_poll["delivered"] is False and "delivered_at" not in after_poll
 
     # Step 3: Computer B forwards to tool, then tool confirms adoption -> ("已采用")
     forwarded = client.post(
@@ -238,7 +238,7 @@ def test_desktop_handled_and_rejected_receipts_are_distinguished(env):
     res_denied = client.post("/api/agent/controls/resolve", headers=agent, json={"request_id": req2, "revision": "r2", "state": "forwarded", "outcome": "rejected"}).json()
     assert res_denied["state"] == "forwarded"
     assert res_denied["decision_kind"] == "deny"
-    assert res_denied["outcome"] == "rejected"
+    assert "outcome" not in res_denied  # Older connectors reported rejection on forwarding alone.
 
     reply_info = client.get("/api/native/tasks/reply", headers=phone, params={"task_id": task_id, "request_id": reply_id}).json()
     assert reply_info["applied"] == {"model": "gpt-5.4", "effort": "xhigh", "service_tier": "priority", "collaboration_mode": "plan"}

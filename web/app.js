@@ -260,6 +260,8 @@
     return text;
   }
   function clearSession() {
+    const googleDialog = $("#google-link-dialog");
+    if (googleDialog.open) googleDialog.close("cancel");
     cancelBootstrap();
     closeHelp(false);
     state.sessionGeneration += 1;
@@ -409,7 +411,7 @@
     const task = tasks().find((item) => String(item.id) === state.route.id);
     const computer = device(key === "task" ? task?.device_id : state.route.id);
     const pages = {
-      tasks: ["工作台说明", ["进行中显示正在执行、等待批准和需要处理的错误；归档只整理本 App 列表，不会停止或删除电脑上的会话。", "状态由已连接电脑提供。状态未知或过期时，请回到电脑确认。", "等待批准的操作，需要在对应电脑上处理。"]],
+      tasks: ["工作台说明", ["进行中显示正在执行、等待批准和需要处理的错误；归档只整理本 App 列表，不会停止或删除电脑上的会话。", "状态由已连接电脑提供。状态未知或过期时，请回到电脑确认。", "已连接的任务可以在发起控制的完整工作台中处理提问和单次批准；其他待办请回到任务所在电脑。"]],
       task: ["任务说明", [task?.status_source === "hook" ? "状态来自电脑上的任务事件。" : "状态根据电脑上的本地记录判断；没有明确记录时显示未知。", "“本轮结束”表示响应已结束，是否完成仍需检查结果。"]],
       devices: ["电脑连接", ["每台电脑配对一次，任务会汇总到工作台。", "电脑离线后只保留最后记录，不能据此确认任务仍在运行。"]],
       device: ["电脑说明", [sourceSummary(computer?.sources) + "。", computer?.local ? "这台电脑运行个人同步服务，请在电脑端管理服务。" : "移除只会断开绑定，不会停止电脑上的任务。"]],
@@ -418,10 +420,10 @@
       sessions: ["登录设备说明", ["退出设备后，该设备需重新登录才能查看任务。", "电脑上的任务不受影响；电脑连接在“我的电脑”中管理。"]],
       pairing: ["配对说明", ["新电脑必须能访问服务地址。localhost 或 127.0.0.1 只指向本机，跨电脑连接需使用可访问的地址。", "连接程序读取任务记录，不复制 AI 工具的登录凭据。"]],
       profile: ["个人资料", ["头像会在本机裁剪后保存到个人服务，同一账号的设备可同步。", "关联 Google 后可用该账号登录，并获取头像和名字。"]],
-      scanner: ["扫码配对", ["在电脑连接程序选择扫码配对，再扫描它显示的二维码。", "确认电脑名称后才会建立连接。"]],
-      "pairing-confirm": ["确认电脑", ["请核对电脑名称，确认后这台电脑会同步已支持的任务状态。", "这不会登录或复制 AI 工具的账号。"]],
+      scanner: ["扫码配对", ["在电脑连接程序选择扫码配对，再扫描它显示的二维码。", "确认电脑名称及申请的权限后建立连接。"]],
+      "pairing-confirm": ["确认电脑", ["请核对电脑名称及本页列出的权限。仅采集会连接任务采集器；桌面登录会让这台电脑使用完整工作台。", "这不会登录或复制 AI 工具的账号。"]],
       "native-connect": state.nativeRequest?.mode === "full_app"
-        ? ["连接 Monitor", ["这台设备将登录完整工作台：查看任务和已同步结果、下载配套文件、回复可续接的任务、归档任务，以及管理个人资料、电脑和登录设备。", "系统实况通知取决于设备支持情况；需要批准的操作仍在任务所在电脑上确认。", "退出这台 App、撤销此连接，或批准连接的浏览器登录失效，都会结束本次 App 连接；电脑上的任务继续运行。"]]
+        ? ["连接 Monitor", ["这台设备将登录完整工作台：查看任务和已同步结果、下载配套文件、回复可续接的任务、归档任务，以及管理个人资料、电脑和登录设备。", "在已启用回复的电脑上，此设备可发起新任务，并在其控制的会话中回答提问、查看操作详情及单次批准或拒绝。其他请求由原电脑处理。", "退出这台 App、撤销此连接，或批准连接的浏览器登录失效，都会结束本次 App 连接；电脑上的任务继续运行。"]]
         : ["连接实况 App", ["确认后，这台手机只可查看任务状态，并在你主动跟踪时显示通知。", "可在“登录设备”中断开。退出本次授权所用的浏览器账号后，实况 App 也需重新连接。"]],
       auth: ["登录说明", ["这是本 App 的个人账号，与 AI 工具账号分开。", "首次建立账号需在运行个人服务的电脑上操作，其他设备使用同一账号登录。", "账号为 3–32 个字符，密码为 12–128 个字符。"]]
     };
@@ -993,6 +995,15 @@
     }
     render();
   }
+  function computerConsent(request) {
+    if (!request) return null;
+    const {include_reader, include_collector, consent_version} = request;
+    if (include_reader === undefined && include_collector === undefined && consent_version === undefined) return undefined;
+    if (typeof include_reader !== "boolean" || typeof include_collector !== "boolean" || (!include_reader && !include_collector)) return null;
+    if (!include_reader && consent_version === undefined) return undefined;
+    if (consent_version !== "desktop_v1") return null;
+    return {include_reader, include_collector, consent_version};
+  }
   function renderPairingConfirm() {
     const request = state.pairingRequest;
     const includeReader = Boolean(request?.include_reader);
@@ -1002,23 +1013,26 @@
     const actionLabel = includeReader && includeCollector ? "确认登录并连接"
       : includeReader ? "确认登录桌面端" : "连接这台电脑";
     const permissionSummary = includeReader && includeCollector
-      ? '<div class="card spaced"><h3>一键登录并连接</h3><p class="spaced">同时登录这台电脑的 Monitor 桌面端完整工作台，并连接本机任务采集器。</p></div>'
+      ? '<div class="card spaced"><h3>一键登录并连接</h3><p class="spaced">允许这台电脑登录完整工作台，查看已同步的任务和结果、管理设备，并在支持的会话中回复或批准本次操作。同时连接这台电脑的任务采集器。</p></div>'
       : includeReader
-      ? '<div class="card spaced"><h3>登录桌面端工作台</h3><p class="spaced">这台电脑的 Monitor 桌面端将获得完整工作台权限，可查看任务、用量并管理设置。</p></div>'
+      ? '<div class="card spaced"><h3>登录桌面端工作台</h3><p class="spaced">允许这台电脑登录完整工作台，查看已同步的任务、结果和用量，管理设备，并在支持的会话中回复或批准本次操作。</p></div>'
       : "";
     heading(headingText, "", back("pairing", "添加电脑"));
     if (!request) { setMain(empty(state.pairingError || "正在读取电脑信息", "", "monitor")); return; }
     const active = request.status === "pending" && new Date(request.expires_at).getTime() > Date.now();
     const done = ["approved", "consumed"].includes(request.status);
-    setMain(`<div class="card pairing-confirm-card">${icon("monitor")}<h2>${esc(request.name)}</h2><p class="subtitle">${esc(request.platform)}</p></div>${permissionSummary}${active ? `<div class="stack spaced"><button class="button full" type="button" data-action="approve-pairing" ${state.busy ? "disabled" : ""}>${actionLabel}</button><button class="button secondary full" type="button" data-action="reject-pairing" ${state.busy ? "disabled" : ""}>取消配对</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "denied" ? "已取消配对" : "二维码已过期"}</h2>${done ? '<p>电脑端将自动完成登录或连接。</p>' : '<p>请在电脑上重新发起配对。</p>'}<button type="button" class="button secondary" data-page="devices">查看电脑</button></div>`}`);
+    const incompatible = computerConsent(request) === null;
+    setMain(`<div class="card pairing-confirm-card">${icon("monitor")}<h2>${esc(request.name)}</h2><p class="subtitle">${esc(request.platform)}</p></div>${permissionSummary}${active && incompatible ? '<p class="inline-note warning">无法核对本次权限，请更新客户端和服务后重新扫码。</p>' : ""}${active ? `<div class="stack spaced"><button class="button full" type="button" data-action="approve-pairing" ${state.busy || incompatible ? "disabled" : ""}>${actionLabel}</button><button class="button secondary full" type="button" data-action="reject-pairing" ${state.busy ? "disabled" : ""}>取消配对</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "denied" ? "已取消配对" : "二维码已过期"}</h2>${done ? '<p>电脑端将自动完成登录或连接。</p>' : '<p>请在电脑上重新发起配对。</p>'}<button type="button" class="button secondary" data-page="devices">查看电脑</button></div>`}`);
   }
   async function decidePairing(approve) {
     if (state.busy || !state.pairingRequest) return;
     const id = state.route.id, generation = state.sessionGeneration;
     const confirmedRequest = { ...state.pairingRequest };
+    const consent = approve ? computerConsent(confirmedRequest) : undefined;
+    if (consent === null || confirmedRequest.request_id !== id) return;
     state.busy = true; render();
     try {
-      await api(`/api/pairing/requests/${encodeURIComponent(id)}/${approve ? "approve" : "reject"}`, {method:"POST"});
+      await api(`/api/pairing/requests/${encodeURIComponent(id)}/${approve ? "approve" : "reject"}`, {method:"POST", body: consent});
       if (generation !== state.sessionGeneration) return;
       if (state.route.page === "pairing-confirm" && state.route.id === id) {
         state.pairingRevision += 1;
@@ -1050,7 +1064,7 @@
     const active = request.status === "pending" && new Date(request.expires_at).getTime() > Date.now();
     const done = ["approved", "consumed"].includes(request.status);
     const consent = nativeConsent(request);
-    const permissions = full ? '<div class="card spaced"><h3>完整工作台</h3><p class="spaced">查看任务与结果、下载文件、回复和归档任务，管理资料、同步设置与已连接设备。</p></div>' : "";
+    const permissions = full ? '<div class="card spaced"><h3>完整工作台</h3><p class="spaced">查看任务与结果、下载文件、回复和归档任务，管理资料、同步设置与已连接设备。在开启回复的电脑上可发起新任务，回答所属会话的提问，并对当前操作单次批准或拒绝。</p></div>' : "";
     setMain(`<div class="card pairing-confirm-card">${icon("phone")}<h2>${esc(request.device_name)}</h2>${full ? "" : '<p class="subtitle">只读查看状态与跟踪任务</p>'}</div>${permissions}${active && !consent ? '<div class="empty"><h2>连接权限已更新</h2><p>请更新 App 后重新发起连接。</p></div>' : ""}${active ? `<div class="stack spaced">${consent ? `<button class="button full" type="button" data-action="approve-native" ${state.nativeBusy ? "disabled" : ""}>连接这台设备</button>` : ""}<button class="button secondary full" type="button" data-action="reject-native" ${state.nativeBusy ? "disabled" : ""}>取消连接</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "rejected" ? "已取消连接" : "连接链接已过期"}</h2>${done ? `<a class="button full" href="agentmonitor://paired?request_id=${encodeURIComponent(state.route.id)}">返回${appName === "Monitor" ? " Monitor" : "实况 App"}</a>` : `<p>请在${appName === "Monitor" ? " Monitor " : "实况 App "}中重新发起连接。</p>`}</div>`}`);
   }
   function nativeConsent(request) {
@@ -1133,8 +1147,24 @@
   async function startGoogle(mode) {
     if (state.busy || state.nativePresentation) return;
     state.busy = true;
+    const generation = state.sessionGeneration;
     try {
       const payload = {mode};
+      if (mode === "link") {
+        const dialog = $("#google-link-dialog"), input = $("#google-link-password");
+        input.value = "";
+        dialog.returnValue = "cancel";
+        const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+        dialog.showModal();
+        await closed;
+        const password = input.value;
+        input.value = "";
+        if (dialog.returnValue !== "confirm" || generation !== state.sessionGeneration || state.route.page !== "profile") {
+          state.busy = false;
+          return;
+        }
+        payload.password = password;
+      }
       const requested = readRoute();
       if (requested.page === "native-connect" && /^[A-Za-z0-9_-]{32}$/.test(requested.id)) payload.return_path = `/#/native-connect/${requested.id}`;
       const result = await api("/api/auth/google/start", {method:"POST",body:payload});

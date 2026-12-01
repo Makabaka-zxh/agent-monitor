@@ -17,7 +17,7 @@ from fastapi import HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import verify_oauth2_token
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from typing import Literal
 
 from .profile import normalize_avatar
@@ -33,6 +33,7 @@ FLOW_SECONDS = 600
 class GoogleStart(BaseModel):
     mode: Literal['login', 'link'] = 'login'
     return_path: str | None = Field(default=None, max_length=64)
+    password: SecretStr | None = Field(default=None, max_length=128)
 
     @field_validator('return_path')
     @classmethod
@@ -115,7 +116,7 @@ def google_avatar(picture: str | None) -> str | None:
         return None
 
 
-def install_google_routes(app, store, state_dir, public_url, authenticated, same_origin):
+def install_google_routes(app, store, state_dir, public_url, authenticated, same_origin, attempts):
     state_dir = Path(state_dir)
     with store.lock, store.db:
         store.db.execute('CREATE TABLE IF NOT EXISTS google_identity (id INTEGER PRIMARY KEY CHECK(id=1), subject TEXT UNIQUE NOT NULL, email TEXT NOT NULL)')
@@ -132,6 +133,14 @@ def install_google_routes(app, store, state_dir, public_url, authenticated, same
         if not config:
             raise HTTPException(503, 'Google 登录尚未配置，请先使用 App 账号登录')
         owner = authenticated(request) if payload.mode == 'link' else None
+        if owner:
+            if owner.get('native_reader_id'):
+                raise HTTPException(403, '请在独立登录的浏览器中关联 Google 账号')
+            if not payload.password:
+                raise HTTPException(403, '关联 Google 账号前请验证 Monitor 密码')
+            attempts.check((request.client.host, 'login'), 8, 60)
+            if not store.verify_password(owner['username'], payload.password.get_secret_value()):
+                raise HTTPException(403, 'Monitor 密码验证失败')
         if not store.has_account():
             raise HTTPException(403, '请先在电脑上建立 App 账号')
         now = time.time()
@@ -187,8 +196,8 @@ def install_google_routes(app, store, state_dir, public_url, authenticated, same
         with store.lock, store.db:
             linked = store.db.execute('SELECT subject FROM google_identity WHERE id=1').fetchone()
             if flow['mode'] == 'link':
-                owner = store.db.execute('SELECT id FROM sessions WHERE id=? AND expires_at>?', (flow['session_id'], time.time())).fetchone()
-                if not owner:
+                owner = store.valid_session_id(flow['session_id'])
+                if not owner or owner.get('native_reader_id'):
                     return flow_error('App 登录已失效，请重新登录后再关联。', 401)
                 if linked and not hmac.compare_digest(linked['subject'], subject):
                     return flow_error('此 App 已关联另一个 Google 账号。', 409)
@@ -204,9 +213,10 @@ def install_google_routes(app, store, state_dir, public_url, authenticated, same
             changes['avatar'] = picture
         if changes:
             store.update_profile(changes)
-        token, _ = store.new_session('Google 登录设备')
         response = RedirectResponse(flow['return_path'], status_code=303)
-        response.set_cookie(APP_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, secure=True, samesite='strict', path='/')
+        if flow['mode'] == 'login':
+            token, _ = store.new_session('Google 登录设备')
+            response.set_cookie(APP_COOKIE, token, max_age=SESSION_SECONDS, httponly=True, secure=True, samesite='strict', path='/')
         response.delete_cookie(FLOW_COOKIE, path='/api/auth/google', secure=True, httponly=True, samesite='lax')
         return response
 

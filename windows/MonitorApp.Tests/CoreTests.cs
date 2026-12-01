@@ -533,7 +533,16 @@ public class CoreTests
         var req = new SessionPendingRequestDto { Id = "r1", State = "submitted", Delivered = false };
         Assert.Equal("已发送 → 等待电脑接收", SessionControlPolicy.ReceiptTrail(req, sendingNow: false, hasLocalRecord: false));
 
-        req.Delivered = true;
+        req = JsonSerializer.Deserialize<SessionPendingRequestDto>(
+            """{"id":"r1","state":"submitted","delivered":true,"decision_kind":"deny","submitted_at":1000.1}""")!;
+        Assert.Equal(1000.1, req.SubmittedAt);
+        Assert.Equal("已发送 → 等待电脑接收", SessionControlPolicy.ReceiptTrail(req, sendingNow: false, hasLocalRecord: false));
+
+        req = JsonSerializer.Deserialize<SessionPendingRequestDto>(
+            """{"id":"r1","state":"forwarded","outcome":"rejected","decision_kind":"deny","delivered_at":1000.2,"resolved_at":1000.3}""")!;
+        Assert.Equal(1000.2, req.DeliveredAt);
+        Assert.Equal(1000.3, req.ResolvedAt);
+        Assert.Equal("已交给电脑，等待任务结果", SessionControlPolicy.StateLabel(req.State, req.Outcome));
         Assert.Equal("已发送 → 电脑已收到", SessionControlPolicy.ReceiptTrail(req, sendingNow: false, hasLocalRecord: false));
 
         req.State = "acknowledged";
@@ -544,6 +553,7 @@ public class CoreTests
         Assert.Equal("已发送 → 电脑已收到 → 已拒绝", SessionControlPolicy.ReceiptTrail(req, sendingNow: false, hasLocalRecord: false));
 
         req.State = "cancelled";
+        Assert.Equal("已发送 → 电脑已收到 → 已拒绝", SessionControlPolicy.ReceiptTrail(req, sendingNow: false, hasLocalRecord: false));
         req.Outcome = "handled_on_desktop";
         Assert.Equal("已在电脑端处理", SessionControlPolicy.ReceiptTrail(req, sendingNow: false, hasLocalRecord: false));
 

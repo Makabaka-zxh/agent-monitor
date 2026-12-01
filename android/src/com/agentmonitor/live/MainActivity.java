@@ -110,6 +110,7 @@ public final class MainActivity extends Activity {
     private boolean taskInfoExpanded;
     private String taskPreviewSignature = "", devicePreviewSignature = "";
     private boolean focusPendingOnOpen;
+    private TrackingService.ApprovalReview notificationReview;
     private NativeSyncDiagnostics.Sample syncDiagnosticsSample = NativeSyncDiagnostics.empty();
     private long firstWorkbenchStartedElapsed;
     private TextView taskSearchSummary;
@@ -345,7 +346,7 @@ public final class MainActivity extends Activity {
         JSONObject store = SessionStore.read(this); String token = fullConnection(store) ? store.optString("reader_token") : "";
         if (token.equals(loadedToken)) return;
         sessionEpoch++; actionRevision++; pageEpoch++; pendingTaskSearchFocus = null; loadedToken = token; taskQuery = ""; taskSearchExpanded = false; taskReturnDevice = ""; selectedId = ""; page = "tasks"; snapshot = null; account = null; lastSuccess = 0; nextSnapshot = 0; failed = false;
-        focusPendingOnOpen = false; firstWorkbenchStartedElapsed = 0; loadSavedSyncDiagnostics();
+        notificationReview = null; focusPendingOnOpen = false; firstWorkbenchStartedElapsed = 0; loadSavedSyncDiagnostics();
         usageSummary = null; usagePageState = null; nativeUsage = null; usageBusy = false; usageFailed = false; nextUsage = 0;
         usageRequestRevision = 0; usageAcceptedRevision = 0; usageAlertRevision = 0;
         UsageAlerts.sync(this);
@@ -524,6 +525,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void navigate(String destination, String id) {
+        notificationReview = null;
         pendingTaskSearchFocus = null; pendingSettingsSheet = "";
         savePosition(); captureDraft();
         if (destination.equals("task")) taskReturnDevice = page.equals("device") ? selectedId : "";
@@ -1795,6 +1797,11 @@ public final class MainActivity extends Activity {
         final String resultTaskId = selectedId, resultToken = loadedToken; final long resultSession = sessionEpoch, resultPage = pageEpoch;
         final boolean interactive = NativeSessionControlPolicy.provider(task.optString("tool"));
         taskResults = new NativeTaskResults(ui, resultTaskId, resultToken, interactive, new NativeTaskResults.Host() {
+            public TrackingService.ApprovalReview takeNotificationReview() {
+                TrackingService.ApprovalReview review = notificationReview;
+                notificationReview = null;
+                return review;
+            }
             public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
             public boolean visible() { return MainActivity.this.visible; }
             public void failure(NativeApi.Failure failure) { if (failure.status == 401 || failure.status == 403) invalidate(resultToken); }
@@ -2998,6 +3005,13 @@ public final class MainActivity extends Activity {
             String status = result.optString("status"), name = result.optString("name", "新电脑"), platform = result.optString("platform", "电脑"), expires = result.optString("expires_at");
             boolean includeReader = result.optBoolean("include_reader");
             boolean includeCollector = !result.has("include_collector") || result.optBoolean("include_collector");
+            boolean legacyCollector = !result.has("include_reader") && !result.has("include_collector") && !result.has("consent_version");
+            boolean knownScope = result.opt("include_reader") instanceof Boolean && result.opt("include_collector") instanceof Boolean
+                    && (includeReader || includeCollector);
+            boolean versioned = "desktop_v1".equals(result.opt("consent_version"));
+            boolean canApprove = legacyCollector || (knownScope && (versioned || (!includeReader && !result.has("consent_version"))));
+            JSONObject consent = versioned && knownScope ? json("consent_version", "desktop_v1", "include_reader", includeReader,
+                    "include_collector", includeCollector) : null;
             if (title != null) {
                 title.setText(includeReader && includeCollector ? "确认登录并连接" : includeReader ? "确认桌面端登录" : "确认电脑");
             }
@@ -3015,29 +3029,30 @@ public final class MainActivity extends Activity {
                 return;
             }
             String explain = includeReader && includeCollector
-                    ? "确认后，这台电脑将同时登录 Monitor 桌面端完整工作台，并连接本机任务采集器。仅连接你认得的电脑。"
+                    ? "允许这台电脑登录完整工作台，查看已同步的任务和结果、管理设备，并在支持的会话中回复或批准本次操作。同时连接这台电脑的任务采集器。"
                     : includeReader
-                    ? "确认后，这台电脑的 Monitor 桌面端将登录完整工作台，可查看任务、用量并管理设置。"
+                    ? "允许这台电脑登录完整工作台，查看已同步的任务、结果和用量，管理设备，并在支持的会话中回复或批准本次操作。"
                     : "仅连接你认得的电脑。确认后，这台电脑可以向个人服务同步任务。";
             String approveLabel = includeReader && includeCollector ? "确认登录并连接" : includeReader ? "确认登录桌面端" : "连接这台电脑";
-            column.addView(ui.body(explain, 14), wrap());
+            column.addView(ui.body(canApprove ? explain : "无法核对本次权限，请更新客户端和服务后重新扫码。", 14), wrap());
             column.addView(ui.space(12));
             TextView approve = ui.button(approveLabel, null), reject = ui.quietButton("拒绝", null);
-            approve.setOnClickListener(v -> decideComputerPairing(requestId, expires, true, approveLabel, approve, reject));
-            reject.setOnClickListener(v -> decideComputerPairing(requestId, expires, false, approveLabel, approve, reject));
+            approve.setOnClickListener(v -> decideComputerPairing(requestId, expires, true, consent, approveLabel, approve, reject));
+            reject.setOnClickListener(v -> decideComputerPairing(requestId, expires, false, null, approveLabel, approve, reject));
             boolean ready = !mutations.contains("pairing-decision:" + requestId);
-            approve.setEnabled(ready); reject.setEnabled(ready);
+            approve.setEnabled(ready && canApprove); reject.setEnabled(ready);
             column.addView(approve, wrap()); column.addView(reject, wrap());
         });
     }
-    private void decideComputerPairing(String requestId, String expires, boolean approved, String approveLabel, TextView approve, TextView reject) {
+    private void decideComputerPairing(String requestId, String expires, boolean approved, JSONObject consent, String approveLabel, TextView approve, TextView reject) {
         if (!visible || !page.equals("pairing-confirm") || !requestId.equals(selectedId) || loadedToken.isEmpty()) return;
         if (NativeApi.time(expires) <= System.currentTimeMillis()) { notice("配对已过期，请在电脑端重新发起"); return; }
         String key = "pairing-decision:" + requestId;
         if (!mutations.add(key)) return;
+        boolean approvalWasEnabled = approve.isEnabled();
         approve.setEnabled(false); reject.setEnabled(false);
         (approved ? approve : reject).setText(approved ? "正在确认…" : "正在拒绝…");
-        boolean handled = request("POST", "/api/native/computers/pairing/" + requestId + (approved ? "/approve" : "/reject"), null, (result, revision) -> {
+        boolean handled = request("POST", "/api/native/computers/pairing/" + requestId + (approved ? "/approve" : "/reject"), consent, (result, revision) -> {
             mutations.remove(key);
             if (!samePage(revision)) {
                 if (visible && page.equals("pairing-confirm") && requestId.equals(selectedId)) showPage(false);
@@ -3048,16 +3063,16 @@ public final class MainActivity extends Activity {
                 navigate(approved ? "devices" : "pairing", "");
                 return;
             }
-            resetPairingDecision(approve, reject, approveLabel);
+            resetPairingDecision(approve, reject, approveLabel, approvalWasEnabled);
         });
         if (!handled) {
             mutations.remove(key);
-            resetPairingDecision(approve, reject, approveLabel);
+            resetPairingDecision(approve, reject, approveLabel, approvalWasEnabled);
         }
     }
-    private void resetPairingDecision(TextView approve, TextView reject, String approveLabel) {
+    private void resetPairingDecision(TextView approve, TextView reject, String approveLabel, boolean canApprove) {
         approve.setText(approveLabel); reject.setText("拒绝");
-        approve.setEnabled(true); reject.setEnabled(true);
+        approve.setEnabled(canApprove); reject.setEnabled(true);
     }
     private void external(String url) {
         if (!(url.equals(NativeApi.ORIGIN + "/#/profile") || url.matches(java.util.regex.Pattern.quote(NativeApi.ORIGIN) + "/#/native-connect/[A-Za-z0-9_-]{32}"))) return;
@@ -3270,6 +3285,18 @@ public final class MainActivity extends Activity {
         if (avatarPickButton != null) { avatarPickButton.setEnabled(!avatarBusy); avatarPickButton.setText(avatarBusy ? "正在处理头像…" : "更换头像"); }
     }
     private boolean openNotification(Intent intent) {
+        notificationReview = null;
+        if (intent != null && TrackingService.ApprovalReview.ACTION.equals(intent.getAction())) {
+            setIntent(new Intent(this, MainActivity.class));
+            TrackingService.ApprovalReview review = TrackingService.ApprovalReview.from(intent);
+            if (review == null || !valid(loadedToken, sessionEpoch)) {
+                notice("这条待批通知已失效，请在工作台查看当前请求");
+                return true;
+            }
+            notificationReview = review;
+            page = "task"; selectedId = review.taskId; taskReturnDevice = ""; pageEpoch++; actionRevision++;
+            return true;
+        }
         if (intent != null && MonitorWidgetUpdater.ACTION_OPEN_USAGE.equals(intent.getAction())) {
             setIntent(new Intent(this, MainActivity.class)); page = "usage"; selectedId = ""; taskReturnDevice = ""; pageEpoch++; nextUsage = 0; return true;
         }

@@ -233,6 +233,9 @@ def test_approval_lifecycle_single_delivery_and_exact_retry_after_receipt(hub, r
     with pytest.raises(HTTPException) as exc:
         controls(hub).resolve(device, value['id'], value['revision'], receipt)
     assert exc.value.status_code == 409
+    with pytest.raises(HTTPException) as premature:
+        controls(hub).resolve(device, value['id'], value['revision'], 'cancelled', outcome='rejected')
+    assert premature.value.status_code == 409
     first = controls(hub).poll_decision(device, value['id'], value['revision'])
     assert first == {'state': 'submitted', 'decision': {k: data[k] for k in ('decision_id', 'decision', 'answers')}}
     assert controls(hub).poll_decision(device, value['id'], value['revision'])['decision'] is None

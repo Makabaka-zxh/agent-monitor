@@ -93,6 +93,13 @@ public final class NativeSessionControls {
             if (failure != null) { observedAt = 0; feedback = "暂时无法确认请求状态，请刷新后再操作"; retryAt = SystemClock.elapsedRealtime() + Math.max(0, failure.retryAfterMs); nextFetch = Math.max(SystemClock.elapsedRealtime() + 5000, retryAt); }
             else { response = value; observedAt = SystemClock.elapsedRealtime(); feedback = ""; pruneFinished(); }
             render(); renderSettings(); changed.run();
+            TrackingService.ApprovalReview review = host.takeNotificationReview();
+            if (review != null) {
+                JSONObject original = failure == null ? find(review.requestId) : null;
+                if (review.matches(taskId, original, capabilities(), now()) && !records.has(review.requestId)) {
+                    confirmApproval(original, digest(NativeSessionControlPolicy.fingerprint(original)), review);
+                } else host.notice("这条待批请求已失效或暂时无法确认");
+            }
         });
     }
     public void pause() {
@@ -663,7 +670,7 @@ public final class NativeSessionControls {
             return;
         }
         if ("approval".equals(request.optString("kind"))) {
-            TextView allow = ui.button("仅允许这一次", () -> confirmApproval(request, fingerprint)); card.addView(allow, spaced(16));
+            TextView allow = ui.button("仅允许这一次", () -> confirmApproval(request, fingerprint, null)); card.addView(allow, spaced(16));
             card.addView(ui.button("拒绝", false, () -> sendDecision(request, payload(request, "deny", new JSONArray()), fingerprint, false)), spaced(8));
         } else addQuestions(card, request, fingerprint, true);
     }
@@ -677,12 +684,20 @@ public final class NativeSessionControls {
         badge.setBackground(ui.rounded(rejected ? (ui.dark ? 0xFF423B2C : 0xFFF3EBDC) : ui.soft, 10));
         card.addView(badge, spaced(12));
     }
-    private void confirmApproval(JSONObject request, String fingerprint) {
+    private void confirmApproval(JSONObject request, String fingerprint, TrackingService.ApprovalReview review) {
         if (!usable(request, fingerprint)) return;
         if (approvalSheet != null) { approvalSheet.dismiss(); approvalSheet = null; }
         LivePresentationSheet sheet = new LivePresentationSheet(ui.activity, "确认本次批准", "取消并关闭");
         approvalSheet = sheet;
         LinearLayout body = ui.column();
+        body.addView(ui.toolBadge(request.optString("provider")), wrap());
+        body.addView(ui.text(request.optString("title"), 16, true), spaced(8));
+        String detail = request.optString("detail");
+        if (!detail.isEmpty()) {
+            TextView reason = ui.text(detail, 14, false);
+            reason.setTextIsSelectable(true);
+            body.addView(reason, spaced(8));
+        }
 
         LinearLayout codePod = ui.column();
         codePod.setBackground(ui.bordered(ui.bg, 14));
@@ -692,9 +707,9 @@ public final class NativeSessionControls {
         opText.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         opText.setLineSpacing(ui.dp(4), 1.12f);
         codePod.addView(opText, wrap());
-        body.addView(codePod, wrap());
+        body.addView(codePod, spaced(10));
 
-        body.addView(note("允许后，电脑将执行以上操作，仅限这一次请求生效。"), spaced(12));
+        body.addView(note("此决定仅允许以上这一次操作。"), spaced(12));
         body.addView(ui.space(18));
 
         LinearLayout actions = ui.row();
@@ -706,6 +721,10 @@ public final class NativeSessionControls {
 
         TextView allowBtn = ui.button("仅允许这一次", () -> {
             sheet.dismiss();
+            if (review != null && !review.matches(taskId, find(review.requestId), capabilities(), now())) {
+                host.notice("这条通知对应的待批请求已失效");
+                return;
+            }
             sendDecision(request, payload(request, "allow_once", new JSONArray()), fingerprint, false);
         });
         actions.addView(allowBtn, new LinearLayout.LayoutParams(0, -2, 1));

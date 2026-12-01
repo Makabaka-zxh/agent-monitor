@@ -333,8 +333,13 @@ class HubClient:
         qr_endpoint = endpoint == "/api/agent/pairing/start" or bool(
             re.fullmatch(rf"/api/agent/pairing/{QR_ID_PATTERN}/poll", endpoint)
         )
-        if endpoint not in {"/api/agent/register", "/api/agent/heartbeat", "/api/agent/usage", "/api/agent/results", "/api/agent/results/file", "/api/agent/results/status",
-                            "/api/agent/replies/poll", "/api/agent/replies/update"} and not qr_endpoint:
+        if endpoint not in {
+            "/api/agent/register", "/api/agent/heartbeat", "/api/agent/usage",
+            "/api/agent/results", "/api/agent/results/file", "/api/agent/results/status",
+            "/api/agent/replies/poll", "/api/agent/replies/update",
+            "/api/agent/controls/request", "/api/agent/controls/poll",
+            "/api/agent/controls/resolve", "/api/agent/controls/catalog",
+        } and not qr_endpoint:
             raise RemoteAgentError("不支持的服务接口")
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if token is not None:
@@ -603,15 +608,7 @@ class ResultSync:
                 "source_id": task["id"], "tool": task["tool"],
                 **{key: final[key] for key in ("result_id", "text", "completed_at", "truncated")}, "files": files,
             }
-            if isinstance(final.get("diff"), dict):
-                upload_payload["diff"] = final["diff"]
-            try:
-                response = client.post("/api/agent/results", upload_payload, token=config.token)
-            except RemoteAgentError as exc:
-                if "diff" not in upload_payload or not isinstance(exc.__cause__, urllib.error.HTTPError) or exc.__cause__.code != 422:
-                    raise
-                upload_payload.pop("diff", None)
-                response = client.post("/api/agent/results", upload_payload, token=config.token)
+            response = client.post("/api/agent/results", upload_payload, token=config.token)
             requested = response.get("needed_files")
             if not isinstance(requested, list) or len(requested) > MAX_FILES:
                 raise RemoteAgentError("服务返回的文件同步状态无效")

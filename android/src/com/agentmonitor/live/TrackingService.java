@@ -50,6 +50,40 @@ public final class TrackingService extends Service {
     private String title = "任务", tool = "", token = "", notificationTaskId = "";
     private String pendingApprovalId = "", pendingApprovalRevision = "", pendingApprovalTitle = "", submittedApprovalId = "";
     private boolean decisionInFlight;
+    private ApprovalReview pendingReview;
+
+    /** The notification carries an opaque handle. Its task and request belong to the live tracking session. */
+    static final class ApprovalReview {
+        static final String ACTION = "com.agentmonitor.live.REVIEW_APPROVAL";
+        final String taskId, requestId, revision;
+        private final String uri = "agentmonitor://approval-review/" + UUID.randomUUID();
+
+        private ApprovalReview(String taskId, String requestId, String revision) {
+            this.taskId = taskId;
+            this.requestId = requestId;
+            this.revision = revision;
+        }
+
+        static ApprovalReview from(Intent intent) {
+            TrackingService service = instance;
+            ApprovalReview review = service == null ? null : service.pendingReview;
+            return review != null && intent != null && ACTION.equals(intent.getAction())
+                    && review.uri.equals(intent.getDataString()) && review.current() ? review : null;
+        }
+
+        boolean current() {
+            TrackingService service = instance;
+            return service != null && service.pendingReview == this && service.accepts(service.epoch)
+                    && !service.shouldRedactLockscreen() && !service.token.isEmpty()
+                    && service.token.equals(SessionStore.token(service));
+        }
+
+        boolean matches(String task, JSONObject request, JSONObject capabilities, long now) {
+            return current() && taskId.equals(task) && NativeSessionControlPolicy.actionable(request, capabilities, now)
+                    && "approval".equals(request.optString("kind")) && requestId.equals(request.optString("id"))
+                    && revision.equals(request.optString("revision"));
+        }
+    }
     private LivePresentation.Data presentationData = new LivePresentation.Data();
     private long started, lastSuccess, lastConfirmedRunning, lastConfirmedTask, nextFetch, epoch;
     // In until-task-end mode this confirmation clock also records an explicit waiting state.
@@ -117,15 +151,14 @@ public final class TrackingService extends Service {
         if (current != null && current.recovery != null && current.recovery.matchesSession(expectedGeneration, sessionNonce))
             requestStop(context, expectedGeneration);
     }
-    public static void requestNotificationApproval(Context context, long expectedGeneration, String sessionNonce,
-                                                   String requestId, String revision, String decision) {
-        if (!"allow_once".equals(decision) && !"deny".equals(decision)) return;
+    static void requestNotificationDenial(long expectedGeneration, String sessionNonce, String requestId, String revision) {
         if (requestId == null || requestId.isEmpty() || revision == null || revision.isEmpty()) return;
         TrackingService current = instance;
         if (current == null || current.recovery == null || !current.recovery.matchesSession(expectedGeneration, sessionNonce)) return;
-        current.handler.post(() -> current.submitNotificationApproval(expectedGeneration, requestId, revision, decision));
+        current.handler.post(() -> current.submitNotificationDenial(expectedGeneration, requestId, revision));
     }
     private void clearPendingApproval() {
+        pendingReview = null;
         pendingApprovalId = "";
         pendingApprovalRevision = "";
         pendingApprovalTitle = "";
@@ -138,11 +171,14 @@ public final class TrackingService extends Service {
             clearPendingApproval();
             return;
         }
+        if (pendingReview == null || !id.equals(pendingApprovalId) || !rev.equals(pendingApprovalRevision)) {
+            pendingReview = new ApprovalReview(notificationTaskId, id, rev);
+        }
         pendingApprovalId = id;
         pendingApprovalRevision = rev;
         pendingApprovalTitle = pa.isNull("title") ? "" : clean(pa.optString("title", ""), 80);
     }
-    private void submitNotificationApproval(long expectedGeneration, String requestId, String revision, String decision) {
+    private void submitNotificationDenial(long expectedGeneration, String requestId, String revision) {
         if (!accepts(expectedGeneration) || decisionInFlight || shouldRedactLockscreen()) return;
         if (!requestId.equals(pendingApprovalId) || !revision.equals(pendingApprovalRevision)) return;
         final String submitToken = token;
@@ -157,7 +193,7 @@ public final class TrackingService extends Service {
         worker.execute(() -> {
             NativeApi.Failure failure = null;
             try {
-                NativeApprovalSender.send(submitTask, requestId, revision, decision, submitToken);
+                NativeApprovalSender.sendDenial(submitTask, requestId, revision, submitToken);
             } catch (NativeApi.Failure err) {
                 failure = err;
             }
@@ -555,24 +591,19 @@ public final class TrackingService extends Service {
                     .putExtra("generation", epoch).putExtra(EXTRA_SESSION, recovery.sessionNonce()).putExtra(EXTRA_PRESENTATION, recovery.presentationNonce());
             PendingIntent deleted = PendingIntent.getBroadcast(this, 0, dismiss, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             if (!lockscreenRedacted) {
-                if (!pendingApprovalId.isEmpty() && !pendingApprovalRevision.isEmpty() && !decisionInFlight) {
-                    Intent approveIntent = new Intent(this, ApprovalActionReceiver.class)
-                            .setData(Uri.parse("agentmonitor://tracking-approve/" + epoch + "/" + recovery.sessionNonce() + "/" + pendingApprovalId))
-                            .putExtra("generation", epoch)
-                            .putExtra(EXTRA_SESSION, recovery.sessionNonce())
-                            .putExtra("request_id", pendingApprovalId)
-                            .putExtra("revision", pendingApprovalRevision)
-                            .putExtra("decision", "allow_once");
-                    PendingIntent approveAction = PendingIntent.getBroadcast(this, 1, approveIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                if (pendingReview != null && !decisionInFlight) {
+                    Intent reviewIntent = new Intent(this, MainActivity.class).setAction(ApprovalReview.ACTION)
+                            .setData(Uri.parse(pendingReview.uri));
+                    PendingIntent reviewAction = PendingIntent.getActivity(this, 1, reviewIntent, PendingIntent.FLAG_IMMUTABLE);
                     Intent denyIntent = new Intent(this, ApprovalActionReceiver.class)
-                            .setData(Uri.parse("agentmonitor://tracking-deny/" + epoch + "/" + recovery.sessionNonce() + "/" + pendingApprovalId))
+                            .setData(Uri.parse(pendingReview.uri + "/deny"))
                             .putExtra("generation", epoch)
                             .putExtra(EXTRA_SESSION, recovery.sessionNonce())
                             .putExtra("request_id", pendingApprovalId)
                             .putExtra("revision", pendingApprovalRevision)
                             .putExtra("decision", "deny");
                     PendingIntent denyAction = PendingIntent.getBroadcast(this, 2, denyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                    builder.addAction(new Notification.Action.Builder(null, "批准本次", approveAction).build());
+                    builder.addAction(new Notification.Action.Builder(null, "查看并确认", reviewAction).build());
                     builder.addAction(new Notification.Action.Builder(null, "拒绝", denyAction).build());
                 }
                 builder.addAction(new Notification.Action.Builder(null, "停止跟踪", action).build());

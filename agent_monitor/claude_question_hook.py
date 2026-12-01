@@ -89,17 +89,11 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _finish(store, device, request_id, state, *, outcome=""):
+def _finish(store, device, request_id, state):
     with store.db:
-        cols = {r[1] for r in store.db.execute("PRAGMA table_info(task_interactions)")}
-        if "outcome" in cols and outcome:
-            store.db.execute("""UPDATE task_interactions SET state=?,outcome=?,finished_at=?,payload='',decision=''
-                WHERE device_id=? AND id=? AND command_id='' AND state IN ('pending','submitted')""",
-                (state, outcome, time.time(), device, request_id))
-        else:
-            store.db.execute("""UPDATE task_interactions SET state=?,finished_at=?,payload='',decision=''
-                WHERE device_id=? AND id=? AND command_id='' AND state IN ('pending','submitted')""",
-                (state, time.time(), device, request_id))
+        store.db.execute("""UPDATE task_interactions SET state=?,finished_at=?,payload='',decision=''
+            WHERE device_id=? AND id=? AND command_id='' AND state IN ('pending','submitted')""",
+            (state, time.time(), device, request_id))
 
 
 def handle(store, reader_id, event, output, *, wait=MAX_WAIT, interval=.5):
@@ -151,7 +145,6 @@ def handle(store, reader_id, event, output, *, wait=MAX_WAIT, interval=.5):
         if written.rowcount != 1:
             return
     final_state = "cancelled"
-    final_outcome = ""
     next_heartbeat = time.monotonic() + 3
     try:
         while time.monotonic() < deadline:
@@ -189,7 +182,6 @@ def handle(store, reader_id, event, output, *, wait=MAX_WAIT, interval=.5):
                         next_heartbeat = time.monotonic() + 3
             if decision is not None:
                 if decision["decision"] != "answer":
-                    final_outcome = "rejected"
                     return
                 answers = tuple(Answer.model_validate_json(json.dumps(answer)) for answer in decision["answers"])
                 updated = claude_answered_input(data, questions, answers)
@@ -201,7 +193,7 @@ def handle(store, reader_id, event, output, *, wait=MAX_WAIT, interval=.5):
             time.sleep(interval)
         final_state = "expired"
     finally:
-        _finish(store, device, request_id, final_state, outcome=final_outcome)
+        _finish(store, device, request_id, final_state)
 
 
 def main(argv=None):

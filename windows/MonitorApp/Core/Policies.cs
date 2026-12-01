@@ -562,8 +562,8 @@ public static class SessionControlPolicy
     public static string StateLabel(string? state, string? outcome = null)
     {
         if (outcome == "handled_on_desktop") return "已在电脑端处理";
-        if (outcome == "adopted") return "电脑已收到并已采用";
-        if (outcome == "rejected") return "电脑已收到并已拒绝";
+        if (state == "acknowledged" && outcome == "adopted") return "电脑已收到并已采用";
+        if ((state is "acknowledged" or "cancelled") && outcome == "rejected") return "电脑已收到并已拒绝";
         return state switch
         {
             "pending" => "待你处理",
@@ -595,10 +595,10 @@ public static class SessionControlPolicy
         if (sendingNow || (req.State == "pending" && hasLocalRecord))
             return "已发送 → 等待电脑接收";
         if (req.State == "submitted")
-            return req.Delivered == true ? "已发送 → 电脑已收到" : "已发送 → 等待电脑接收";
-        if (req.Outcome == "adopted")
+            return "已发送 → 等待电脑接收";
+        if (req.State == "acknowledged" && req.Outcome == "adopted")
             return "已发送 → 电脑已收到 → 已采用";
-        if (req.Outcome == "rejected" || (req.State is "forwarded" or "acknowledged" && req.DecisionKind == "deny"))
+        if ((req.State is "acknowledged" or "cancelled") && req.Outcome == "rejected")
             return "已发送 → 电脑已收到 → 已拒绝";
         if (req.State is "forwarded" or "acknowledged")
             return "已发送 → 电脑已收到";

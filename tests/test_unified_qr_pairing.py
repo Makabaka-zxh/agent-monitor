@@ -14,6 +14,10 @@ ORIGIN = "https://monitor.example.test"
 ACCOUNT = {"username": "owner", "password": "correct-horse-battery-staple"}
 
 
+def reader_consent(*, collector):
+    return {"consent_version": "desktop_v1", "include_collector": collector, "include_reader": True}
+
+
 def _pkce_pair() -> tuple[str, str]:
     verifier = secrets.token_urlsafe(48)
     return verifier, challenge_for(verifier)
@@ -44,6 +48,50 @@ def hub(tmp_path):
         ).json()
         phone_headers = {"Authorization": f"Bearer {claimed['reader_token']}"}
         yield app, browser, phone, phone_headers, desktop, csrf
+
+
+@pytest.mark.parametrize("actor", ["phone", "browser"])
+@pytest.mark.parametrize("collector", [False, True])
+def test_desktop_approval_requires_current_exact_consent(hub, actor, collector):
+    _, browser, phone, phone_headers, desktop, csrf = hub
+    verifier, challenge = _pkce_pair()
+    started = desktop.post("/api/agent/pairing/start", json={
+        "name": "测试电脑", "platform": "Windows", "include_reader": True, "include_collector": collector,
+        "code_challenge": challenge,
+    }).json()
+    client, headers, prefix = ((phone, phone_headers, "/api/native/computers/pairing") if actor == "phone" else
+                               (browser, csrf, "/api/pairing/requests"))
+    details_path = f"{prefix}/{started['request_id']}"
+    poll_path = f"/api/agent/pairing/{started['request_id']}/poll"
+    proof = {"poll_secret": started["poll_secret"], "code_verifier": verifier}
+    consent = reader_consent(collector=collector)
+    for changed in (None, {**consent, "consent_version": "unknown"}, {**consent, "include_reader": False},
+                    {**consent, "include_collector": not collector}):
+        assert client.post(details_path + "/approve", headers=headers, json=changed).status_code == 403
+        assert desktop.post(poll_path, json=proof).json()["status"] == "pending"
+    assert client.post(details_path + "/approve", headers=headers, json=consent).status_code == 200
+    assert desktop.post(poll_path, json=proof).json()["reader_token"]
+    assert desktop.post(poll_path, json=proof).status_code == 410
+
+
+def test_upgrade_requires_fresh_consent_for_unclaimed_old_desktop_grant(hub, tmp_path):
+    from agent_monitor.store import Store
+
+    app, browser, _, _, desktop, csrf = hub
+    verifier, challenge = _pkce_pair()
+    start = desktop.post("/api/agent/pairing/start", json={"name": "测试电脑", "platform": "Windows",
+                         "include_reader": True, "code_challenge": challenge}).json()
+    request_id = start["request_id"]
+    with app.state.store.lock, app.state.store.db:
+        owner_id = app.state.store.session(browser.cookies.get(COOKIE))["id"]
+        app.state.store.db.execute("UPDATE qr_pairing SET status='approved',parent_session_id=? WHERE id=?", (owner_id, request_id))
+    migrated = Store(tmp_path / "monitor.sqlite3")
+    migrated.close()
+    proof = {"poll_secret": start["poll_secret"], "code_verifier": verifier}
+    poll = f"/api/agent/pairing/{request_id}/poll"
+    assert desktop.post(poll, json=proof).json()["status"] == "pending"
+    assert browser.post(f"/api/pairing/requests/{request_id}/approve", headers=csrf, json=reader_consent(collector=True)).status_code == 200
+    assert desktop.post(poll, json=proof).json()["reader_token"]
 
 
 def test_unified_one_scan_issues_reader_token_and_collector_code(hub):
@@ -84,7 +132,9 @@ def test_unified_one_scan_issues_reader_token_and_collector_code(hub):
     assert pending.status_code == 200 and pending.json()["status"] == "pending"
 
     # Phone approves single QR code
-    approved = phone.post(f"/api/native/computers/pairing/{payload['request_id']}/approve", headers=phone_headers)
+    assert detail_json["consent_version"] == "desktop_v1"
+    approved = phone.post(f"/api/native/computers/pairing/{payload['request_id']}/approve", headers=phone_headers,
+                          json=reader_consent(collector=True))
     assert approved.status_code == 200
 
     # Wrong PKCE verifier fails closed with 401 and does NOT consume the pairing
@@ -167,7 +217,8 @@ def test_reader_only_qr_pairing_and_parent_revocation_cascade(hub):
     payload = started.json()
     assert payload["include_collector"] is False and payload["include_reader"] is True
 
-    assert phone.post(f"/api/native/computers/pairing/{payload['request_id']}/approve", headers=phone_headers).status_code == 200
+    assert phone.post(f"/api/native/computers/pairing/{payload['request_id']}/approve", headers=phone_headers,
+                      json=reader_consent(collector=False)).status_code == 200
     claimed = desktop.post(
         f"/api/agent/pairing/{payload['request_id']}/poll",
         json={"poll_secret": payload["poll_secret"], "code_verifier": verifier},
@@ -233,7 +284,8 @@ def test_unified_qr_max_readers_rolls_back_without_burning_approval(hub, monkeyp
             "code_challenge": challenge,
         },
     ).json()
-    assert phone.post(f"/api/native/computers/pairing/{started['request_id']}/approve", headers=phone_headers).status_code == 200
+    assert phone.post(f"/api/native/computers/pairing/{started['request_id']}/approve", headers=phone_headers,
+                      json=reader_consent(collector=True)).status_code == 200
 
     # Temporarily cap MAX_READERS to 1 (phone already holds 1 reader)
     monkeypatch.setattr(na, "MAX_READERS", 1)

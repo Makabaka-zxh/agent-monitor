@@ -31,6 +31,14 @@
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog"><h2 id="confirm-title"></h2><p id="confirm-description"></p><div class="dialog-actions"><button value="cancel" class="button secondary">取消</button><button value="confirm" class="button danger" id="confirm-action">确认</button></div></form>
   </dialog>
+  <dialog id="google-link-dialog" aria-labelledby="google-link-title">
+    <form method="dialog">
+      <h2 id="google-link-title">关联 Google 账号</h2>
+      <p>此 Google 账号将可以登录你的 Monitor 工作台。请先验证 Monitor 账号密码。</p>
+      <label class="field">Monitor 密码<input id="google-link-password" type="password" autocomplete="current-password" maxlength="128" required autofocus></label>
+      <div class="dialog-actions"><button value="cancel" class="button secondary" formnovalidate>取消</button><button value="confirm" class="button">验证并继续</button></div>
+    </form>
+  </dialog>
   <dialog id="help-dialog" aria-labelledby="help-title" aria-describedby="help-content">
     <h2 id="help-title"></h2>
     <div id="help-content"></div>

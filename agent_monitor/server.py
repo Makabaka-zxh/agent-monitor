@@ -77,6 +77,13 @@ class ArchiveChanges(BaseModel):
     archived: StrictBool
 
 
+class QRPairingConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    consent_version: str = Field(max_length=40)
+    include_collector: StrictBool
+    include_reader: StrictBool
+
+
 class QRPairingStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=60)
@@ -549,8 +556,9 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         return store.qr_pairing_details(qr_id(request_id))
 
     @app.post("/api/pairing/requests/{request_id}/approve")
-    def qr_approve(request_id: str, session=Depends(authenticated)):
-        return store.decide_qr_pairing(qr_id(request_id), True, parent_session_id=session["id"])
+    def qr_approve(request_id: str, payload: QRPairingConsent | None = None, session=Depends(authenticated)):
+        return store.decide_qr_pairing(qr_id(request_id), True, parent_session_id=session["id"],
+                                       consent=payload.model_dump() if payload else None)
 
     @app.post("/api/pairing/requests/{request_id}/reject")
     def qr_reject(request_id: str, session=Depends(authenticated)):
@@ -605,7 +613,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         return {"sync_output": store.preferences()["sync_output"], "antigravity_v1": True, "workspace_meta_v1": True}
 
     from .google_login import install_google_routes
-    google_enabled = install_google_routes(app, store, state_dir, public_url, authenticated, same_origin)
+    google_enabled = install_google_routes(app, store, state_dir, public_url, authenticated, same_origin, attempts)
 
     from .native_access import install_native_routes
     install_native_routes(app, store, public_url, authenticated, same_origin, google_enabled)

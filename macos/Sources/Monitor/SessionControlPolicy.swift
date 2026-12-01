@@ -180,6 +180,7 @@ struct SessionPendingRequest: Codable, Equatable, Identifiable {
     var expiresAt: Double?
     var state: String
     var decisionId: String?
+    var outcome: String?
 
     init(id: String, revision: String, turnId: String, provider: String, kind: String, title: String,
          detail: String? = "", operation: String? = "", questions: [SessionQuestion]? = [],
@@ -204,7 +205,7 @@ struct SessionPendingRequest: Codable, Equatable, Identifiable {
     )
 
     private enum CodingKeys: String, CodingKey {
-        case id, revision, turnId, provider, kind, title, detail, operation, questions, expiresAt, state, decisionId
+        case id, revision, turnId, provider, kind, title, detail, operation, questions, expiresAt, state, decisionId, outcome
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -229,6 +230,7 @@ struct SessionPendingRequest: Codable, Equatable, Identifiable {
         expiresAt = try? c.decode(Double.self, forKey: .expiresAt)
         state = (try? c.decode(String.self, forKey: .state)) ?? ""
         decisionId = try? c.decode(String.self, forKey: .decisionId)
+        outcome = try? c.decode(String.self, forKey: .outcome)
     }
 }
 
@@ -954,6 +956,9 @@ enum SessionControlPolicy {
     static func stateLabel(_ request: SessionPendingRequest?, now: Int64) -> String {
         guard let request, validRequest(request) else { return "请求信息不完整，请到电脑查看" }
         switch request.state {
+        case "acknowledged" where request.outcome == "adopted": return "电脑已收到并已采用"
+        case "acknowledged" where request.outcome == "rejected", "cancelled" where request.outcome == "rejected": return "电脑已收到并已拒绝"
+        case "cancelled" where request.outcome == "handled_on_desktop": return "已在电脑端处理"
         case "acknowledged": return "电脑已收到；执行结果请看任务状态"
         case "forwarded": return "已交给电脑，等待任务结果"
         case "submitted": return "已发送，等待电脑确认"

@@ -8,12 +8,12 @@ import re
 import threading
 import time
 
+from .task_replies import CREATED_SOURCE_PATTERN, NEW_SOURCE_PATTERN
 from .session_controls import ImageAttachment, MAX_REPLY_IMAGES, ModelSelection, reply_fingerprint
 
 
 class _RemoteInteractions:
     """A decision travels only back to the original owned executor callback."""
-    supports_adoption_upgrade = True
     def __init__(self, worker): self.worker = worker
 
     def __call__(self, request, cancelled):
@@ -25,10 +25,18 @@ class _RemoteInteractions:
             if entry.get('state') != 'running': return None
         if cancelled.is_set() or worker.stop.is_set(): return None
         worker._post('/api/agent/controls/request', {'command_id': command_id, 'source_id': source_id, 'request': payload})
+        poll = {'request_id': request['id'], 'revision': request['revision']}
         while not cancelled.is_set() and not worker.stop.is_set() and time.time() < request['expires_at']:
-            response = worker._post('/api/agent/controls/poll', {'request_id': request['id'], 'revision': request['revision']})
+            response = worker._post('/api/agent/controls/poll', poll)
             decision = response.get('decision')
-            if isinstance(decision, dict) and response.get('state') == 'submitted': return decision
+            if isinstance(decision, dict) and response.get('state') == 'submitted':
+                # A reader can be revoked while the first poll response is in transit.
+                # This second poll checks the live grant without claiming another decision.
+                current = worker._post('/api/agent/controls/poll', poll)
+                if (current.get('state') == 'submitted' and current.get('decision') is None
+                        and not cancelled.is_set() and not worker.stop.is_set() and time.time() < request['expires_at']):
+                    return decision
+                return None
             if response.get('state') not in {'pending', 'submitted'}: return None
             cancelled.wait(.5)
         return None
@@ -275,7 +283,8 @@ class RemoteReplyWorker:
     def _request_catalogs(self, requests):
         if not isinstance(requests, list) or self.stop.is_set(): return
         for source_id in requests[:4]:
-            if not isinstance(source_id, str) or not re.fullmatch(r'(codex|claude):[0-9a-f-]{36}', source_id): continue
+            if not isinstance(source_id, str) or not (CREATED_SOURCE_PATTERN.fullmatch(source_id) or NEW_SOURCE_PATTERN.fullmatch(source_id)):
+                continue
             with self.lock:
                 if source_id in self.catalog_pending or len(self.catalog_pending) >= 4: continue
                 self.catalog_pending.add(source_id)

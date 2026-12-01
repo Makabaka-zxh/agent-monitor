@@ -260,6 +260,16 @@ final class SessionControlPolicyTests: XCTestCase {
         approval.operation = "safe\u{0007}bell"
         XCTAssertFalse(SessionControlPolicy.validRequest(approval))
 
+        var reply = sampleApproval()
+        reply.state = "forwarded"
+        reply.outcome = "rejected"
+        XCTAssertEqual(SessionControlPolicy.stateLabel(reply, now: now), "已交给电脑，等待任务结果")
+        reply.state = "cancelled"
+        XCTAssertEqual(SessionControlPolicy.stateLabel(reply, now: now), "电脑已收到并已拒绝")
+        reply.state = "acknowledged"
+        reply.outcome = "adopted"
+        XCTAssertEqual(SessionControlPolicy.stateLabel(reply, now: now), "电脑已收到并已采用")
+
         let cleanApproval = sampleApproval()
         let caps = SessionCapabilities(questions: true, approvals: true, modelSettings: false)
         XCTAssertTrue(SessionControlPolicy.actionable(cleanApproval, capabilities: caps, now: now))

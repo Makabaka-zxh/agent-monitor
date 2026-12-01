@@ -55,10 +55,12 @@ def test_desktop_original_tool_mobile_flow(desktop, decision):
         timeout = time.monotonic() + 55
         card = []
         while time.monotonic() < timeout and proc.poll() is None:
-            card = client.get("/api/native/tasks/controls", headers=auth, params={"task_id": task_id}).json()["pending"]
+            listing = client.get("/api/native/tasks/controls", headers=auth, params={"task_id": task_id})
+            assert listing.status_code == 200, listing.text
+            card = listing.json()["pending"]
             if card:
                 break
-            time.sleep(.12)
+            time.sleep(.6)
         assert card and proc.poll() is None
         def badge(headers):
             tasks = client.get("/api/native/workbench", headers=headers).json()["tasks"]
@@ -85,6 +87,9 @@ def test_desktop_original_tool_mobile_flow(desktop, decision):
             assert client.post("/api/native/tasks/controls/decision", headers=auth, json=payload).json()["state"] == "forwarded"
         else:
             assert out == ""
+            if decision == "deny":
+                receipt = client.post("/api/native/tasks/controls/decision", headers=auth, json=payload).json()
+                assert receipt["state"] == "cancelled" and "outcome" not in receipt
         assert not store.db.execute("SELECT 1 FROM task_replies").fetchone()
         retry = StringIO()
         hook.handle(store, reader_id, event, retry)

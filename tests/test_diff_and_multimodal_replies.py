@@ -212,7 +212,7 @@ def test_stage_reply_images_uses_git_ignored_dir_and_cleans_up(tmp_path: Path):
     assert paths[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
 
-def test_running_local_antigravity_task_exposes_live_workspace_diff(tmp_path: Path, monkeypatch):
+def test_running_local_antigravity_task_keeps_worktree_private(tmp_path: Path, monkeypatch):
     from agent_monitor.task_results import LocalResults, TaskResults
 
     repo = tmp_path / "ag-repo"
@@ -259,8 +259,5 @@ def test_running_local_antigravity_task_exposes_live_workspace_diff(tmp_path: Pa
     svc = TaskResults(store, LocalResults(antigravity_home=tmp_path))
     res = svc.result("local-pc:antigravity:conv-1")
     assert res["available"] is False
-    assert res["diff"] is not None
-    assert res["diff"]["source"] == "working_tree"
-    assert res["diff"]["files"][0]["path"] == "app.py"
-    assert res["diff"]["additions"] == 2
-    assert res["diff"]["deletions"] == 1
+    assert res["diff"] is None
+    assert "app.py" not in json.dumps(res)

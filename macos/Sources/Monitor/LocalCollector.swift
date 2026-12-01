@@ -15,7 +15,7 @@ enum CollectorMode: String, CaseIterable, Identifiable {
         switch self {
         case .statusOnly: "手机可以查看这台 Mac 的任务状态。"
         case .results: "同步最终结果及其引用的配套文件，供已登录的设备查看和下载。"
-        case .full: "同步结果和文件，并允许已登录的设备在原会话发送回复。需要批准的操作仍在电脑处理。"
+        case .full: "同步结果和文件，并允许已登录的设备在原会话发送回复。兼容会话支持回答提问和确认单次操作。"
         }
     }
 }

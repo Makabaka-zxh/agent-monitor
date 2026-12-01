@@ -9,7 +9,7 @@ from .request_diagnostics import mark_request_phase
 
 # Share the browser API's validated inputs and Store operations. Imported only
 # once create_app has finished defining these models, avoiding a second policy.
-from .server import ArchiveChanges, Preferences, ProfileChanges
+from .server import ArchiveChanges, Preferences, ProfileChanges, QRPairingConsent
 
 
 class NativeArchiveChanges(ArchiveChanges):
@@ -150,13 +150,14 @@ def install_workspace_routes(app, access, store, bearer, reader_gate, same_origi
         return perform(request, lambda reader: store.qr_pairing_details(identity(request_id, native=True)))
 
     @app.post("/api/native/computers/pairing/{request_id}/approve")
-    def approve_pairing(request_id: str, request: Request):
+    def approve_pairing(request_id: str, request: Request, payload: QRPairingConsent | None = None):
         return perform(
             request,
             lambda reader: store.decide_qr_pairing(
                 identity(request_id, native=True),
                 True,
                 parent_session_id=reader["parent_session_id"],
+                consent=payload.model_dump() if payload else None,
             ),
             write=True,
         )
