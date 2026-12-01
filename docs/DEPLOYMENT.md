@@ -16,6 +16,8 @@ Monitor 1.0 面向个人、自托管使用。服务保存账号、设备、任�
 python -m agent_monitor --host 127.0.0.1 --port 8766 --public-url https://monitor.example.com
 ```
 
+若本机反向代理或隧道（如 Cloudflare Tunnel、Nginx）已剥离并覆盖伪造的客户端来源 IP 头，可显式附加 `--rate-limit-header CF-Connecting-IP`（或 `X-Real-IP`），以便在 `127.0.0.1` 回环转发场景下按真实访客 IP 隔离登录与配对限流桶；该选项不会放宽账号初始化或本机权限边界。
+
 将示例域名替换成自己的地址。服务所在电脑需要保持运行。如果第一次直接以公开模式启动，先在服务主机建立账号：
 
 ```sh

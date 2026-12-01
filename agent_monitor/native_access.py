@@ -386,11 +386,12 @@ class NativeAccess:
         return {"ok": True}
 
 
-def install_native_routes(app, store, public_url, authenticated, same_origin, google_enabled=lambda: False):
+def install_native_routes(app, store, public_url, authenticated, same_origin, google_enabled=lambda: False, rate_key=None):
     access = NativeAccess(store)
     access.usage = app.state.usage
     access.replies = getattr(app.state, "task_replies", None)
     app.state.native_access = access
+    client_key = rate_key or (lambda req: req.client.host if req.client else "unknown")
 
     def pairing_id(value):
         if not ID_PATTERN.fullmatch(value):
@@ -403,7 +404,7 @@ def install_native_routes(app, store, public_url, authenticated, same_origin, go
 
     def reader_gate(request):
         access.limits.check(("reader-global",), 1200)
-        access.limits.check(("reader-ip", request.client.host), READER_REQUESTS_PER_IP)
+        access.limits.check(("reader-ip", client_key(request)), READER_REQUESTS_PER_IP)
 
     @app.post("/api/native/pairing/start")
     def start(payload: NativeStart, request: Request):
@@ -413,7 +414,7 @@ def install_native_routes(app, store, public_url, authenticated, same_origin, go
         if not store.has_account():
             raise HTTPException(409, "请先建立 App 账号")
         access.limits.check(("start-global",), 30)
-        access.limits.check(("start-ip", request.client.host), 5)
+        access.limits.check(("start-ip", client_key(request)), 5)
         result = access.start(payload.device_name, payload.code_challenge, payload.mode)
         result["verification_url"] = public_url.rstrip("/") + "/#/native-connect/" + result["request_id"]
         return result
@@ -434,7 +435,7 @@ def install_native_routes(app, store, public_url, authenticated, same_origin, go
     def poll(request_id: str, payload: NativePoll, request: Request):
         same_origin(request)
         access.limits.check(("poll-global",), 1200)
-        access.limits.check(("poll-ip", request.client.host), 240)
+        access.limits.check(("poll-ip", client_key(request)), 240)
         return access.poll(pairing_id(request_id), payload.code_verifier)
 
     @app.get("/api/native/snapshot")

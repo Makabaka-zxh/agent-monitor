@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import platform
 import re
+import threading
 import time
 import unicodedata
 from collections import defaultdict, deque
@@ -31,6 +32,60 @@ from .failure_reasons import FailureCode
 
 COOKIE = "agent_monitor_session"
 logger = logging.getLogger("agent_monitor")
+_PROXY_FORWARD_HEADERS = frozenset({
+    "x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip",
+    "true-client-ip", "x-client-ip", "via", "x-forwarded-host", "x-forwarded-proto",
+})
+_FORBIDDEN_RATE_HEADERS = frozenset({
+    "host", "origin", "cookie", "authorization", "x-csrf-token", "content-type",
+    "content-length", "accept", "accept-encoding", "user-agent", "sec-fetch-site",
+    "connection", "upgrade", "x-monitor-trace",
+})
+
+
+def normalize_rate_limit_header(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("rate-limit-header 名称格式无效")
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", cleaned) or cleaned in _FORBIDDEN_RATE_HEADERS:
+        raise ValueError("rate-limit-header 必须是合法的代理来源 IP 头名称")
+    return cleaned
+
+
+def _is_loopback_peer(host: str | None) -> bool:
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _canonical_rate_ip(raw: str) -> str | None:
+    candidate = raw.strip()
+    if not candidate or len(candidate) > 128:
+        return None
+    if candidate.startswith("[") and "]" in candidate:
+        bracket_end = candidate.find("]")
+        rest = candidate[bracket_end + 1:]
+        if rest and not re.fullmatch(r":\d{1,5}", rest):
+            return None
+        candidate = candidate[1:bracket_end]
+    try:
+        addr = ipaddress.ip_address(candidate)
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False).network_address)
+    return str(addr)
 
 
 class Login(BaseModel):
@@ -234,24 +289,37 @@ class Heartbeat(BaseModel):
 
 class Attempts:
     def __init__(self):
+        self.lock = threading.Lock()
         self.entries = defaultdict(deque)
 
     def check(self, key, limit, window):
         now = time.monotonic()
-        # Bound memory from clients rotating addresses.
-        if len(self.entries) > 5000:
-            self.entries = defaultdict(deque, {k: v for k, v in self.entries.items() if v and v[-1] > now - 600})
-        queue = self.entries[key]
-        while queue and queue[0] < now - window:
-            queue.popleft()
-        if len(queue) >= limit:
-            raise HTTPException(429, "尝试过于频繁，请稍后再试", headers={"Retry-After": str(window)})
-        queue.append(now)
+        with self.lock:
+            # Bound memory from clients rotating addresses.
+            if len(self.entries) > 5000:
+                self.entries = defaultdict(deque, {k: v for k, v in self.entries.items() if v and v[-1] > now - 600})
+            queue = self.entries[key]
+            while queue and queue[0] < now - window:
+                queue.popleft()
+            if len(queue) >= limit:
+                raise HTTPException(429, "尝试过于频繁，请稍后再试", headers={"Retry-After": str(window)})
+            queue.append(now)
+
+    def release(self, key):
+        with self.lock:
+            queue = self.entries.get(key)
+            if queue:
+                queue.pop()
+                if not queue:
+                    self.entries.pop(key, None)
 
 
 def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | None = None, allowed_hosts=None,
-               request_diagnostics: bool | None = None):
+               request_diagnostics: bool | None = None, rate_limit_header: str | None = None):
     state_dir = Path(state_dir)
+    configured_rate_header = normalize_rate_limit_header(rate_limit_header)
+    if configured_rate_header and not (public_url and public_url.startswith("https://")):
+        raise ValueError("rate_limit_header requires an HTTPS public_url")
     store = Store(state_dir / "monitor.sqlite3")
     from .task_replies import TaskReplies
     from .task_results import TaskResults
@@ -419,10 +487,22 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    def rate_key(request: Request) -> str:
+        peer = request.client.host if request.client else "unknown"
+        if configured_rate_header and secure_cookie and _is_loopback_peer(peer):
+            raw = request.headers.get(configured_rate_header, "")
+            if raw and len(raw) <= 512:
+                # For comma-delimited chains (e.g. X-Forwarded-For), use the rightmost
+                # address appended by the local reverse proxy so client prefixes cannot spoof it.
+                parsed_ip = _canonical_rate_ip(raw.rsplit(",", 1)[-1])
+                if parsed_ip:
+                    return f"hdr:{parsed_ip}"
+        return peer
 
     def same_origin(request: Request):
         origin = request.headers.get("origin")
@@ -460,13 +540,16 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         if public_url:
             raise HTTPException(403, "公开服务请先在服务主机运行账号初始化命令")
         same_origin(request)
+        if any(header in request.headers for header in _PROXY_FORWARD_HEADERS):
+            raise HTTPException(403, "请先在运行同步服务的电脑上直接建立账号，不要通过反向代理初始化")
+        peer_host = request.client.host if request.client else ""
         try:
-            local = ipaddress.ip_address(request.client.host).is_loopback
+            local = ipaddress.ip_address(peer_host).is_loopback
         except ValueError:
             local = False
         if not local:
             raise HTTPException(403, "请先在运行同步服务的电脑上建立账号")
-        attempts.check((request.client.host, "login"), 8, 60)
+        attempts.check((peer_host, "login"), 8, 60)
         try:
             store.setup(credentials.username, credentials.password)
         except ValueError as exc:
@@ -476,9 +559,12 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
     @app.post("/api/login")
     def login(credentials: Login, request: Request, response: Response):
         same_origin(request)
-        attempts.check((request.client.host, "login"), 8, 60)
+        attempts.check(("login-global",), 60, 60)
+        client_bucket = (rate_key(request), "login")
+        attempts.check(client_bucket, 8, 60)
         if not store.verify_password(credentials.username, credentials.password):
             raise HTTPException(401, "账号或密码不正确")
+        attempts.release(client_bucket)
         return issue_session(response, credentials)
 
     @app.get("/api/me")
@@ -538,7 +624,8 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
             raise HTTPException(503, "扫码配对需要先配置服务的 HTTPS 公开地址")
         if not store.has_account():
             raise HTTPException(409, "请先在服务电脑建立账号")
-        attempts.check((request.client.host, "qr-start"), 5, 60)
+        attempts.check(("qr-start-global",), 30, 60)
+        attempts.check((rate_key(request), "qr-start"), 5, 60)
         result = store.create_qr_pairing(
             payload.name,
             payload.platform,
@@ -568,7 +655,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
     def qr_poll(request_id: str, payload: QRPairingPoll, request: Request):
         request_id = qr_id(request_id)
         same_origin(request)
-        attempts.check((request.client.host, "qr-poll"), 200, 60)
+        attempts.check((rate_key(request), "qr-poll"), 200, 60)
         attempts.check((request_id, "qr-poll-request"), 30, 60)
         return store.poll_qr_pairing(
             request_id,
@@ -588,7 +675,8 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
 
     @app.post("/api/agent/register")
     def register(credentials: Registration, request: Request):
-        attempts.check((request.client.host, "pair"), 10, 300)
+        attempts.check(("pair-global",), 60, 300)
+        attempts.check((rate_key(request), "pair"), 10, 300)
         try:
             return store.register(credentials.code, credentials.name, credentials.platform)
         except ValueError as exc:
@@ -613,14 +701,15 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         return {"sync_output": store.preferences()["sync_output"], "antigravity_v1": True, "workspace_meta_v1": True}
 
     from .google_login import install_google_routes
-    google_enabled = install_google_routes(app, store, state_dir, public_url, authenticated, same_origin, attempts)
+    google_enabled = install_google_routes(app, store, state_dir, public_url, authenticated, same_origin,
+                                           attempts=attempts, rate_key=rate_key)
 
     from .native_access import install_native_routes
-    install_native_routes(app, store, public_url, authenticated, same_origin, google_enabled)
+    install_native_routes(app, store, public_url, authenticated, same_origin, google_enabled, rate_key=rate_key)
 
     def agent_operation(request, operation):
         same_origin(request)
-        attempts.check((request.client.host, "agent-results"), 600, 60)
+        attempts.check((rate_key(request), "agent-results"), 600, 60)
         authorization = request.headers.get("authorization", "")
         token = authorization[7:] if authorization.startswith("Bearer ") else ""
         with store.lock, store.db:

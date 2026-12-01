@@ -62,6 +62,14 @@ public final class MonitorWidgetConfigActivity extends Activity {
             finish();
             return;
         }
+        android.appwidget.AppWidgetProviderInfo widgetInfo =
+                AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId);
+        if (widgetInfo == null
+                || widgetInfo.provider == null
+                || !getPackageName().equals(widgetInfo.provider.getPackageName())) {
+            finish();
+            return;
+        }
 
         selectedMode = savedInstanceState != null
                 ? MonitorWidgetPolicy.sanitizeMode(savedInstanceState.getString("selected_mode"))

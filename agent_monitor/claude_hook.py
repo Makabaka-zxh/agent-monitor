@@ -95,8 +95,16 @@ def record_event(payload: dict, *, state_dir: Path | str | None = None,
         return False
     stamp_ns = received_ns if received_ns is not None else time.time_ns()
     root = Path(state_dir) if state_dir is not None else state_directory()
-    directory = root / "claude-hooks" / hashlib.sha256(session.encode()).hexdigest()
-    directory.mkdir(parents=True, exist_ok=True)
+    hooks_root = root / "claude-hooks"
+    directory = hooks_root / hashlib.sha256(session.encode()).hexdigest()
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        for folder in (root, hooks_root, directory):
+            try:
+                if not folder.is_symlink():
+                    os.chmod(folder, 0o700)
+            except OSError:
+                pass
     minimal = {
         "schema": 2, "session_id": session, "event": event, "status": status,
         "updated_at": _iso(utc_now()), "project": project_name(payload.get("cwd")),

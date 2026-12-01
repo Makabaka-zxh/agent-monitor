@@ -161,7 +161,7 @@ public sealed class WindowsCollectorManager
             }
         }
         catch { }
-        return ("cmd.exe", ["/c", ExecutablePath]);
+        throw new InvalidOperationException("未找到受管理的本机连接器运行环境");
     }
 
     private static async Task<string> RunAsync(IReadOnlyList<string> args, string? origin, string? stdinText, TimeSpan timeout)

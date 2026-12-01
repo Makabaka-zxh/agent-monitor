@@ -27,10 +27,18 @@ MAX_UNTRACKED_FILE_BYTES = 32 * 1024
 SENSITIVE_NAMES = frozenset({
     ".git", ".codex", ".claude", ".ssh", ".gnupg", ".aws", ".azure", ".config", ".state",
     "state", "secrets", "credentials", "credentials.json", "auth.json", "config.json",
+    "google-oauth.json", "local.properties", "kubeconfig", ".htpasswd", ".pgpass",
     "id_rsa", "id_ed25519", "known_hosts", "authorized_keys", "cookies", "cookies.txt",
     "keychain", "login data", ".npmrc", ".pypirc", ".netrc",
 })
-SENSITIVE_SUFFIXES = frozenset({".pem", ".key", ".pfx", ".p12", ".keystore", ".jks", ".sqlite", ".sqlite3", ".db"})
+SENSITIVE_SUFFIXES = frozenset({
+    ".pem", ".key", ".pfx", ".p12", ".keystore", ".jks",
+    ".sqlite", ".sqlite3", ".db", ".tfvars", ".tfstate", ".tfvars.json",
+})
+_GIT_ESCAPES = {
+    "a": 0x07, "b": 0x08, "t": 0x09, "n": 0x0A, "v": 0x0B,
+    "f": 0x0C, "r": 0x0D, "\\": 0x5C, '"': 0x22,
+}
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(?: (.*))?$")
 
 
@@ -83,22 +91,147 @@ def _unlinked(path: Path) -> bool:
 
 
 def _is_sensitive_relpath(rel_path: str) -> bool:
-    if not rel_path or "\x00" in rel_path or rel_path.startswith(("/", "\\")):
+    if not rel_path or rel_path.startswith(("/", "\\")):
+        return True
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in rel_path):
         return True
     norm = rel_path.replace("\\", "/").strip("/")
     if not norm:
         return True
     parts = norm.split("/")
     for part in parts:
-        lower = part.lower()
-        if part in {".", ".."} or lower in SENSITIVE_NAMES:
+        if not part or part in {".", ".."}:
+            return True
+        lower = part.rstrip(" .").lower()
+        if not lower or lower in SENSITIVE_NAMES:
             return True
         if lower == ".env" or (lower.startswith(".env.") and lower != ".env.example"):
             return True
-    leaf_lower = parts[-1].lower()
-    if any(leaf_lower.endswith(ext) for ext in SENSITIVE_SUFFIXES):
+    leaf_lower = parts[-1].rstrip(" .").lower()
+    if any(leaf_lower.endswith(ext) for ext in SENSITIVE_SUFFIXES) or ".tfstate." in leaf_lower:
         return True
     return False
+
+
+def _unquote_git_token(text: str, pos: int = 0) -> tuple[str, int] | None:
+    if pos >= len(text) or text[pos] != '"':
+        return None
+    buf = bytearray()
+    i = pos + 1
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            return buf.decode("utf-8", errors="replace"), i + 1
+        if ch == "\\":
+            i += 1
+            if i >= len(text):
+                return None
+            esc = text[i]
+            if esc in _GIT_ESCAPES:
+                buf.append(_GIT_ESCAPES[esc])
+                i += 1
+                continue
+            if "0" <= esc <= "7":
+                end = min(i + 3, len(text))
+                oct_digits = esc
+                j = i + 1
+                while j < end and "0" <= text[j] <= "7":
+                    oct_digits += text[j]
+                    j += 1
+                val = int(oct_digits, 8)
+                if val > 255:
+                    return None
+                buf.append(val)
+                i = j
+                continue
+            return None
+        buf.extend(ch.encode("utf-8"))
+        i += 1
+    return None
+
+
+def _parse_diff_git_header(line: str) -> tuple[str, list[str], bool]:
+    rest = line[len("diff --git "):]
+    if not rest:
+        return "", [], True
+    if rest.startswith('"'):
+        first = _unquote_git_token(rest, 0)
+        if first is None:
+            return rest, [rest], True
+        tok1, idx = first
+        if idx >= len(rest) or rest[idx] != " ":
+            return tok1, [tok1], True
+        rem = rest[idx + 1:]
+        if not rem:
+            return tok1, [tok1], True
+        if rem.startswith('"'):
+            second = _unquote_git_token(rem, 0)
+            if second is None or second[1] != len(rem):
+                return tok1, [tok1], True
+            tok2 = second[0]
+        else:
+            if '"' in rem:
+                return tok1, [tok1], True
+            tok2 = rem
+        if not tok1.startswith("a/") or not tok2.startswith("b/"):
+            return tok2, [tok1, tok2], True
+        return tok2[2:], [tok1[2:], tok2[2:]], False
+    if rest.endswith('"'):
+        for idx in range(len(rest)):
+            if rest[idx:idx + 2] == ' "':
+                second = _unquote_git_token(rest, idx + 1)
+                if second is not None and second[1] == len(rest):
+                    tok1, tok2 = rest[:idx], second[0]
+                    if tok1.startswith("a/") and tok2.startswith("b/"):
+                        return tok2[2:], [tok1[2:], tok2[2:]], False
+        return rest, [rest], True
+    if '"' in rest or not rest.startswith("a/"):
+        return rest, [rest], True
+    if len(rest) % 2 == 1:
+        mid = len(rest) // 2
+        if rest[mid] == " " and rest[mid + 1:].startswith("b/"):
+            p1, p2 = rest[2:mid], rest[mid + 3:]
+            if p1 == p2:
+                return p2, [p1], False
+    candidates: list[str] = []
+    display_path = ""
+    pos = 2
+    while True:
+        found = rest.find(" b/", pos)
+        if found == -1:
+            break
+        a_cand, b_cand = rest[2:found], rest[found + 3:]
+        if not display_path:
+            display_path = b_cand
+        candidates.extend((a_cand, b_cand))
+        pos = found + 3
+    if not candidates:
+        return rest, [rest], True
+    return display_path, candidates, False
+
+
+def _unquote_header_path(raw: str, *, strip_ab: bool = False) -> tuple[str, bool]:
+    text = raw.strip()
+    if text == "/dev/null":
+        return "", False
+    if text.startswith('"'):
+        parsed = _unquote_git_token(text, 0)
+        if parsed is None:
+            return "", True
+        path, end = parsed
+        tail = text[end:]
+        if tail and not tail.startswith("\t"):
+            return "", True
+    else:
+        if '"' in text:
+            return "", True
+        path = text.split("\t", 1)[0]
+    if strip_ab:
+        if path.startswith(("a/", "b/")):
+            path = path[2:]
+        else:
+            return "", True
+    return path, False
 
 
 def _clean_line(raw: str) -> str:
@@ -116,7 +249,15 @@ def _git_env() -> dict[str, str]:
 
 
 def _run_git(cwd: Path, args: list[str], *, timeout: float = 3.0) -> bytes | None:
-    cmd = ["git", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "--no-optional-locks", *args]
+    cmd = [
+        "git",
+        "-c", "core.fsmonitor=false",
+        "-c", "core.quotepath=false",
+        "-c", "diff.noprefix=false",
+        "-c", "diff.mnemonicPrefix=false",
+        "--no-optional-locks",
+        *args,
+    ]
     kwargs: dict = {
         "cwd": str(cwd),
         "env": _git_env(),
@@ -160,10 +301,10 @@ def parse_unified_diff(
     for line in raw_text.splitlines():
         if line.startswith("diff --git "):
             current_hunk = None
-            m = re.match(r"^diff --git a/(.+?) b/(.+)$", line)
-            rel_path = m.group(2) if m else line[len("diff --git "):].strip()
+            rel_path, candidates, malformed = _parse_diff_git_header(line)
+            skip = malformed or not rel_path or any(_is_sensitive_relpath(p) for p in candidates)
             current = {
-                "path": rel_path[:240],
+                "path": (_clean_line(rel_path) or "unknown")[:240],
                 "status": "modified",
                 "additions": 0,
                 "deletions": 0,
@@ -171,7 +312,7 @@ def parse_unified_diff(
                 "hunks": [],
                 "line_count": 0,
                 "truncated": False,
-                "skip": _is_sensitive_relpath(rel_path),
+                "skip": skip,
             }
             files_raw.append(current)
             continue
@@ -183,18 +324,25 @@ def parse_unified_diff(
         if line.startswith("deleted file mode "):
             current["status"] = "deleted"
             continue
-        if line.startswith("rename from ") or line.startswith("rename to "):
-            current["status"] = "renamed"
-            if line.startswith("rename to "):
-                target_path = line[len("rename to "):].strip()
-                current["path"] = target_path[:240]
-                if _is_sensitive_relpath(target_path):
-                    current["skip"] = True
+        if line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            if line.startswith(("rename from ", "rename to ")):
+                current["status"] = "renamed"
+            prefix_len = len(line.split(" ", 2)[0]) + 1 + len(line.split(" ", 2)[1]) + 1
+            header_path, bad_quote = _unquote_header_path(line[prefix_len:])
+            if bad_quote or _is_sensitive_relpath(header_path):
+                current["skip"] = True
+            elif line.startswith(("rename to ", "copy to ")):
+                current["path"] = (_clean_line(header_path) or current["path"])[:240]
             continue
         if line.startswith("Binary files "):
             current["binary"] = True
             continue
-        if line.startswith(("index ", "--- ", "+++ ")):
+        if line.startswith("index "):
+            continue
+        if line.startswith(("--- ", "+++ ")):
+            header_path, bad_quote = _unquote_header_path(line[4:], strip_ab=True)
+            if bad_quote or (header_path and _is_sensitive_relpath(header_path)):
+                current["skip"] = True
             continue
         if line.startswith("@@ "):
             hm = HUNK_RE.match(line)
@@ -334,10 +482,10 @@ def collect_workspace_diff(cwd: Path, *, started_at: str = "", completed_at: str
         return None
 
     # 1. Working tree changes (staged + unstaged against HEAD, plus small untracked files)
-    wt_bytes = _run_git(cwd, ["diff", "HEAD", "--unified=2", "--no-color", "--no-ext-diff"])
+    wt_bytes = _run_git(cwd, ["diff", "HEAD", "--unified=2", "--no-color", "--no-ext-diff", "--no-textconv"])
     if wt_bytes is None:
         # Unborn HEAD fallback: staged/unstaged index diff
-        wt_bytes = _run_git(cwd, ["diff", "--unified=2", "--no-color", "--no-ext-diff"]) or b""
+        wt_bytes = _run_git(cwd, ["diff", "--unified=2", "--no-color", "--no-ext-diff", "--no-textconv"]) or b""
     wt_truncated = len(wt_bytes) > MAX_RAW_DIFF_BYTES
     wt_text = wt_bytes[:MAX_RAW_DIFF_BYTES].decode("utf-8", errors="replace")
 
@@ -375,7 +523,7 @@ def collect_workspace_diff(cwd: Path, *, started_at: str = "", completed_at: str
     if not (lower_bound <= commit_ts <= upper_bound):
         return None
 
-    commit_bytes = _run_git(cwd, ["show", "--format=", "--unified=2", "--no-color", "--no-ext-diff", "HEAD"])
+    commit_bytes = _run_git(cwd, ["show", "--format=", "--unified=2", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"])
     if not commit_bytes:
         return None
     commit_truncated = len(commit_bytes) > MAX_RAW_DIFF_BYTES

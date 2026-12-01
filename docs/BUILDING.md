@@ -132,6 +132,20 @@ python3 macos/scripts/collector_service.py pair --server https://monitor.example
 
 扫码配对沿用 HTTPS 检查；原有代码配对的本机回环测试例外保持不变。环境变量只提供命令默认值，已经完成配对的后台连接使用保存的连接配置。
 
+## Windows
+
+Windows 原生 WPF 桌面客户端（`windows/MonitorApp`）与单元测试（`windows/MonitorApp.Tests`）需要 **Windows 10/11 x64** 与 **.NET 8 SDK**：
+
+```powershell
+# 运行 C# 单元测试
+dotnet test windows/MonitorApp.Tests/MonitorApp.Tests.csproj -c Release --nologo
+
+# 构建单文件桌面客户端（产物位于 windows/dist/Monitor.exe）
+powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/build_app.ps1
+```
+
+如需将 .NET 8 运行时一并打包为自包含单文件，可追加 `-SelfContained` 参数。Windows 本机连接器依赖清单位于 `windows/scripts/requirements-connector.txt`。
+
 ## CI 范围
 
-`.github/workflows/ci.yml` 包含 Ubuntu / Windows Python 与 Web 测试、Ubuntu / Windows 更新流程主机集成测试、Windows Android 开发构建，以及 macOS 原生 Swift 测试。它只需要仓库读取权限，不使用发行 Secrets、不上传安装包、不创建 Release。CI 通过不能代替手机安装、厂商权限、macOS 原生界面或真实更新流程的验收。
+`.github/workflows/ci.yml` 包含 Ubuntu / Windows Python 与 Web 测试、Ubuntu / Windows 更新流程主机集成测试、Windows Android 开发构建与离线检查、macOS 原生 Swift 测试，以及 Windows WPF 桌面端构建与单元测试。它只需要仓库读取权限，所有外部 GitHub Actions 均按完整 Commit SHA 固定版本，不使用发行 Secrets、不上传安装包、不创建 Release。CI 通过不能代替手机安装、厂商权限、桌面真机界面或真实更新流程的验收。

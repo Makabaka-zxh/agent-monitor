@@ -50,9 +50,15 @@ DELIVERABLE_TYPES = frozenset({
 })
 SENSITIVE_PARTS = frozenset({
     ".git", ".codex", ".claude", ".ssh", ".gnupg", ".aws", ".azure", ".config", ".state",
-    "state", "secrets", "credentials", "credentials.json", "auth.json", "config.json", "id_rsa",
-    "id_ed25519", "known_hosts", "authorized_keys", "cookies", "cookies.txt", "keychain", "login data",
+    "state", "secrets", "credentials", "credentials.json", "auth.json", "config.json",
+    "google-oauth.json", "local.properties", "kubeconfig", ".htpasswd", ".pgpass",
+    ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "known_hosts",
+    "authorized_keys", "cookies", "cookies.txt", "keychain", "login data",
 })
+SENSITIVE_ENDINGS = (
+    ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks",
+    ".sqlite", ".sqlite3", ".db", ".tfvars", ".tfstate", ".tfvars.json",
+)
 
 
 def sha256(data: bytes) -> str:
@@ -348,11 +354,12 @@ def resolve_local_project(project_id: str, *, codex_home=None, claude_home=None,
 
 
 def _safe_name(name: str) -> bool:
-    lowered = name.lower()
-    return bool(name and name not in {".", ".."} and len(name) <= 180 and
+    stripped = name.rstrip(" .")
+    lowered = stripped.lower()
+    return bool(name and stripped and name not in {".", ".."} and len(name) <= 180 and
                 not any(ord(c) < 32 or ord(c) == 127 or c in "/\\:" for c in name) and
                 lowered not in SENSITIVE_PARTS and not lowered.startswith((".env", ".", "credentials", "secret")) and
-                not lowered.endswith((".pem", ".key", ".p12", ".pfx", ".sqlite", ".sqlite3", ".db")))
+                not lowered.endswith(SENSITIVE_ENDINGS) and ".tfstate." not in lowered)
 
 
 def _fingerprint(info) -> tuple:
@@ -426,7 +433,13 @@ def _safe_archive(data: bytes, suffix: str) -> bool:
             for entry in entries:
                 parts = re.split(r"[/\\]", entry.filename.strip("/"))
                 if (entry.filename.startswith(("/", "\\")) or any(p in {"..", "."} or ":" in p for p in parts)
-                        or any(p.lower() in SENSITIVE_PARTS or p.lower().startswith((".env", "secret", "credentials")) for p in parts)
+                        or any(
+                            p.rstrip(" .").lower() in SENSITIVE_PARTS
+                            or p.rstrip(" .").lower().startswith((".env", "secret", "credentials"))
+                            or p.rstrip(" .").lower().endswith(SENSITIVE_ENDINGS)
+                            or ".tfstate." in p.rstrip(" .").lower()
+                            for p in parts
+                        )
                         or stat.S_ISLNK(entry.external_attr >> 16) or entry.flag_bits & 1):
                     return False
             return True

@@ -30,24 +30,22 @@
     <receiver android:name=".StopReceiver" android:exported="false" />
     <receiver android:name=".DismissReceiver" android:exported="false" />
     <receiver android:name=".ApprovalActionReceiver" android:exported="false" />
+    <receiver android:name=".MonitorWidgetRefreshReceiver" android:exported="false" />
     <receiver android:name=".MonitorWidgetSmallProvider" android:label="@string/widget_label_small" android:exported="true">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-        <action android:name="com.agentmonitor.live.ACTION_WIDGET_REFRESH" />
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_small" />
     </receiver>
     <receiver android:name=".MonitorWidgetMediumProvider" android:label="@string/widget_label_medium" android:exported="true">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-        <action android:name="com.agentmonitor.live.ACTION_WIDGET_REFRESH" />
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_medium" />
     </receiver>
     <receiver android:name=".MonitorWidgetLargeProvider" android:label="@string/widget_label_large" android:exported="true">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-        <action android:name="com.agentmonitor.live.ACTION_WIDGET_REFRESH" />
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_large" />
     </receiver>

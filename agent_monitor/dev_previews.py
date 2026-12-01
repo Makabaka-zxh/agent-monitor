@@ -346,7 +346,9 @@ def _parse_host_port(endpoint: str) -> tuple[str, int] | None:
 
 
 def _scan_windows_listeners() -> list[tuple[int, str, int]]:
-    out = _run_quiet(["netstat", "-ano"], timeout=0.9)
+    win_root = Path(os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows")
+    netstat_exe = str(win_root / "System32" / "netstat.exe")
+    out = _run_quiet([netstat_exe, "-ano"], timeout=0.9)
     listeners: list[tuple[int, str, int]] = []
     for line in out.splitlines():
         parts = line.split()

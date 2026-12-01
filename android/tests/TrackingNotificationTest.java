@@ -1169,6 +1169,8 @@ public final class TrackingNotificationTest {
         check("查看并确认".contentEquals(unlocked.actions[0].title) && "activity".equals(reviewAction.kind)
                 && reviewAction.intent.component == MainActivity.class && (reviewAction.flags & PendingIntent.FLAG_IMMUTABLE) != 0,
                 "review opens the activity with an immutable intent");
+        check(unlocked.actions[0].authenticationRequired && !unlocked.actions[1].authenticationRequired,
+                "review action requires Android 12+ device authentication while deny stays immediate");
         check("拒绝".contentEquals(unlocked.actions[1].title) && "停止跟踪".contentEquals(unlocked.actions[2].title),
                 "deny and stop remain available");
         check(unlocked.bigText != null && unlocked.bigText.toString().contains("待批：允许运行 pytest 测试套件"),

@@ -325,3 +325,90 @@ def test_antigravity_heartbeat_can_coexist_with_other_providers_and_use_filter(h
     antigravity = next(row for row in snapshot['tasks'] if row['tool'] == 'antigravity')
     assert antigravity['status'] == 'idle' and not antigravity.get('output')
     assert 'opt-in example' not in json.dumps(snapshot)
+
+
+@pytest.mark.parametrize("header_name,header_val", [
+    ("X-Forwarded-For", "127.0.0.1"),
+    ("Forwarded", "for=127.0.0.1"),
+    ("CF-Connecting-IP", "127.0.0.1"),
+    ("X-Real-IP", "127.0.0.1"),
+])
+def test_setup_rejects_reverse_proxy_forwarded_headers_even_from_loopback(tmp_path, header_name, header_val):
+    app = create_app(tmp_path / header_name, collect_local=False)
+    with TestClient(app, base_url="http://127.0.0.1:8766", client=("127.0.0.1", 54321)) as client:
+        res = client.post(
+            "/api/setup",
+            headers={"Origin": "http://127.0.0.1:8766", header_name: header_val},
+            json=ACCOUNT,
+        )
+        assert res.status_code == 403
+        assert not app.state.store.has_account()
+
+
+def test_rate_limit_header_isolates_buckets_behind_loopback_proxy_and_blocks_spoofing(tmp_path):
+    from agent_monitor.server import normalize_rate_limit_header
+
+    for forbidden in ("Authorization", "Cookie", "Origin", "Host", "bad header!"):
+        with pytest.raises(ValueError):
+            normalize_rate_limit_header(forbidden)
+
+    public_url = "https://monitor.example.test"
+    app = create_app(
+        tmp_path,
+        collect_local=False,
+        public_url=public_url,
+        allowed_hosts=["monitor.example.test", "127.0.0.1"],
+        rate_limit_header="X-Forwarded-For",
+    )
+    app.state.store.setup(ACCOUNT["username"], ACCOUNT["password"])
+    wrong = {**ACCOUNT, "password": "wrong-password-123456"}
+
+    with TestClient(app, base_url=public_url, client=("127.0.0.1", 12345)) as proxy:
+        # Exhaust attacker's bucket using rightmost IP in X-Forwarded-For chain (spoofed left prefix ignored)
+        for idx in range(8):
+            r = proxy.post(
+                "/api/login",
+                headers={"Origin": public_url, "X-Forwarded-For": f"198.51.100.{idx}, 203.0.113.99"},
+                json=wrong,
+            )
+            assert r.status_code == 401
+        blocked = proxy.post(
+            "/api/login",
+            headers={"Origin": public_url, "X-Forwarded-For": "1.1.1.1, 203.0.113.99"},
+            json=wrong,
+        )
+        assert blocked.status_code == 429
+
+        # Legitimate visitor from a different IP is NOT locked out and can log in >8 times without self-lockout
+        for _ in range(10):
+            ok = proxy.post(
+                "/api/login",
+                headers={"Origin": public_url, "X-Forwarded-For": "198.51.100.42"},
+                json=ACCOUNT,
+            )
+            assert ok.status_code == 200
+            assert "cdn.jsdelivr.net" not in ok.headers["content-security-policy"]
+            assert "font-src 'self'" in ok.headers["content-security-policy"]
+
+    # Direct non-loopback peer cannot spoof X-Forwarded-For to rotate buckets
+    app_direct = create_app(
+        tmp_path / "direct",
+        collect_local=False,
+        public_url=public_url,
+        allowed_hosts=["monitor.example.test", "127.0.0.1"],
+        rate_limit_header="X-Forwarded-For",
+    )
+    app_direct.state.store.setup(ACCOUNT["username"], ACCOUNT["password"])
+    with TestClient(app_direct, base_url=public_url, client=("192.0.2.55", 23456)) as direct:
+        for idx in range(8):
+            assert direct.post(
+                "/api/login",
+                headers={"Origin": public_url, "X-Forwarded-For": f"198.51.100.{idx}"},
+                json=wrong,
+            ).status_code == 401
+        assert direct.post(
+            "/api/login",
+            headers={"Origin": public_url, "X-Forwarded-For": "198.51.100.250"},
+            json=wrong,
+        ).status_code == 429
+

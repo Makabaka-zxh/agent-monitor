@@ -102,13 +102,23 @@ class RemoteReplyWorker:
             self.executor.report_applied = True
 
     def _save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        with open(temporary, 'w', encoding='utf-8') as file:
-            json.dump(self.ledger, file)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temporary, self.path)
+        from .store import ensure_private_dir
+        if self.path.is_symlink():
+            raise ValueError('Refusing symbolic link reply ledger')
+        ensure_private_dir(self.path.parent)
+        temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+        fd = os.open(str(temporary), flags, 0o600)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as file:
+                if os.name != 'nt' and hasattr(os, 'fchmod'):
+                    os.fchmod(file.fileno(), 0o600)
+                json.dump(self.ledger, file)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def _emit(self, event):
         command_id = event.get('command_id', event.get('id', ''))

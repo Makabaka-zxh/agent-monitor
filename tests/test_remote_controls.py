@@ -97,3 +97,27 @@ def test_catalog_discovery_on_demand_only_and_anonymous_payload(tmp_path):
     assert hub.calls[0] == ('/api/agent/controls/catalog', {'source_id': SOURCE, 'catalog': catalog})
     assert client.executor.starts == []
     client.close()
+
+
+def test_catalog_discovery_accepts_antigravity_and_new_project_sources_only(tmp_path):
+    hub = Hub(); seen = []
+    catalog = normalize_catalog('antigravity', [{'value': 'gemini-2.5-pro', 'displayName': 'Gemini 2.5 Pro'}])
+    done = threading.Event()
+    def discover(source):
+        seen.append(source)
+        if len(seen) == 2:
+            done.set()
+        return catalog
+    client = worker(tmp_path, hub, discover)
+    ag_source = 'antigravity:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    new_proj = 'codex:new_' + 'a1b2c3' * 4
+    client._request_catalogs([
+        ag_source,
+        new_proj,
+        'codex:' + '-' * 36,
+        'claude:../../etc/passwd',
+    ])
+    assert done.wait(2)
+    assert set(seen) == {ag_source, new_proj}
+    client.close()
+

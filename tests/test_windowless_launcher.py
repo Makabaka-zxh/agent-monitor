@@ -338,3 +338,12 @@ def test_real_pythonw_no_console_smoke_stops_before_importing_server(project):
     assert not result.stdout and not result.stderr
     assert status(current)["reason"] == "loopback-port-unavailable"
     assert (current.state_dir / "monitor.sqlite3").stat().st_size == 0
+
+
+def test_settings_validate_optional_rate_limit_header(project):
+    cfg = launcher.settings("https://monitor.example.test", None, 8766, project, rate_limit_header="CF-Connecting-IP")
+    assert cfg.rate_limit_header == "cf-connecting-ip"
+    for forbidden in ("Authorization", "Cookie", "Origin", "Host", "bad header!"):
+        with pytest.raises(launcher.LauncherError, match="invalid-rate-limit-header"):
+            launcher.settings("https://monitor.example.test", None, 8766, project, rate_limit_header=forbidden)
+

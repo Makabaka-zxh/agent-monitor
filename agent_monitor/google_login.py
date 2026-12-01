@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -116,8 +117,20 @@ def google_avatar(picture: str | None) -> str | None:
         return None
 
 
-def install_google_routes(app, store, state_dir, public_url, authenticated, same_origin, attempts):
+def _clean_google_name(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = "".join(
+        " " if c.isspace() else c
+        for c in raw
+        if unicodedata.category(c) not in {"Cc", "Cf"}
+    ).strip()
+    return cleaned[:40]
+
+
+def install_google_routes(app, store, state_dir, public_url, authenticated, same_origin, attempts=None, *, rate_key=None):
     state_dir = Path(state_dir)
+    client_key = rate_key or (lambda req: req.client.host if req.client else 'unknown')
     with store.lock, store.db:
         store.db.execute('CREATE TABLE IF NOT EXISTS google_identity (id INTEGER PRIMARY KEY CHECK(id=1), subject TEXT UNIQUE NOT NULL, email TEXT NOT NULL)')
     flows: dict[str, dict] = {}
@@ -138,11 +151,18 @@ def install_google_routes(app, store, state_dir, public_url, authenticated, same
                 raise HTTPException(403, '请在独立登录的浏览器中关联 Google 账号')
             if not payload.password:
                 raise HTTPException(403, '关联 Google 账号前请验证 Monitor 密码')
-            attempts.check((request.client.host, 'login'), 8, 60)
+            login_bucket = (client_key(request), 'login')
+            if attempts is not None:
+                attempts.check(login_bucket, 8, 60)
             if not store.verify_password(owner['username'], payload.password.get_secret_value()):
                 raise HTTPException(403, 'Monitor 密码验证失败')
+            if attempts is not None:
+                attempts.release(login_bucket)
         if not store.has_account():
             raise HTTPException(403, '请先在电脑上建立 App 账号')
+        if attempts is not None:
+            attempts.check(('google-start-global',), 60, 60)
+            attempts.check((client_key(request), 'google-start'), 10, 60)
         now = time.time()
         state, browser_secret, nonce, verifier = [secrets.token_urlsafe(32) for _ in range(4)]
         with flow_lock:
@@ -196,7 +216,7 @@ def install_google_routes(app, store, state_dir, public_url, authenticated, same
         with store.lock, store.db:
             linked = store.db.execute('SELECT subject FROM google_identity WHERE id=1').fetchone()
             if flow['mode'] == 'link':
-                owner = store.valid_session_id(flow['session_id'])
+                owner = store.valid_session_id(flow['session_id'] or '', time.time())
                 if not owner or owner.get('native_reader_id'):
                     return flow_error('App 登录已失效，请重新登录后再关联。', 401)
                 if linked and not hmac.compare_digest(linked['subject'], subject):
@@ -204,13 +224,18 @@ def install_google_routes(app, store, state_dir, public_url, authenticated, same
                 store.db.execute('INSERT OR REPLACE INTO google_identity VALUES (1,?,?)', (subject, str(claims.get('email', ''))[:320]))
             elif not linked or not hmac.compare_digest(linked['subject'], subject):
                 return flow_error('此 Google 账号尚未关联。请先用现有 App 账号登录，在“个人资料”中关联。', 403)
+            saved_profile = store.db.execute('SELECT display_name, avatar FROM profile WHERE id=1').fetchone()
+        allow_name_sync = flow['mode'] == 'link' or saved_profile is None or not (saved_profile['display_name'] or '').strip()
+        allow_avatar_sync = flow['mode'] == 'link' or saved_profile is None or not (saved_profile['avatar'] or '').strip()
         changes = {}
-        name = str(claims.get('name', '')).strip()[:40]
-        if name:
-            changes['display_name'] = name
-        picture = google_avatar(claims.get('picture'))
-        if picture:
-            changes['avatar'] = picture
+        if allow_name_sync:
+            name = _clean_google_name(claims.get('name', ''))
+            if name:
+                changes['display_name'] = name
+        if allow_avatar_sync:
+            picture = google_avatar(claims.get('picture'))
+            if picture:
+                changes['avatar'] = picture
         if changes:
             store.update_profile(changes)
         response = RedirectResponse(flow['return_path'], status_code=303)

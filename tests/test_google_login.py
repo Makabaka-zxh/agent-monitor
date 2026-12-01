@@ -458,3 +458,29 @@ def test_avatar_google_host_is_bounded_normalized_and_never_redirected(monkeypat
     response.status_code = 200
     response.iter_content.return_value = [b"x" * (256 * 1024 + 1)]
     assert google.google_avatar("https://lh3.googleusercontent.com/synthetic-photo") is None
+
+
+def test_google_login_preserves_custom_profile_and_strips_bidi_controls(hub, monkeypatch):
+    app, client, csrf, _ = hub
+    linked(app.state.store)
+    provider(monkeypatch, {**IDENTITY, "name": "Google\u202eSpoofName"})
+    assert client.patch("/api/profile", headers=csrf, json={"display_name": "我的自定义昵称"}).status_code == 200
+    client.cookies.clear()
+    _, query = begin(client)
+    assert finish(client, query).status_code == 303
+    assert client.get("/api/me").json()["user"]["display_name"] == "我的自定义昵称"
+
+
+def test_google_link_callback_rejects_expired_session_and_rate_limits_start(hub, monkeypatch):
+    app, client, csrf, _ = hub
+    provider(monkeypatch)
+    _, query = begin(client, "link", csrf)
+    with app.state.store.lock, app.state.store.db:
+        app.state.store.db.execute("UPDATE sessions SET expires_at = ?", (time.time() - 10,))
+    assert finish(client, query).status_code == 401
+
+    client.cookies.clear()
+    statuses = [client.post("/api/auth/google/start", json={"mode": "login"}).status_code for _ in range(10)]
+    assert statuses[:9] == [200] * 9
+    assert statuses[9] == 429
+

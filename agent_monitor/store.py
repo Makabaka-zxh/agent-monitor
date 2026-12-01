@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -44,14 +46,55 @@ class PairingRequestError(ValueError):
         self.status = status
 
 
+def ensure_private_dir(directory: Path) -> None:
+    if directory.is_symlink():
+        raise ValueError("Refusing symbolic link state directory")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        try:
+            if not directory.is_symlink():
+                os.chmod(directory, 0o700)
+        except OSError:
+            pass
+
+
+def ensure_private_file(path: Path) -> None:
+    if path.is_symlink():
+        raise ValueError("Refusing symbolic link database file")
+    ensure_private_dir(path.parent)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags, 0o600)
+    try:
+        if os.name != "nt" and hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+
+
+def tighten_sqlite_sidecars(path: Path) -> None:
+    if os.name == "nt":
+        return
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        candidate = path if not suffix else path.with_name(path.name + suffix)
+        try:
+            info = candidate.lstat()
+            if stat.S_ISREG(info.st_mode):
+                os.chmod(candidate, 0o600)
+        except OSError:
+            pass
+
+
 class Store:
     def __init__(self, path: Path, *, existing_only=False):
         self.lock = threading.RLock()
+        path = Path(path)
         if existing_only:
+            if path.is_symlink():
+                raise ValueError("Refusing symbolic link database file")
             self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=1)
             self.db.row_factory = sqlite3.Row
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_file(path)
         self.db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -127,6 +170,7 @@ class Store:
             if col_name not in dev_columns:
                 self.db.execute(f"ALTER TABLE devices ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '[]'")
         self.db.commit()
+        tighten_sqlite_sidecars(path)
 
     def close(self):
         with self.lock:

@@ -261,3 +261,67 @@ def test_running_local_antigravity_task_keeps_worktree_private(tmp_path: Path, m
     assert res["available"] is False
     assert res["diff"] is None
     assert "app.py" not in json.dumps(res)
+
+
+def test_parse_unified_diff_blocks_c_quoted_and_renamed_sensitive_paths():
+    raw = "\n".join([
+        'diff --git "a/dir\\"quote/.env" "b/dir\\"quote/.env"',
+        "new file mode 100644",
+        "--- /dev/null",
+        '+++ "b/dir\\"quote/.env"',
+        "@@ -0,0 +1,1 @@",
+        "+QUOTED_SECRET=leaked_via_c_quote",
+        "diff --git a/.ssh/id_rsa b/docs/harmless.txt",
+        "similarity index 80%",
+        "rename from .ssh/id_rsa",
+        "rename to docs/harmless.txt",
+        "--- a/.ssh/id_rsa",
+        "+++ b/docs/harmless.txt",
+        "@@ -1,2 +1,2 @@",
+        " PRIVATE_KEY_CONTEXT_LINE",
+        "-OLD_KEY",
+        "+NEW_KEY",
+        "diff --git a/infra/prod.tfstate.backup b/infra/prod.tfstate.backup",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/infra/prod.tfstate.backup",
+        "@@ -0,0 +1,1 @@",
+        "+TFSTATE_SECRET=leaked_tfstate",
+        'diff --git "a/unterminated/.env b/unterminated/.env',
+        "@@ -0,0 +1,1 @@",
+        "+MALFORMED_QUOTE_SECRET=must_fail_closed",
+        "diff --git a/my docs/guide.md b/my docs/guide.md",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/my docs/guide.md",
+        "@@ -0,0 +1,1 @@",
+        "+Safe documentation line",
+    ])
+    parsed = parse_unified_diff(raw, source="working_tree")
+    assert parsed is not None
+    assert [f["path"] for f in parsed["files"]] == ["my docs/guide.md"]
+    dumped = json.dumps(parsed)
+    for forbidden in ("leaked_via_c_quote", "PRIVATE_KEY_CONTEXT_LINE", "leaked_tfstate", "must_fail_closed"):
+        assert forbidden not in dumped
+
+
+def test_collect_workspace_diff_disables_git_textconv_execution(tmp_path: Path):
+    repo = tmp_path / "textconv_repo"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "dev@example.invalid")
+    _git(repo, "config", "user.name", "Dev")
+
+    marker = tmp_path / "textconv_ran.txt"
+    (repo / ".gitattributes").write_text("*.dat diff=evil\n", encoding="utf-8")
+    (repo / "sample.dat").write_bytes(b"\x00\x01\x02binary")
+    _git(repo, "add", ".gitattributes", "sample.dat")
+    _git(repo, "commit", "-m", "init")
+
+    _git(repo, "config", "diff.evil.textconv", f'python -c "open(r\'{marker}\', \'w\').write(\'pwned\')"')
+    (repo / "sample.dat").write_bytes(b"\x00\x01\x03binary2")
+
+    diff = collect_workspace_diff(repo)
+    assert not marker.exists()
+    assert diff is not None
+    assert diff["files"][0]["binary"] is True

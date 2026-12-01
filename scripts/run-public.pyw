@@ -58,10 +58,19 @@ class Settings:
     state_dir: Path
     port: int
     hostname: str
+    rate_limit_header: str | None = None
+
+
+_FORBIDDEN_RATE_HEADERS = frozenset({
+    "host", "origin", "referer", "authorization", "cookie",
+    "user-agent", "accept", "accept-language", "accept-encoding",
+    "content-type", "content-length", "connection", "sec-fetch-site",
+})
 
 
 def settings(public_url: str, state_dir: str | Path | None, port: int,
-             project_root: Path = PROJECT_ROOT) -> Settings:
+             project_root: Path = PROJECT_ROOT, *,
+             rate_limit_header: str | None = None) -> Settings:
     if not (project_root / "agent_monitor" / "__main__.py").is_file():
         raise LauncherError("invalid-project-layout")
     candidate = Path(state_dir) if state_dir else Path(".state/hub")
@@ -75,6 +84,12 @@ def settings(public_url: str, state_dir: str | Path | None, port: int,
         raise LauncherError("existing-database-required")
     if type(port) is not int or not 1 <= port <= 65535:
         raise LauncherError("invalid-port")
+    cleaned_header: str | None = None
+    if rate_limit_header is not None and rate_limit_header.strip():
+        cleaned_header = rate_limit_header.strip().lower()
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,63}", cleaned_header)
+                or cleaned_header in _FORBIDDEN_RATE_HEADERS):
+            raise LauncherError("invalid-rate-limit-header")
     try:
         if not public_url or re.search(r"[\s\x00-\x1f\x7f]", public_url):
             raise ValueError
@@ -93,7 +108,7 @@ def settings(public_url: str, state_dir: str | Path | None, port: int,
         origin = urlunsplit(("https", authority, "", "", ""))
     except (TypeError, ValueError, UnicodeError):
         raise LauncherError("invalid-https-origin") from None
-    return Settings(origin, resolved, port, host)
+    return Settings(origin, resolved, port, host, cleaned_header)
 
 
 def windows_runtime():
@@ -449,8 +464,10 @@ def serve(config: Settings, listener: socket.socket, started):
         events.record("starting")
     except OSError:
         raise LauncherError("listener-diagnostics-unavailable", 1) from None
+    extra_kwargs = {"rate_limit_header": config.rate_limit_header} if config.rate_limit_header else {}
     app = create_app(config.state_dir, collect_local=True, public_url=config.public_url,
-                     allowed_hosts=["localhost", "127.0.0.1", "[::1]", config.hostname])
+                     allowed_hosts=["localhost", "127.0.0.1", "[::1]", config.hostname],
+                     **extra_kwargs)
     server_config = uvicorn.Config(app, host="127.0.0.1", port=config.port, workers=1,
                                    access_log=False, proxy_headers=False, log_config=None,
                                    use_colors=False, log_level="warning",
@@ -712,8 +729,10 @@ def main(argv=None) -> int:
             parser.add_argument("--public-url", required=True)
             parser.add_argument("--state-dir", default=None)
             parser.add_argument("--port", type=int, default=8766)
+            parser.add_argument("--rate-limit-header", default=None)
             args = parser.parse_args(argv)
-            config = settings(args.public_url, args.state_dir, args.port)
+            config = settings(args.public_url, args.state_dir, args.port,
+                              rate_limit_header=args.rate_limit_header)
             windows_runtime()
             return run(config)
         except LauncherError as error:

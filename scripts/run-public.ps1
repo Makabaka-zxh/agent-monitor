@@ -11,6 +11,7 @@ param(
 
     [string]$PythonPath = '',
     [string]$StateDir = '',
+    [string]$RateLimitHeader = '',
 
     [ValidateRange(1, 65535)]
     [int]$Port = 8766
@@ -119,6 +120,9 @@ try {
         '--state-dir', $resolvedState,
         '--public-url', $publicOrigin
     )
+    if (-not [string]::IsNullOrWhiteSpace($RateLimitHeader)) {
+        $pythonArguments += @('--rate-limit-header', $RateLimitHeader.Trim())
+    }
     Write-Host "HTTPS address: $publicOrigin"
     Write-Host "Backend: http://127.0.0.1:$Port (foreground; local collection enabled)"
     & $resolvedPython @pythonArguments

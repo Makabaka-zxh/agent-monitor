@@ -458,6 +458,20 @@ class RemoteAgentTests(unittest.TestCase):
                 agent.HubClient(url).post(f"/api/agent/pairing/{request_id}/poll", {"poll_secret": secret})
             self.assertEqual(len(requests), 1)
 
+    def test_hub_client_allows_remote_control_endpoints(self):
+        endpoints = [
+            "/api/agent/controls/request",
+            "/api/agent/controls/poll",
+            "/api/agent/controls/resolve",
+            "/api/agent/controls/catalog",
+        ]
+        with fake_hub(lambda path, payload: (200, {}, {"ok": True})) as (url, requests):
+            client = agent.HubClient(url)
+            for ep in endpoints:
+                res = client.post(ep, {"synthetic": True}, token="tok_12345678")
+                self.assertEqual(res, {"ok": True})
+            self.assertEqual([r[0] for r in requests], endpoints)
+
 
 if __name__ == "__main__":
     unittest.main()

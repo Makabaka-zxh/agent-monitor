@@ -603,7 +603,9 @@ public final class TrackingService extends Service {
                             .putExtra("revision", pendingApprovalRevision)
                             .putExtra("decision", "deny");
                     PendingIntent denyAction = PendingIntent.getBroadcast(this, 2, denyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                    builder.addAction(new Notification.Action.Builder(null, "查看并确认", reviewAction).build());
+                    Notification.Action.Builder reviewBuilder = new Notification.Action.Builder(null, "查看并确认", reviewAction);
+                    if (Build.VERSION.SDK_INT >= 31) reviewBuilder.setAuthenticationRequired(true);
+                    builder.addAction(reviewBuilder.build());
                     builder.addAction(new Notification.Action.Builder(null, "拒绝", denyAction).build());
                 }
                 builder.addAction(new Notification.Action.Builder(null, "停止跟踪", action).build());

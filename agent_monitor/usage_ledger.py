@@ -246,12 +246,14 @@ class UsageLedger:
     """
 
     def __init__(self, path):
+        from .store import ensure_private_file, tighten_sqlite_sidecars
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_file(self.path)
         self.lock = threading.RLock()
         self.db = sqlite3.connect(str(self.path), timeout=10, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
+        tighten_sqlite_sidecars(self.path)
         self.db.execute("PRAGMA busy_timeout=10000")
         self.db.executescript("""
           CREATE TABLE IF NOT EXISTS usage_events (

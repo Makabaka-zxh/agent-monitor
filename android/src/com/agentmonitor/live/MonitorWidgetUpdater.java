@@ -57,6 +57,20 @@ public final class MonitorWidgetUpdater {
         SharedPreferences.Editor editor = modePrefs(context).edit();
         for (int id : appWidgetIds) editor.remove("mode_" + id);
         editor.apply();
+        Context app = context.getApplicationContext();
+        if (!hasAnyInstances(app)) {
+            clearPayloadCache(app);
+        }
+    }
+
+    private static synchronized void clearPayloadCache(Context app) {
+        cachePrefs(app).edit()
+                .remove("workbench")
+                .remove("usage")
+                .remove("workbench_at")
+                .remove("usage_at")
+                .remove("updated_at")
+                .apply();
     }
 
     private static String connectedToken(Context context) {
@@ -107,6 +121,10 @@ public final class MonitorWidgetUpdater {
     private static synchronized void writeCachedPayload(Context app, String key, String timeKey, String serialized, String expectedToken) {
         String activeToken = connectedToken(app);
         if (activeToken.isEmpty() || !activeToken.equals(expectedToken)) return;
+        if (!hasAnyInstances(app)) {
+            clearPayloadCache(app);
+            return;
+        }
         String account = sha256(activeToken);
         reconcileAccountCache(app, account);
         long now = System.currentTimeMillis();
@@ -116,7 +134,7 @@ public final class MonitorWidgetUpdater {
                 .putLong(timeKey, now)
                 .putLong("updated_at", now)
                 .apply();
-        if (hasAnyInstances(app)) refreshAll(app);
+        refreshAll(app);
     }
 
     public static boolean hasAnyInstances(Context context) {
@@ -331,7 +349,7 @@ public final class MonitorWidgetUpdater {
         views.setOnClickPendingIntent(R.id.widget_root, contentIntent(context, appWidgetId, model));
         views.setOnClickPendingIntent(
                 R.id.widget_refresh_btn,
-                refreshIntent(context, appWidgetId, MonitorWidgetMediumProvider.class));
+                refreshIntent(context, appWidgetId));
         views.setOnClickPendingIntent(R.id.widget_config_btn, configIntent(context, appWidgetId));
         return views;
     }
@@ -366,7 +384,7 @@ public final class MonitorWidgetUpdater {
         views.setOnClickPendingIntent(R.id.widget_root, contentIntent(context, appWidgetId, model));
         views.setOnClickPendingIntent(
                 R.id.widget_refresh_btn,
-                refreshIntent(context, appWidgetId, MonitorWidgetLargeProvider.class));
+                refreshIntent(context, appWidgetId));
         views.setOnClickPendingIntent(R.id.widget_config_btn, configIntent(context, appWidgetId));
         return views;
     }
@@ -432,8 +450,8 @@ public final class MonitorWidgetUpdater {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static PendingIntent refreshIntent(Context context, int appWidgetId, Class<?> providerClass) {
-        Intent intent = new Intent(context, providerClass)
+    private static PendingIntent refreshIntent(Context context, int appWidgetId) {
+        Intent intent = new Intent(context, MonitorWidgetRefreshReceiver.class)
                 .setAction(ACTION_WIDGET_REFRESH)
                 .setData(Uri.parse("agentmonitor://widget-refresh/" + appWidgetId))
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);

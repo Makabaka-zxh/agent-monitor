@@ -62,12 +62,23 @@ public final class Notification {
     public static final class Action {
         public final CharSequence title;
         public final PendingIntent actionIntent;
-        private Action(CharSequence title, PendingIntent actionIntent) { this.title = title; this.actionIntent = actionIntent; }
+        public final boolean authenticationRequired;
+        private Action(CharSequence title, PendingIntent actionIntent, boolean authenticationRequired) {
+            this.title = title;
+            this.actionIntent = actionIntent;
+            this.authenticationRequired = authenticationRequired;
+        }
         public static final class Builder {
             private final CharSequence title;
             private final PendingIntent actionIntent;
+            private boolean authenticationRequired;
             public Builder(Object icon, CharSequence title, PendingIntent actionIntent) { this.title = title; this.actionIntent = actionIntent; }
-            public Action build() { return new Action(title, actionIntent); }
+            public Builder setAuthenticationRequired(boolean authenticationRequired) {
+                if (android.os.Build.VERSION.SDK_INT < 31) throw new NoSuchMethodError("setAuthenticationRequired requires API 31");
+                this.authenticationRequired = authenticationRequired;
+                return this;
+            }
+            public Action build() { return new Action(title, actionIntent, authenticationRequired); }
         }
     }
 }
