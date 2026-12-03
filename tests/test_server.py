@@ -68,7 +68,7 @@ def test_two_viewers_share_preferences_and_can_revoke_a_session(hub):
 
         changed = phone.patch("/api/preferences", headers=phone_csrf, json={"tool_filter": "claude", "sync_output": True})
         assert changed.status_code == 200
-        assert tablet.get("/api/me").json()["preferences"] == {"tool_filter": "claude", "sync_output": True}
+        assert tablet.get("/api/me").json()["preferences"] == {"tool_filter": "claude", "sync_output": True, "stream_depth": "light"}
         assert tablet.patch("/api/preferences", headers=tablet_csrf, json={"tool_filter": "codex"}).status_code == 200
         assert phone.get("/api/me").json()["preferences"]["tool_filter"] == "codex"
 

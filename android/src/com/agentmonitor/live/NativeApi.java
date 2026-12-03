@@ -113,6 +113,8 @@ public final class NativeApi {
         String route = path.substring(0, question), query = path.substring(question + 1);
         String[] expected;
         if ("/api/native/tasks/result".equals(route)) expected = new String[]{"task_id"};
+        else if ("/api/native/tasks/stream".equals(route)) expected = query.contains("&") ? new String[]{"task_id", "after_seq", "stream_id", "depth"} : new String[]{"task_id"};
+        else if ("/api/native/tasks/stream/item".equals(route)) expected = new String[]{"task_id", "item_id"};
         else if ("/api/native/tasks/controls".equals(route)) expected = new String[]{"task_id"};
         else if ("/api/native/tasks/result.txt".equals(route)) expected = new String[]{"task_id", "result_id"};
         else if ("/api/native/tasks/result/file".equals(route)) expected = new String[]{"task_id", "result_id", "file_id"};
@@ -127,6 +129,10 @@ public final class NativeApi {
                 if (value.isEmpty() || value.length() > 1024 || !URLEncoder.encode(value, "UTF-8").equals(encoded)) return false;
                 for (int j = 0; j < value.length(); j++) if (Character.isISOControl(value.charAt(j))) return false;
                 if (("result_id".equals(expected[i]) || "file_id".equals(expected[i])) && !value.matches("[0-9a-f]{64}")) return false;
+                if ("after_seq".equals(expected[i]) && !value.matches("[0-9]{1,6}")) return false;
+                if ("stream_id".equals(expected[i]) && !value.matches("[0-9a-f]{64}|none")) return false;
+                if ("depth".equals(expected[i]) && !("light".equals(value) || "full".equals(value))) return false;
+                if ("item_id".equals(expected[i]) && !value.matches("[A-Za-z0-9:_.-]{1,128}")) return false;
                 if ("request_id".equals(expected[i]) && !value.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) return false;
             } catch (Exception invalid) { return false; }
         }
@@ -251,6 +257,7 @@ public final class NativeApi {
                     deadline.check(); count = input.read(chunk); deadline.check();
                     if (count == -1) break;
                     int limit = "/api/native/workbench".equals(path) ? 8 * 1024 * 1024
+                            : (path.startsWith("/api/native/tasks/stream?") || path.startsWith("/api/native/tasks/stream/item?")) ? 4 * 1024 * 1024
                             : path.startsWith("/api/native/tasks/result?") ? 2 * 1024 * 1024 : 1024 * 1024;
                     if (result.size() + count > limit) throw new Failure(0, "服务返回的数据过大");
                     result.write(chunk, 0, count);

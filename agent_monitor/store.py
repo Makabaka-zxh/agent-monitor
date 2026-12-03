@@ -109,9 +109,10 @@ class Store:
             name TEXT NOT NULL, last_seen REAL NOT NULL, expires_at REAL NOT NULL
           );
           CREATE TABLE IF NOT EXISTS preferences (
-            id INTEGER PRIMARY KEY CHECK(id=1), tool_filter TEXT NOT NULL, sync_output INTEGER NOT NULL
+            id INTEGER PRIMARY KEY CHECK(id=1), tool_filter TEXT NOT NULL, sync_output INTEGER NOT NULL,
+            stream_depth TEXT NOT NULL DEFAULT 'light'
           );
-          INSERT OR IGNORE INTO preferences VALUES (1,'all',0);
+          INSERT OR IGNORE INTO preferences(id, tool_filter, sync_output) VALUES (1,'all',0);
           CREATE TABLE IF NOT EXISTS devices (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
             token_hash TEXT UNIQUE, local INTEGER NOT NULL DEFAULT 0,
@@ -169,6 +170,9 @@ class Store:
         for col_name in ("projects", "dev_ports", "preview_hosts"):
             if col_name not in dev_columns:
                 self.db.execute(f"ALTER TABLE devices ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '[]'")
+        pref_columns = {row[1] for row in self.db.execute("PRAGMA table_info(preferences)")}
+        if "stream_depth" not in pref_columns:
+            self.db.execute("ALTER TABLE preferences ADD COLUMN stream_depth TEXT NOT NULL DEFAULT 'light'")
         self.db.commit()
         tighten_sqlite_sidecars(path)
 
@@ -285,16 +289,24 @@ class Store:
 
     def preferences(self):
         with self.lock:
-            row = self.db.execute("SELECT tool_filter,sync_output FROM preferences WHERE id=1").fetchone()
-        return {"tool_filter": row["tool_filter"], "sync_output": bool(row["sync_output"])}
+            row = self.db.execute("SELECT tool_filter,sync_output,stream_depth FROM preferences WHERE id=1").fetchone()
+        depth = row["stream_depth"] if row["stream_depth"] in {"light", "full"} else "light"
+        return {"tool_filter": row["tool_filter"], "sync_output": bool(row["sync_output"]), "stream_depth": depth}
 
     def update_preferences(self, changes: dict):
         with self.lock, self.db:
             prefs = self.preferences() | changes
-            self.db.execute("UPDATE preferences SET tool_filter=?,sync_output=? WHERE id=1", (prefs["tool_filter"], int(prefs["sync_output"])))
+            depth = prefs.get("stream_depth") if prefs.get("stream_depth") in {"light", "full"} else "light"
+            prefs["stream_depth"] = depth
+            self.db.execute(
+                "UPDATE preferences SET tool_filter=?,sync_output=?,stream_depth=? WHERE id=1",
+                (prefs["tool_filter"], int(prefs["sync_output"]), depth),
+            )
             if not prefs["sync_output"]:
                 if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_results'").fetchone():
                     self.db.execute("DELETE FROM final_results")
+                if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_streams'").fetchone():
+                    self.db.execute("DELETE FROM session_streams")
                 for row in self.db.execute("SELECT device_id,source_id,payload FROM tasks").fetchall():
                     task = json.loads(row["payload"])
                     task["output"] = ""
@@ -331,7 +343,8 @@ class Store:
                 raise ValueError("配对码无效或已过期，请重新生成")
             self.db.execute("DELETE FROM pairing WHERE code_hash=?", (digest(code),))
             self.db.execute("INSERT INTO devices (id,name,platform,token_hash,last_seen) VALUES (?,?,?,?,?)", (device_id, name, platform, digest(token), now))
-        return {"device_id": device_id, "token": token, "sync_output": self.preferences()["sync_output"]}
+        prefs = self.preferences()
+        return {"device_id": device_id, "token": token, "sync_output": prefs["sync_output"], "stream_depth": prefs["stream_depth"]}
 
     def create_qr_pairing(
         self,
@@ -469,7 +482,8 @@ class Store:
             )
             if claimed.rowcount != 1:
                 raise PairingRequestError(410, "配对已过期或凭据已经领取")
-            result: dict = {"status": "approved", "sync_output": self.preferences()["sync_output"]}
+            prefs = self.preferences()
+            result: dict = {"status": "approved", "sync_output": prefs["sync_output"], "stream_depth": prefs["stream_depth"]}
             if row["include_reader"]:
                 if native_access is None:
                     raise PairingRequestError(503, "当前服务未启用桌面端原生登录")

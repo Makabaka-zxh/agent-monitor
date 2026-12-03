@@ -95,7 +95,7 @@ def test_profile_persists_across_sessions_and_store_restart(hub, tmp_path):
     finally:
         reopened.close()
     assert owner.patch("/api/profile", headers=csrf, json={"avatar": ""}).json()["user"] == {**user, "avatar": ""}
-    assert owner.get("/api/me").json()["preferences"] == {"tool_filter": "all", "sync_output": False}
+    assert owner.get("/api/me").json()["preferences"] == {"tool_filter": "all", "sync_output": False, "stream_depth": "light"}
 
 
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
@@ -290,7 +290,7 @@ def test_schema_upgrade_preserves_existing_login_preferences_and_tasks(tmp_path)
         assert migrated.verify_password(**ACCOUNT)
         assert migrated.session(token)
         assert migrated.profile()["display_name"] == ACCOUNT["username"]
-        assert migrated.preferences() == {"tool_filter": "claude", "sync_output": True}
+        assert migrated.preferences() == {"tool_filter": "claude", "sync_output": True, "stream_depth": "light"}
         assert migrated.agent_device(device["token"]) == device["device_id"]
         item = migrated.snapshot()["tasks"][0]
         assert item["archived"] is False and item["output"] == "existing test output"

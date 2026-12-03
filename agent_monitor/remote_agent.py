@@ -156,6 +156,8 @@ class AgentConfig:
     allow_insecure_lan: bool = False
     antigravity_v1: bool = field(default=False, init=False, repr=False)
     workspace_meta_v1: bool = field(default=False, init=False, repr=False)
+    stream_sync_v1: bool = field(default=False, init=False, repr=False)
+    stream_depth: str = field(default="light", init=False, repr=False)
 
 
 def default_state_dir() -> Path:
@@ -336,6 +338,7 @@ class HubClient:
         if endpoint not in {
             "/api/agent/register", "/api/agent/heartbeat", "/api/agent/usage",
             "/api/agent/results", "/api/agent/results/file", "/api/agent/results/status",
+            "/api/agent/streams", "/api/agent/streams/status",
             "/api/agent/replies/poll", "/api/agent/replies/update",
             "/api/agent/controls/request", "/api/agent/controls/poll",
             "/api/agent/controls/resolve", "/api/agent/controls/catalog",
@@ -557,6 +560,10 @@ def heartbeat(client: HubClient, config: AgentConfig, snapshot: dict[str, Any]) 
     sync_output = _output_setting(result, config.sync_output)
     config.antigravity_v1 = result.get("antigravity_v1") is True
     config.workspace_meta_v1 = result.get("workspace_meta_v1") is True
+    config.stream_sync_v1 = result.get("stream_sync_v1") is True
+    raw_depth = result.get("stream_depth")
+    if raw_depth in {"light", "full"}:
+        config.stream_depth = raw_depth
     return sync_output
 
 
@@ -570,8 +577,80 @@ class ResultSync:
     def __init__(self, local=None):
         from .task_results import LocalResults
         self.local = local or LocalResults()
+        self._streams = None
         self.done = {}
         self.cursor = 0
+        self.stream_cursor = 0
+
+    def _sync_streams(self, client, config, snapshot):
+        if not config.sync_output or not config.stream_sync_v1:
+            return
+        claude_tasks = [
+            t for t in snapshot.get("tasks", [])
+            if isinstance(t, dict) and t.get("tool") == "claude" and isinstance(t.get("id"), str)
+        ]
+        if not claude_tasks:
+            return
+        # Prioritize running/waiting tasks so live remote sessions update every tick
+        claude_tasks.sort(key=lambda t: 0 if t.get("status") in {"running", "waiting"} else 1)
+        candidates = claude_tasks[:16]
+        if self._streams is None:
+            from .session_stream import LocalSessionStreams
+            self._streams = LocalSessionStreams(self.local)
+        depth = config.stream_depth if config.stream_depth in {"light", "full"} else "light"
+        prepared: dict[str, tuple[dict, dict]] = {}
+        known_list = []
+        for task in candidates:
+            state = self._streams.read_full_state(task["id"], depth=depth)  # type: ignore[arg-type]
+            if state is None:
+                continue
+            prepared[task["id"]] = state
+            known_list.append({
+                "source_id": task["id"],
+                "stream_id": state[0]["stream_id"],
+                "depth": depth,
+            })
+        if not known_list:
+            return
+        status_resp = client.post("/api/agent/streams/status", {"streams": known_list}, token=config.token)
+        needed = status_resp.get("needed_streams")
+        if not isinstance(needed, list) or any(not isinstance(s, str) or s not in prepared for s in needed):
+            return
+        if not needed:
+            return
+        # Always flush active running/waiting streams immediately, plus round-robin idle ones
+        active_ids = {t["id"] for t in candidates if t.get("status") in {"running", "waiting"}}
+        urgent = [sid for sid in needed if sid in active_ids][:2]
+        rest = [sid for sid in needed if sid not in urgent]
+        chosen = list(urgent)
+        if rest and len(chosen) < 3:
+            self.stream_cursor %= len(rest)
+            take = 3 - len(chosen)
+            chosen.extend(rest[self.stream_cursor:self.stream_cursor + take])
+            self.stream_cursor = (self.stream_cursor + take) % len(rest)
+        for sid in chosen:
+            stream_payload, detail_map = prepared[sid]
+            # Bound detail map size per upload so one huge session never stalls heartbeat
+            bounded_details = {}
+            detail_bytes = 0
+            for dk, dv in detail_map.items():
+                enc_len = len(json.dumps(dv, ensure_ascii=False).encode("utf-8"))
+                if detail_bytes + enc_len > 1536 * 1024 or len(bounded_details) >= 80:
+                    break
+                bounded_details[dk] = dv
+                detail_bytes += enc_len
+            client.post(
+                "/api/agent/streams",
+                {
+                    "source_id": sid,
+                    "tool": "claude",
+                    "stream_id": stream_payload["stream_id"],
+                    "depth": depth,
+                    "stream": stream_payload,
+                    "details": bounded_details,
+                },
+                token=config.token,
+            )
 
     def sync(self, client, config, snapshot):
         from .task_results import CHUNK_BYTES, HEX_ID, MAX_FILES
@@ -579,6 +658,7 @@ class ResultSync:
         if not config.sync_output:
             self.done.clear()
             return
+        self._sync_streams(client, config, snapshot)
         tasks = [task for task in snapshot.get("tasks", []) if isinstance(task, dict)
                  and isinstance(task.get("id"), str) and isinstance(task.get("final_result_id"), str)
                  and (task.get("tool") != "antigravity" or config.antigravity_v1)

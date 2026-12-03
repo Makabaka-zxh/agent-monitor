@@ -122,6 +122,32 @@ final class NativeMarkdownText {
                     i = close + 2;
                     continue;
                 }
+            } else if (c == '[') {
+                int labelClose = text.indexOf(']', i + 1);
+                if (labelClose > i + 1 && labelClose + 1 < n && text.charAt(labelClose + 1) == '(') {
+                    int urlClose = text.indexOf(')', labelClose + 2);
+                    if (urlClose > labelClose + 1 && text.indexOf('\n', i) == -1) {
+                        String label = text.substring(i + 1, labelClose).trim();
+                        if (!label.isEmpty()) {
+                            boolean codeLike = label.contains("/") || label.contains(".") || label.contains("_");
+                            int start = out.length();
+                            if (codeLike) out.append('\u00a0');
+                            out.append(label);
+                            if (codeLike) out.append('\u00a0');
+                            int end = out.length();
+                            if (codeLike) {
+                                out.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                out.setSpan(new RelativeSizeSpan(0.92f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                out.setSpan(new BackgroundColorSpan(codeBg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            } else {
+                                out.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            }
+                            out.setSpan(new ForegroundColorSpan(ui.accent), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            i = urlClose + 1;
+                            continue;
+                        }
+                    }
+                }
             }
             out.append(c);
             i++;

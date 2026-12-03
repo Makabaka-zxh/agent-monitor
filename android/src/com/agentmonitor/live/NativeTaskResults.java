@@ -79,9 +79,9 @@ public final class NativeTaskResults {
     /** Sticky bottom Liquid Glass composer dock with Quick-Action Chips (#5) & Model Capsule. */
     public final LinearLayout composerView;
     private final boolean interactive;
-    private final LinearLayout outputActions, fileRows, replyCard, suggestionRow, attachmentRow, resultPod, modelCapsuleBox, imageButton, micButton;
+    private final LinearLayout resultCard, outputActions, fileRows, replyCard, readonlyReplyBar, suggestionRow, attachmentRow, resultPod, modelCapsuleBox, imageButton, micButton;
     private final HorizontalScrollView suggestionScroll, attachmentScroll;
-    private final TextView resultText, resultNote, expand, collapseAtEnd, txtButton, copyButton, replyStatus, replyAvailability, sendButton, replyToggle, replyReceiptBadge, replyAppliedLabel, modelCapsule, imageCountBadge;
+    private final TextView resultTitleText, resultText, resultNote, expand, collapseAtEnd, txtButton, copyButton, replyShortBadge, replyNoticeLine, readonlyReplyText, sendButton, replyToggle, modelCapsule, imageCountBadge;
     private final NativeUi.Icon modelCapsuleIcon, imageButtonIcon, micButtonIcon;
     private final EditText replyInput;
     private final View resultHeading, refreshButton;
@@ -94,6 +94,7 @@ public final class NativeTaskResults {
     private String resultSignature = "", snapshotMarker = "", fullText = "", requestId = "", submittedText = "", commandState = "", commandReason = "", capabilityReason = "", chipsSignature = "", lastTaskStatus = "";
     private boolean syncEnabled, replyBusy, sendBusy, downloadBusy, imageBusy, expanded, replyAvailable, knownReply, loadingDraft, filesPending, commandDelivered, lastHasError;
     private boolean replyExpanded;
+    private boolean streamMode;
     private ViewTreeObserver replyRevealTree, resultRevealTree;
     private ViewTreeObserver.OnPreDrawListener replyReveal, resultReveal;
     private volatile boolean disposed;
@@ -104,6 +105,9 @@ public final class NativeTaskResults {
     private String settingsReceiptText = "";
     private String lastContinuationState = "";
     private boolean submittedSelectionInvalid;
+    private int externalDiffCount = 0;
+    private int currentFileCount = 0;
+    private Runnable onFilesChanged;
 
     public NativeTaskResults(NativeUi ui, String taskId, String token, boolean interactive, Host host, Bundle saved) {
         this.ui = ui; this.activity = ui.activity; this.taskId = taskId; this.token = token; this.host = host; this.interactive = interactive;
@@ -121,14 +125,15 @@ public final class NativeTaskResults {
         controls = interactive ? new NativeSessionControls(ui, taskId, host, (method, path, value, done) -> request(method, path, value, done::done), preferences, preferencesKey, this::updateSend) : null;
         attentionView = interactive ? controls.view : ui.column();
 
-        LinearLayout resultCard = ui.card();
+        resultCard = ui.card();
         resultCard.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
         resultCard.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18));
 
         LinearLayout title = ui.row();
         title.setGravity(Gravity.CENTER_VERTICAL);
         resultHeading = title;
-        title.addView(ui.heading("最终结果", 17), new LinearLayout.LayoutParams(0, -2, 1));
+        resultTitleText = ui.heading("最终结果", 17);
+        title.addView(resultTitleText, new LinearLayout.LayoutParams(0, -2, 1));
 
         outputActions = ui.row();
         outputActions.setGravity(Gravity.CENTER_VERTICAL);
@@ -194,69 +199,103 @@ public final class NativeTaskResults {
         composerView.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0);
         composerView.setClickable(true);
 
+        // Compact 1-line bar when session is currently read-only with no active draft/error
+        readonlyReplyBar = ui.row();
+        readonlyReplyBar.setGravity(Gravity.CENTER_VERTICAL);
+        readonlyReplyBar.setBackground(ui.specularCard(ui.surface, 18, 0, false));
+        readonlyReplyBar.setPaddingRelative(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        readonlyReplyBar.setVisibility(View.GONE);
+        NativeUi.Icon roIcon = (NativeUi.Icon) ui.icon("info", 15);
+        roIcon.setInk(ui.muted);
+        LinearLayout.LayoutParams roIcLp = new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15));
+        roIcLp.setMarginEnd(ui.dp(8));
+        readonlyReplyBar.addView(roIcon, roIcLp);
+        readonlyReplyText = ui.text("当前暂不可继续对话", 12.5f, false);
+        readonlyReplyText.setTextColor(ui.muted);
+        readonlyReplyText.setMaxLines(2);
+        readonlyReplyText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        readonlyReplyBar.addView(readonlyReplyText, new LinearLayout.LayoutParams(0, -2, 1));
+        composerView.addView(readonlyReplyBar, wrap());
+
         replyCard = ui.column();
-        replyCard.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
-        replyCard.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        replyCard.setBackground(ui.specularCard(ui.surface, 22, 0, false));
+        replyCard.setClipToOutline(true);
+        replyCard.setPadding(0, ui.dp(9), 0, ui.dp(9));
 
         suggestionScroll = new HorizontalScrollView(activity);
         suggestionScroll.setHorizontalScrollBarEnabled(false);
+        suggestionScroll.setHorizontalFadingEdgeEnabled(false);
+        suggestionScroll.setClipToPadding(false);
+        suggestionScroll.setPaddingRelative(ui.dp(12), 0, ui.dp(12), 0);
+        suggestionScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         suggestionScroll.setVisibility(View.GONE);
         suggestionRow = ui.row();
         suggestionScroll.addView(suggestionRow, new FrameLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams chipsSpace = wrap(); chipsSpace.bottomMargin = ui.dp(8);
+        LinearLayout.LayoutParams chipsSpace = wrap(); chipsSpace.bottomMargin = ui.dp(7);
         replyCard.addView(suggestionScroll, chipsSpace);
 
         attachmentScroll = new HorizontalScrollView(activity);
         attachmentScroll.setHorizontalScrollBarEnabled(false);
+        attachmentScroll.setClipToPadding(false);
+        attachmentScroll.setPaddingRelative(ui.dp(12), 0, ui.dp(12), 0);
         attachmentScroll.setVisibility(View.GONE);
         attachmentRow = ui.row();
         attachmentRow.setGravity(Gravity.CENTER_VERTICAL);
         attachmentScroll.addView(attachmentRow, new FrameLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams attachSpace = wrap(); attachSpace.bottomMargin = ui.dp(8);
+        LinearLayout.LayoutParams attachSpace = wrap(); attachSpace.bottomMargin = ui.dp(7);
         replyCard.addView(attachmentScroll, attachSpace);
 
         LinearLayout inputRow = ui.row();
+        inputRow.setBaselineAligned(false);
         inputRow.setGravity(Gravity.BOTTOM);
+        inputRow.setPaddingRelative(ui.dp(12), 0, ui.dp(12), 0);
         replyInput = new EditText(activity); replyInput.setTypeface(ui.regular); replyInput.setTextColor(ui.text); replyInput.setHintTextColor(ui.muted);
-        replyInput.setTextSize(15); replyInput.setLineSpacing(ui.dp(4), 1.06f); replyInput.setHint("继续此会话，告诉它下一步做什么…"); replyInput.setMinLines(1); replyInput.setMaxLines(5); replyInput.setGravity(Gravity.TOP | Gravity.START);
+        replyInput.setTextSize(14.5f); replyInput.setLineSpacing(ui.dp(3.5f), 1.05f); replyInput.setHint("发消息继续此会话…"); replyInput.setMinLines(1); replyInput.setMaxLines(4); replyInput.setGravity(Gravity.TOP | Gravity.START);
         replyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        replyInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8000)}); replyInput.setBackground(ui.bordered(ui.surface, 14)); replyInput.setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(10));
+        int inputFill = ui.dark ? android.graphics.Color.parseColor("#181E27") : android.graphics.Color.parseColor("#FFFFFF");
+        replyInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8000)}); replyInput.setBackground(ui.bordered(inputFill, 14)); replyInput.setPadding(ui.dp(12), ui.dp(8.5f), ui.dp(12), ui.dp(8.5f));
         replyInput.setText(preferences.getString(preferencesKey + ":draft", draftFallback()));
-        inputRow.addView(replyInput, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(0, -2, 1);
+        inputLp.gravity = Gravity.BOTTOM;
+        inputRow.addView(replyInput, inputLp);
 
         sendButton = ui.button("发送", null);
         sendButton.setOnClickListener(v -> { ui.tickHaptic(v); send(); });
-        sendButton.setMinHeight(ui.dp(42));
-        sendButton.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
-        LinearLayout.LayoutParams sendSpace = new LinearLayout.LayoutParams(-2, -2); sendSpace.setMarginStart(ui.dp(8));
+        sendButton.setMinHeight(ui.dp(39));
+        sendButton.setTextSize(14f);
+        sendButton.setPadding(ui.dp(15), ui.dp(8.5f), ui.dp(15), ui.dp(8.5f));
+        LinearLayout.LayoutParams sendSpace = new LinearLayout.LayoutParams(-2, -2);
+        sendSpace.gravity = Gravity.BOTTOM;
+        sendSpace.setMarginStart(ui.dp(8));
         inputRow.addView(sendButton, sendSpace);
         replyCard.addView(inputRow, wrap());
 
         LinearLayout metaRow = ui.row();
         metaRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams metaSpace = wrap(); metaSpace.topMargin = ui.dp(8);
+        metaRow.setPaddingRelative(ui.dp(12), 0, ui.dp(12), 0);
+        LinearLayout.LayoutParams metaSpace = wrap(); metaSpace.topMargin = ui.dp(7);
 
         modelCapsuleBox = ui.row();
         modelCapsuleBox.setGravity(Gravity.CENTER_VERTICAL);
-        modelCapsuleBox.setPaddingRelative(ui.dp(11), ui.dp(6), ui.dp(11), ui.dp(6));
-        modelCapsuleBox.setBackground(ui.borderedRipple(ui.surface, 12));
+        modelCapsuleBox.setPaddingRelative(ui.dp(10), ui.dp(5.5f), ui.dp(10), ui.dp(5.5f));
+        modelCapsuleBox.setBackground(ui.borderedRipple(ui.surface, 11));
         modelCapsuleBox.setFocusable(true);
         modelCapsuleBox.setClickable(true);
         modelCapsuleBox.setContentDescription("模型与思考强度设置");
         modelCapsuleBox.setAccessibilityDelegate(NativeUi.buttonAccessibility());
         modelCapsuleBox.setOnClickListener(v -> showModelSettings());
 
-        modelCapsuleIcon = (NativeUi.Icon) ui.icon("settings", 14);
+        modelCapsuleIcon = (NativeUi.Icon) ui.icon("settings", 13);
         modelCapsuleIcon.setInk(ui.accent);
-        LinearLayout.LayoutParams mIconLp = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
-        mIconLp.setMarginEnd(ui.dp(6));
+        LinearLayout.LayoutParams mIconLp = new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13));
+        mIconLp.setMarginEnd(ui.dp(5));
         modelCapsuleBox.addView(modelCapsuleIcon, mIconLp);
 
-        modelCapsule = ui.text("继承电脑 ▾", 12, true);
+        modelCapsule = ui.text("继承电脑 ▾", 11.8f, true);
         ui.applyControlSpacing(modelCapsule);
         modelCapsule.setSingleLine(true);
         modelCapsule.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        modelCapsule.setMaxWidth(ui.dp(142));
+        modelCapsule.setMaxWidth(ui.dp(134));
         modelCapsule.setTextColor(ui.text);
         modelCapsule.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         modelCapsuleBox.addView(modelCapsule, new LinearLayout.LayoutParams(-2, -2));
@@ -264,18 +303,18 @@ public final class NativeTaskResults {
 
         imageButton = ui.row();
         imageButton.setGravity(Gravity.CENTER);
-        imageButton.setMinimumHeight(ui.dp(32));
-        imageButton.setMinimumWidth(ui.dp(34));
-        imageButton.setPaddingRelative(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
-        imageButton.setBackground(ui.borderedRipple(ui.surface, 12));
+        imageButton.setMinimumHeight(ui.dp(30));
+        imageButton.setMinimumWidth(ui.dp(32));
+        imageButton.setPaddingRelative(ui.dp(7.5f), ui.dp(5.5f), ui.dp(7.5f), ui.dp(5.5f));
+        imageButton.setBackground(ui.borderedRipple(ui.surface, 11));
         imageButton.setFocusable(true);
         imageButton.setClickable(true);
         imageButton.setContentDescription("附带截图或图片");
         imageButton.setAccessibilityDelegate(NativeUi.buttonAccessibility());
         imageButton.setOnClickListener(v -> pickImages());
-        imageButtonIcon = (NativeUi.Icon) ui.icon("image", 15);
+        imageButtonIcon = (NativeUi.Icon) ui.icon("image", 14);
         imageButtonIcon.setInk(ui.accent);
-        imageButton.addView(imageButtonIcon, new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15)));
+        imageButton.addView(imageButtonIcon, new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
         imageCountBadge = ui.text("", 11, true);
         imageCountBadge.setTextColor(ui.accent);
         imageCountBadge.setVisibility(View.GONE);
@@ -288,57 +327,40 @@ public final class NativeTaskResults {
 
         micButton = ui.row();
         micButton.setGravity(Gravity.CENTER);
-        micButton.setMinimumHeight(ui.dp(32));
-        micButton.setMinimumWidth(ui.dp(34));
-        micButton.setPaddingRelative(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
-        micButton.setBackground(ui.borderedRipple(ui.surface, 12));
+        micButton.setMinimumHeight(ui.dp(30));
+        micButton.setMinimumWidth(ui.dp(32));
+        micButton.setPaddingRelative(ui.dp(7.5f), ui.dp(5.5f), ui.dp(7.5f), ui.dp(5.5f));
+        micButton.setBackground(ui.borderedRipple(ui.surface, 11));
         micButton.setFocusable(true);
         micButton.setClickable(true);
         micButton.setContentDescription("语音口述输入");
         micButton.setAccessibilityDelegate(NativeUi.buttonAccessibility());
         micButton.setOnClickListener(v -> startVoiceInput());
-        micButtonIcon = (NativeUi.Icon) ui.icon("mic", 15);
+        micButtonIcon = (NativeUi.Icon) ui.icon("mic", 14);
         micButtonIcon.setInk(ui.accent);
-        micButton.addView(micButtonIcon, new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15)));
+        micButton.addView(micButtonIcon, new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
         LinearLayout.LayoutParams micBtnLp = new LinearLayout.LayoutParams(-2, -2);
         micBtnLp.setMarginStart(ui.dp(6));
         metaRow.addView(micButton, micBtnLp);
 
-        LinearLayout statusCol = ui.column();
-        statusCol.setGravity(Gravity.END);
-        LinearLayout.LayoutParams statusColParams = new LinearLayout.LayoutParams(0, -2, 1);
-        statusColParams.setMarginStart(ui.dp(10));
-        replyReceiptBadge = ui.text("", 12, true);
-        ui.applyControlSpacing(replyReceiptBadge);
-        replyReceiptBadge.setSingleLine(true);
-        replyReceiptBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        replyReceiptBadge.setGravity(Gravity.END);
-        replyReceiptBadge.setVisibility(View.GONE);
-        statusCol.addView(replyReceiptBadge, wrap());
-
-        replyStatus = ui.text("", 12, false);
-        ui.applyControlSpacing(replyStatus);
-        replyStatus.setTextColor(ui.muted);
-        replyStatus.setSingleLine(true);
-        replyStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        replyStatus.setGravity(Gravity.END);
-        statusCol.addView(replyStatus, wrap());
-        metaRow.addView(statusCol, statusColParams);
+        replyShortBadge = ui.text("", 11.5f, false);
+        ui.applyControlSpacing(replyShortBadge);
+        replyShortBadge.setSingleLine(true);
+        replyShortBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        replyShortBadge.setGravity(Gravity.END);
+        LinearLayout.LayoutParams shortBadgeLp = new LinearLayout.LayoutParams(0, -2, 1);
+        shortBadgeLp.setMarginStart(ui.dp(8));
+        metaRow.addView(replyShortBadge, shortBadgeLp);
         replyCard.addView(metaRow, metaSpace);
 
-        replyAppliedLabel = ui.text("", 12, true);
-        ui.applyControlSpacing(replyAppliedLabel);
-        replyAppliedLabel.setTextColor(ui.accent);
-        replyAppliedLabel.setPadding(0, ui.dp(4), 0, 0);
-        replyAppliedLabel.setVisibility(View.GONE);
-        replyCard.addView(replyAppliedLabel, wrap());
-
-        replyAvailability = ui.text("", 12, false);
-        ui.applyControlSpacing(replyAvailability);
-        replyAvailability.setTextColor(ui.muted);
-        replyAvailability.setPadding(0, ui.dp(3), 0, 0);
-        replyAvailability.setVisibility(View.GONE);
-        replyCard.addView(replyAvailability, wrap());
+        replyNoticeLine = ui.text("", 11.5f, false);
+        ui.applyControlSpacing(replyNoticeLine);
+        replyNoticeLine.setMaxLines(2);
+        replyNoticeLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        replyNoticeLine.setLineSpacing(ui.dp(2f), 1.05f);
+        replyNoticeLine.setPaddingRelative(ui.dp(12), ui.dp(5), ui.dp(12), 0);
+        replyNoticeLine.setVisibility(View.GONE);
+        replyCard.addView(replyNoticeLine, wrap());
 
         replyToggle = ui.button("继续此会话", this::toggleReply);
         replyToggle.setVisibility(View.GONE);
@@ -458,6 +480,52 @@ public final class NativeTaskResults {
         refreshSuggestions();
     }
 
+    public void setStreamMode(boolean enabled) {
+        if (this.streamMode == enabled) return;
+        this.streamMode = enabled;
+        resultTitleText.setText(enabled ? "本轮结果与附件" : "最终结果");
+        resultTitleText.setTextSize(enabled ? 16f : 17f);
+        applyStreamResultMode();
+    }
+
+    private void applyStreamResultMode() {
+        if (!streamMode) {
+            resultCard.setVisibility(View.VISIBLE);
+            resultPod.setVisibility(View.VISIBLE);
+            return;
+        }
+        expand.setVisibility(View.GONE);
+        resultPod.setVisibility(View.GONE);
+        collapseAtEnd.setVisibility(View.GONE);
+        diffSlot.setVisibility(View.GONE);
+        boolean hasExportOrFiles = syncEnabled && (!fullText.isEmpty() || currentFileCount > 0 || resultNote.getVisibility() == View.VISIBLE);
+        resultCard.setVisibility(hasExportOrFiles ? View.VISIBLE : View.GONE);
+    }
+
+    public int deliverableFileCount() {
+        return currentFileCount;
+    }
+
+    public void setOnFilesChanged(Runnable callback) {
+        this.onFilesChanged = callback;
+    }
+
+    public void setExternalDiffCount(int count) {
+        int clamped = Math.max(0, count);
+        if (this.externalDiffCount != clamped) {
+            this.externalDiffCount = clamped;
+            refreshSuggestions();
+        }
+    }
+
+    private void updateSuggestionVisibility() {
+        if (!interactive) return;
+        boolean hasDraft = !replyInput.getText().toString().trim().isEmpty() || !attachments.isEmpty();
+        boolean canOffer = suggestionRow.getChildCount() > 0 && !hasDraft && !sendBusy && !unresolved()
+                && (!knownReply || replyAvailable);
+        suggestionScroll.setVisibility(canOffer ? View.VISIBLE : View.GONE);
+    }
+
     private void refreshSuggestions() {
         if (!interactive) return;
         int loopbackPort = 0;
@@ -473,9 +541,10 @@ public final class NativeTaskResults {
             }
         }
         boolean wasPlanTurn = settingsReceiptText.contains("计划模式");
+        int effectiveDiffFiles = Math.max(diffCard.fileCount(), externalDiffCount);
         List<NativeReplyPresentationPolicy.Suggestion> contextual =
                 NativeReplyPresentationPolicy.quickSuggestions(
-                        lastTaskStatus, lastHasError, diffCard.fileCount(), wasPlanTurn, loopbackPort, loopbackPrompt);
+                        lastTaskStatus, lastHasError, effectiveDiffFiles, wasPlanTurn, loopbackPort, loopbackPrompt);
 
         StringBuilder sig = new StringBuilder();
         for (NativeReplyPresentationPolicy.Suggestion c : contextual) {
@@ -484,7 +553,10 @@ public final class NativeTaskResults {
             }
         }
         String nextSig = sig.toString();
-        if (nextSig.equals(chipsSignature)) return;
+        if (nextSig.equals(chipsSignature)) {
+            updateSuggestionVisibility();
+            return;
+        }
         chipsSignature = nextSig;
         suggestionRow.removeAllViews();
         if (contextual.isEmpty() || nextSig.isEmpty()) {
@@ -506,7 +578,7 @@ public final class NativeTaskResults {
             if (suggestionRow.getChildCount() > 0) lp.setMarginStart(ui.dp(8));
             suggestionRow.addView(pill, lp);
         }
-        suggestionScroll.setVisibility(suggestionRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        updateSuggestionVisibility();
     }
 
     private void pickImages() {
@@ -679,7 +751,7 @@ public final class NativeTaskResults {
                 if (replyReveal != this) return true;
                 cancelReplyReveal();
                 if (!current() || !host.visible() || !replyCard.isShown()) return true;
-                View target = replyInput.isEnabled() ? replyInput : replyStatus;
+                View target = replyInput.isEnabled() ? replyInput : replyShortBadge;
                 if (!target.isShown() || target.getWidth() == 0 || target.getHeight() == 0) return true;
                 target.requestRectangleOnScreen(new Rect(0, 0, target.getWidth(), target.getHeight()), false);
                 if (target == replyInput && replyInput.hasWindowFocus() && replyInput.requestFocus()) {
@@ -712,6 +784,8 @@ public final class NativeTaskResults {
             if (!syncEnabled) {
                 result = null; fullText = ""; resultSignature = "";
                 diffCard.clear();
+                currentFileCount = 0;
+                if (onFilesChanged != null) onFilesChanged.run();
                 fileRows.removeAllViews(); outputActions.setVisibility(View.GONE);
                 expand.setVisibility(View.GONE); collapseAtEnd.setVisibility(View.GONE);
                 styleResultWell(false);
@@ -720,6 +794,7 @@ public final class NativeTaskResults {
                 styleResultWell(false);
                 setText(resultText, "正在读取最终结果…");
             }
+            applyStreamResultMode();
         }
         refreshSuggestions();
         String marker = task.optString("final_result_id") + "|" + task.optString("final_result_at") + "|" + task.optString("status");
@@ -816,11 +891,20 @@ public final class NativeTaskResults {
         }
         outputActions.setVisibility(fullText.isEmpty() ? View.GONE : View.VISIBLE);
         setResultNote(result.optBoolean("truncated") ? "结果超出同步上限，完整内容请在电脑查看" : "");
-        diffCard.bind(result.optJSONObject("diff"));
+        if (!streamMode) {
+            diffCard.bind(result.optJSONObject("diff"));
+        } else {
+            diffCard.clear();
+        }
         refreshSuggestions();
         fileRows.removeAllViews(); filesPending = false; JSONArray files = result.optJSONArray("files");
+        int nextFiles = files == null ? 0 : files.length();
+        if (nextFiles != currentFileCount) {
+            currentFileCount = nextFiles;
+            if (onFilesChanged != null) onFilesChanged.run();
+        }
         if (files != null && files.length() > 0) {
-            fileRows.addView(ui.space(18)); fileRows.addView(ui.heading("配套文件", 16), wrap()); fileRows.addView(ui.space(6));
+            fileRows.addView(ui.space(streamMode ? 12 : 18)); fileRows.addView(ui.heading("配套文件", 16), wrap()); fileRows.addView(ui.space(6));
             for (int i = 0; i < files.length(); i++) {
                 JSONObject file = files.optJSONObject(i); if (file == null) continue;
                 final Download download = fileDownload(file); if (download == null) continue;
@@ -831,6 +915,7 @@ public final class NativeTaskResults {
             }
         }
         updateDownloadButtons();
+        applyStreamResultMode();
     }
     private void renderText() {
         if (fullText.isEmpty()) return;
@@ -987,8 +1072,8 @@ public final class NativeTaskResults {
         boolean pending = unresolved();
         controls.setReplyLocked(sendBusy || pending);
         controls.setLastAppliedSummary(settingsReceiptText.startsWith("本轮实际使用：") ? settingsReceiptText : "");
-        boolean inputInteractive = !sendBusy && !pending && !imageBusy;
-        replyInput.setEnabled(inputInteractive); replyInput.setAlpha(inputInteractive ? 1f : .7f);
+        boolean inputInteractive = !sendBusy && !pending && !imageBusy && (!knownReply || replyAvailable);
+        replyInput.setEnabled(inputInteractive); replyInput.setAlpha(inputInteractive ? 1f : .72f);
         imageButton.setEnabled(inputInteractive); imageButton.setAlpha(inputInteractive ? 1f : .5f);
         micButton.setEnabled(inputInteractive); micButton.setAlpha(inputInteractive ? 1f : .5f);
         boolean retry = pending && canRetryOriginal();
@@ -1001,27 +1086,75 @@ public final class NativeTaskResults {
                 ? "" : NativeReplyPresentationPolicy.replyReceipt(sendBusy, commandState, commandDelivered);
         String baseStatus = NativeReplyPresentationPolicy.commandStatus(sendBusy, pending, commandState, retry, commandReason);
         String availability = NativeReplyPresentationPolicy.capabilityStatus(sendBusy, pending, knownReply, replyAvailable, selectionReady, capabilityReason);
-        boolean inlineAvailability = baseStatus.isEmpty() && receiptTrail.isEmpty() && !availability.isEmpty() && availability.length() <= 18;
-        String rightMetaStatus = inlineAvailability ? availability
-                : (baseStatus.isEmpty() && receiptTrail.isEmpty() && availability.isEmpty() && knownReply && replyAvailable ? "电脑在线可直达" : baseStatus);
-        setText(replyStatus, rightMetaStatus);
-        replyStatus.setVisibility(replyStatus.getText().length() == 0 ? View.GONE : View.VISIBLE);
-        setText(replyAppliedLabel, settingsReceiptText);
-        replyAppliedLabel.setVisibility(settingsReceiptText.isEmpty() ? View.GONE : View.VISIBLE);
-        setText(replyReceiptBadge, receiptTrail);
-        replyReceiptBadge.setTextColor("failed".equals(commandState) ? ui.danger
-                : "blocked".equals(commandState) ? ui.warning : commandDelivered ? ui.accent : ui.text);
-        replyReceiptBadge.setVisibility(receiptTrail.isEmpty() ? View.GONE : View.VISIBLE);
-        String belowAvailability = inlineAvailability ? "" : availability;
-        setText(replyAvailability, belowAvailability);
-        replyAvailability.setVisibility(belowAvailability.isEmpty() ? View.GONE : View.VISIBLE);
-        replyStatus.setTextColor(commandState.equals("failed") ? ui.danger
-                : commandState.equals("blocked") || commandState.equals("uncertain") || commandState.equals("not_found") ? ui.warning : ui.muted);
-        setText(sendButton, imageBusy ? "处理中" : pending ? (retry ? "重试" : "查询") : "发送");
         boolean hasContent = !replyInput.getText().toString().trim().isEmpty() || !attachments.isEmpty();
+        boolean needsComposerAttention = sendBusy || pending || "failed".equals(commandState) || "blocked".equals(commandState) || hasContent;
+
+        if (knownReply && !replyAvailable && !needsComposerAttention) {
+            replyCard.setVisibility(View.GONE);
+            setText(readonlyReplyText, availability.isEmpty() ? "当前会话暂不可在手机端继续对话" : availability);
+            readonlyReplyBar.setVisibility(View.VISIBLE);
+            return;
+        }
+        readonlyReplyBar.setVisibility(View.GONE);
+        replyCard.setVisibility(View.VISIBLE);
+        updateSuggestionVisibility();
+
+        String badgeText;
+        int badgeColor;
+        boolean badgeBold = false;
+        if (sendBusy) {
+            badgeText = "发送中…"; badgeColor = ui.accent; badgeBold = true;
+        } else if ("queued".equals(commandState) || "dispatching".equals(commandState)) {
+            badgeText = commandDelivered ? "电脑已收" : "待接收"; badgeColor = ui.accent; badgeBold = true;
+        } else if ("running".equals(commandState)) {
+            badgeText = "执行中"; badgeColor = ui.liveCyan; badgeBold = true;
+        } else if ("succeeded".equals(commandState)) {
+            badgeText = "已送达"; badgeColor = ui.okEmerald; badgeBold = true;
+        } else if ("failed".equals(commandState)) {
+            badgeText = "未完成"; badgeColor = ui.danger; badgeBold = true;
+        } else if ("blocked".equals(commandState)) {
+            badgeText = "待处理"; badgeColor = ui.warning; badgeBold = true;
+        } else if (pending || "uncertain".equals(commandState) || "not_found".equals(commandState)) {
+            badgeText = "待确认"; badgeColor = ui.warning; badgeBold = true;
+        } else if (!knownReply) {
+            badgeText = "连接中…"; badgeColor = ui.muted;
+        } else if (!replyAvailable) {
+            badgeText = "仅查看"; badgeColor = ui.muted;
+        } else if (!selectionReady) {
+            badgeText = "待设置"; badgeColor = ui.warning;
+        } else {
+            badgeText = "电脑在线"; badgeColor = ui.muted;
+        }
+        setText(replyShortBadge, badgeText);
+        replyShortBadge.setTextColor(badgeColor);
+        replyShortBadge.setTypeface(badgeBold ? ui.medium : ui.regular);
+        replyShortBadge.setVisibility(badgeText.isEmpty() ? View.GONE : View.VISIBLE);
+
+        String noticeText = "";
+        int noticeColor = ui.muted;
+        if ("failed".equals(commandState)) {
+            noticeText = baseStatus;
+            noticeColor = ui.danger;
+        } else if ("blocked".equals(commandState) || "uncertain".equals(commandState) || "not_found".equals(commandState) || pending) {
+            noticeText = !baseStatus.isEmpty() ? baseStatus : receiptTrail;
+            noticeColor = ("queued".equals(commandState) || "dispatching".equals(commandState) || "running".equals(commandState)) ? ui.accent : ui.warning;
+        } else if (sendBusy) {
+            noticeText = receiptTrail;
+            noticeColor = ui.accent;
+        } else if (!settingsReceiptText.isEmpty()) {
+            noticeText = settingsReceiptText;
+            noticeColor = ui.accent;
+        } else if (knownReply && (!replyAvailable || !selectionReady) && !availability.isEmpty()) {
+            noticeText = availability;
+            noticeColor = !selectionReady ? ui.warning : ui.muted;
+        }
+        setText(replyNoticeLine, noticeText);
+        replyNoticeLine.setTextColor(noticeColor);
+        replyNoticeLine.setVisibility(noticeText.isEmpty() ? View.GONE : View.VISIBLE);
+
+        setText(sendButton, imageBusy ? "处理中" : pending ? (retry ? "重试" : "查询") : "发送");
         boolean enabled = !sendBusy && !imageBusy && (pending ? !replyBusy : selectionReady && knownReply && replyAvailable && hasContent);
         sendButton.setEnabled(enabled); sendButton.setAlpha(enabled ? 1f : .5f);
-        replyCard.setVisibility(View.VISIBLE);
     }
     private void send() {
         if (!interactive) return;

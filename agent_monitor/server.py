@@ -105,6 +105,7 @@ class Login(BaseModel):
 class Preferences(BaseModel):
     tool_filter: Literal["all", "codex", "claude", "antigravity"] | None = None
     sync_output: bool | None = None
+    stream_depth: Literal["light", "full"] | None = None
 
 
 class ProfileChanges(BaseModel):
@@ -475,6 +476,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
                 "/api/tasks/reply",
                 "/api/tasks/start",
                 "/api/agent/results",
+                "/api/agent/streams",
             } else 2 * 1024 * 1024
             size, chunks = 0, []
             async for chunk in request.stream():
@@ -698,7 +700,14 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
             dev_ports=[p.model_dump() for p in payload.dev_ports] if payload.dev_ports is not None else None,
             preview_hosts=payload.preview_hosts,
         )
-        return {"sync_output": store.preferences()["sync_output"], "antigravity_v1": True, "workspace_meta_v1": True}
+        prefs = store.preferences()
+        return {
+            "sync_output": prefs["sync_output"],
+            "stream_depth": prefs["stream_depth"],
+            "antigravity_v1": True,
+            "workspace_meta_v1": True,
+            "stream_sync_v1": True,
+        }
 
     from .google_login import install_google_routes
     google_enabled = install_google_routes(app, store, state_dir, public_url, authenticated, same_origin,

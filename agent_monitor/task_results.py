@@ -237,6 +237,37 @@ def _read_extra_codex_head(path, base):
         return collector._json_lines(handle.read(collector.HEAD_BYTES))
 
 
+def _claude_head_metadata(path: Path, wanted: str) -> list[dict]:
+    head = collector._read_head(path)
+    if any(row.get("sessionId") == wanted and isinstance(row.get("cwd"), str) for row in head):
+        return head
+    if path.name.endswith(".jsonl.zst") or wanted not in path.name:
+        return head
+    # Claude 2.1.x may emit >64 KiB api-request-blob / snapshot lines or image prompts near file start.
+    from .session_stream import _SKIP_LINE_PREFIXES
+    rows: list[dict] = []
+    read_bytes = 0
+    with path.open("rb") as handle:
+        for raw_line in handle:
+            read_bytes += len(raw_line)
+            if read_bytes > 2 * 1024 * 1024:
+                break
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith(_SKIP_LINE_PREFIXES):
+                continue
+            try:
+                rec = json.loads(stripped)
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                continue
+            if isinstance(rec, dict):
+                rows.append(rec)
+                if rec.get("sessionId") == wanted and isinstance(rec.get("cwd"), str):
+                    break
+                if len(rows) >= 24:
+                    break
+    return rows
+
+
 def resolve_local_session(source_id: str, codex_home=None, claude_home=None, *,
                           antigravity_home=None, require_workspace=True) -> LocalSession | None:
     if not isinstance(source_id, str) or len(source_id) > 200:
@@ -273,7 +304,11 @@ def resolve_local_session(source_id: str, codex_home=None, claude_home=None, *,
         try:
             # Metadata must be in the complete head, never inferred from name.
             extra = path == extra_path
-            head = _read_extra_codex_head(path, base) if extra else collector._read_head(path)
+            head = (
+                _read_extra_codex_head(path, base)
+                if extra
+                else (_claude_head_metadata(path, wanted) if tool == "claude" else collector._read_head(path))
+            )
             if tool == "codex":
                 metadata = next((row.get("payload") for row in head if row.get("type") == "session_meta"
                                  and isinstance(row.get("payload"), dict)), None)
@@ -718,6 +753,32 @@ class ResultStatus(BaseModel):
     results: list[KnownResult] = Field(max_length=100)
 
 
+class KnownStream(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=200)
+    stream_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    depth: str = Field(default="light", pattern=r"^(light|full)$")
+
+
+class StreamStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    streams: list[KnownStream] = Field(max_length=40)
+
+
+class StreamUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=200)
+    tool: str = Field(pattern=r"^claude$")
+    stream_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    depth: str = Field(default="light", pattern=r"^(light|full)$")
+    stream: dict[str, Any]
+    details: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+MAX_STREAM_CACHE_BYTES = 48 * 1024 * 1024
+STREAM_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9:_.-]{1,128}$")
+
+
 def download_response(data: bytes, name: str, mime: str) -> Response:
     return Response(data, media_type="application/octet-stream", headers={
         "Content-Disposition": "attachment; filename=\"download\"; filename*=UTF-8''" + quote(name, safe=""),
@@ -727,7 +788,9 @@ def download_response(data: bytes, name: str, mime: str) -> Response:
 
 class TaskResults:
     def __init__(self, store, local: LocalResults | None = None):
+        from .session_stream import LocalSessionStreams
         self.store, self.local = store, local or LocalResults()
+        self.streams = LocalSessionStreams(self.local)
         with store.lock, store.db:
             store.db.executescript("""
                 CREATE TABLE IF NOT EXISTS final_results (
@@ -740,6 +803,11 @@ class TaskResults:
                     wanted INTEGER NOT NULL DEFAULT 1,
                     PRIMARY KEY(device_id,source_id,file_id),
                     FOREIGN KEY(device_id,source_id) REFERENCES final_results(device_id,source_id) ON DELETE CASCADE);
+                CREATE TABLE IF NOT EXISTS session_streams (
+                    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                    source_id TEXT NOT NULL, stream_id TEXT NOT NULL, depth TEXT NOT NULL DEFAULT 'light',
+                    payload TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL,
+                    PRIMARY KEY(device_id,source_id));
             """)
             columns = {row[1] for row in store.db.execute("PRAGMA table_info(final_files)")}
             if "wanted" not in columns:
@@ -927,6 +995,172 @@ class TaskResults:
         self.store.db.execute("UPDATE final_files SET content=?,ready=? WHERE device_id=? AND source_id=? AND file_id=?", (content, int(ready), device, chunk.source_id, chunk.file_id))
         return {"ok": True, "offset": len(content), "ready": ready}
 
+    def stream(self, task_id: str, *, after_seq: int = 0, known_stream_id: str = "", depth: str = ""):
+        from .session_stream import slice_stream_payload
+        if after_seq < 0 or after_seq > 100_000:
+            raise HTTPException(422, "分页游标无效")
+        if known_stream_id and not HEX_ID.fullmatch(known_stream_id):
+            known_stream_id = ""
+        with self.store.lock:
+            device, source, row = self._task(task_id)
+            self._enabled()
+            prefs = self.store.preferences()
+            effective_depth = depth if depth in {"light", "full"} else prefs.get("stream_depth", "light")
+            task_meta = json.loads(row["payload"])
+            tool = task_meta.get("tool", "")
+            is_local = bool(row["local"])
+            remote_row = None
+            if not is_local and tool == "claude":
+                remote_row = self.store.db.execute(
+                    "SELECT stream_id,depth,payload FROM session_streams WHERE device_id=? AND source_id=?",
+                    (device, source),
+                ).fetchone()
+
+        if tool != "claude":
+            return {
+                "task_id": task_id,
+                "available": False,
+                "supported": False,
+                "tool": tool,
+                "depth": effective_depth,
+                "capability": "local" if is_local else "remote",
+                "reason": "当前阶段已优先开放 Claude Code 实时会话流",
+                "items": [],
+            }
+
+        if is_local:
+            sliced = self.streams.read_stream(
+                source, depth=effective_depth, after_seq=after_seq, known_stream_id=known_stream_id  # type: ignore[arg-type]
+            )
+            if sliced is None:
+                return {
+                    "task_id": task_id,
+                    "available": False,
+                    "supported": True,
+                    "tool": "claude",
+                    "depth": effective_depth,
+                    "capability": "local",
+                    "reason": "正在等待会话产生首条记录…",
+                    "items": [],
+                }
+            return {
+                "task_id": task_id,
+                "available": True,
+                "supported": True,
+                "capability": "local",
+                "reason": "",
+                **sliced,
+            }
+
+        if not remote_row:
+            return {
+                "task_id": task_id,
+                "available": False,
+                "supported": True,
+                "tool": "claude",
+                "depth": effective_depth,
+                "capability": "remote",
+                "reason": "等待电脑同步会话流；如长期未出现请更新电脑端连接器",
+                "items": [],
+            }
+        stored_stream = json.loads(remote_row["payload"])
+        sliced_remote = slice_stream_payload(
+            stored_stream, after_seq=after_seq, known_stream_id=known_stream_id
+        )
+        return {
+            "task_id": task_id,
+            "available": True,
+            "supported": True,
+            "capability": "remote",
+            "reason": "",
+            **sliced_remote,
+        }
+
+    def stream_item(self, task_id: str, item_id: str):
+        if not STREAM_ITEM_ID_RE.fullmatch(item_id or ""):
+            raise HTTPException(404, "条目不存在")
+        with self.store.lock:
+            device, source, row = self._task(task_id)
+            self._enabled()
+            task_meta = json.loads(row["payload"])
+            if task_meta.get("tool") != "claude":
+                raise HTTPException(404, "条目不存在")
+            is_local = bool(row["local"])
+            remote_details_raw = None
+            if not is_local:
+                srow = self.store.db.execute(
+                    "SELECT details FROM session_streams WHERE device_id=? AND source_id=?",
+                    (device, source),
+                ).fetchone()
+                remote_details_raw = srow["details"] if srow else None
+
+        if is_local:
+            detail = self.streams.read_item_detail(source, item_id)
+        else:
+            parsed_map = json.loads(remote_details_raw) if remote_details_raw else {}
+            detail = parsed_map.get(item_id) if isinstance(parsed_map, dict) else None
+        if not detail:
+            raise HTTPException(404, "未找到该条目的完整输出或内容已更新")
+        return {"task_id": task_id, **detail}
+
+    def stream_status(self, device: str, payload: StreamStatus):
+        self._enabled()
+        prefs = self.store.preferences()
+        wanted_depth = prefs.get("stream_depth", "light")
+        needed: list[str] = []
+        for known in payload.streams:
+            self._task(device + ":" + known.source_id)
+            row = self.store.db.execute(
+                "SELECT stream_id,depth FROM session_streams WHERE device_id=? AND source_id=?",
+                (device, known.source_id),
+            ).fetchone()
+            if not row or row["stream_id"] != known.stream_id or row["depth"] != wanted_depth:
+                needed.append(known.source_id)
+        return {"needed_streams": needed, "stream_depth": wanted_depth}
+
+    def upload_stream(self, device: str, payload: StreamUpload):
+        self._enabled()
+        _, source, row = self._task(device + ":" + payload.source_id)
+        if row["local"] or json.loads(row["payload"])["tool"] != payload.tool:
+            raise HTTPException(403, "任务不属于这台电脑")
+        if payload.stream.get("stream_id") != payload.stream_id or payload.stream.get("tool") != "claude":
+            raise HTTPException(422, "会话流校验失败")
+        items = payload.stream.get("items")
+        if not isinstance(items, list) or len(items) > 300:
+            raise HTTPException(422, "会话流条目超出上限")
+        if len(payload.details) > 120:
+            raise HTTPException(422, "会话流详情超出上限")
+        stream_json = json.dumps(payload.stream, ensure_ascii=False)
+        details_json = json.dumps(payload.details, ensure_ascii=False)
+        if len(stream_json.encode("utf-8")) + len(details_json.encode("utf-8")) > 4 * 1024 * 1024:
+            raise HTTPException(413, "会话流单次体积超出上限")
+        self.store.db.execute(
+            """INSERT INTO session_streams(device_id,source_id,stream_id,depth,payload,details,updated)
+               VALUES (?,?,?,?,?,?,?)
+               ON CONFLICT(device_id,source_id) DO UPDATE SET
+               stream_id=excluded.stream_id, depth=excluded.depth, payload=excluded.payload,
+               details=excluded.details, updated=excluded.updated""",
+            (device, source, payload.stream_id, payload.depth, stream_json, details_json, time.time()),
+        )
+        self.store.db.execute("""DELETE FROM session_streams WHERE NOT EXISTS
+            (SELECT 1 FROM tasks t WHERE t.device_id=session_streams.device_id AND t.source_id=session_streams.source_id)""")
+        total = self.store.db.execute(
+            "SELECT COALESCE(SUM(length(CAST(payload AS BLOB))+length(CAST(details AS BLOB))),0) FROM session_streams"
+        ).fetchone()[0]
+        count = self.store.db.execute("SELECT COUNT(*) FROM session_streams").fetchone()[0]
+        for old in self.store.db.execute(
+            "SELECT device_id,source_id FROM session_streams WHERE NOT(device_id=? AND source_id=?) ORDER BY updated",
+            (device, source),
+        ).fetchall():
+            if total <= MAX_STREAM_CACHE_BYTES and count <= 160:
+                break
+            self.store.db.execute("DELETE FROM session_streams WHERE device_id=? AND source_id=?", tuple(old))
+            total = self.store.db.execute(
+                "SELECT COALESCE(SUM(length(CAST(payload AS BLOB))+length(CAST(details AS BLOB))),0) FROM session_streams"
+            ).fetchone()[0]
+            count -= 1
+        return {"ok": True}
+
 
 def install_result_routes(app, service: TaskResults, perform):
     def read(request, task_id, operation):
@@ -940,6 +1174,18 @@ def install_result_routes(app, service: TaskResults, perform):
     @app.get("/api/native/tasks/result")
     def result(task_id: str, request: Request):
         return read(request, task_id, lambda: service.result(task_id))
+
+    @app.get("/api/native/tasks/stream")
+    def stream(task_id: str, request: Request, after_seq: int = 0, stream_id: str = "", depth: str = ""):
+        return read(
+            request,
+            task_id,
+            lambda: service.stream(task_id, after_seq=after_seq, known_stream_id=stream_id, depth=depth),
+        )
+
+    @app.get("/api/native/tasks/stream/item")
+    def stream_item(task_id: str, item_id: str, request: Request):
+        return read(request, task_id, lambda: service.stream_item(task_id, item_id))
 
     @app.get("/api/native/tasks/result.txt")
     def text(task_id: str, result_id: str, request: Request):
@@ -962,3 +1208,11 @@ def install_agent_result_routes(app, service: TaskResults, agent_operation):
     @app.post("/api/agent/results/file")
     def upload_file(payload: FileChunk, request: Request):
         return agent_operation(request, lambda device: service.upload_chunk(device, payload))
+
+    @app.post("/api/agent/streams/status")
+    def stream_status(payload: StreamStatus, request: Request):
+        return agent_operation(request, lambda device: service.stream_status(device, payload))
+
+    @app.post("/api/agent/streams")
+    def upload_stream(payload: StreamUpload, request: Request):
+        return agent_operation(request, lambda device: service.upload_stream(device, payload))

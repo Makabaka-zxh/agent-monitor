@@ -145,6 +145,14 @@ public final class MainActivity extends Activity {
     private LivePresentationSheet taskFilterSheet;
     private NativePages.TaskDetail taskDetail;
     private NativeTaskResults taskResults;
+    private NativeSessionStreamView taskStreamView;
+    private ScrollView claudeChangesScroll, claudeFilesScroll;
+    private NativeDiffCard claudeSessionDiffCard;
+    private View claudeChangesEmpty;
+    private TextView[] claudeTopTabPills;
+    private String claudeTaskTab = "stream";
+    private int claudeSessionDiffFiles = 0;
+    private LivePresentationSheet streamDepthSheet;
     private NativeUsagePage nativeUsage;
     private Bundle usagePageState;
     private NativeUsagePage.TaskCard taskUsage;
@@ -190,7 +198,10 @@ public final class MainActivity extends Activity {
         updatePairingCodeExpiry();
         if (filterDirty && !filterBusy && SystemClock.elapsedRealtime() >= filterRetryAt) flushFilter();
         boolean nowStale = stale(); if (lastStale != nowStale) { lastStale = nowStale; updateWorkspace(); }
-        updateConnection(); updateTracking(); if (taskResults != null) taskResults.tick(); handler.postDelayed(this, 1000);
+        updateConnection(); updateTracking();
+        if (taskResults != null) taskResults.tick();
+        if (taskStreamView != null) taskStreamView.tick();
+        handler.postDelayed(this, 1000);
     }};
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); ui = new NativeUi(this);
@@ -207,6 +218,7 @@ public final class MainActivity extends Activity {
             scrollPositions.put(pageKey(), saved.getInt("scroll_y", 0));
             workbenchHeaderScroll = saved.getInt("workbench_header_scroll", 0);
             taskInfoExpanded = saved.getBoolean("task_info_expanded", false);
+            claudeTaskTab = saved.getString("claude_task_tab", "stream");
         }
         root = ui.column();
         if ("bing".equals(ui.backgroundMode) && cachedBingResult != null && cachedBingResult.bitmap != null && !cachedBingResult.bitmap.isRecycled()) {
@@ -491,7 +503,12 @@ public final class MainActivity extends Activity {
             accountBusy = false;
             if (!dataRevision.accepts(requestedData)) { if (visible && accountPage()) handler.postDelayed(this::fetchAccount, 300); return; }
             if (value != null) {
-                account = value; JSONObject preferences = value.optJSONObject("preferences"); if (preferences != null) applyOutputPreference(preferences.optBoolean("sync_output"));
+                account = value;
+                JSONObject preferences = value.optJSONObject("preferences");
+                if (preferences != null) {
+                    applyOutputPreference(preferences.optBoolean("sync_output"));
+                    if (preferences.has("stream_depth")) applyStreamDepthPreference(preferences.optString("stream_depth", "light"));
+                }
                 if (page.equals("account")) updateAccountHeader();
                 else if (page.equals("sessions") || page.equals("sync") || (page.equals("profile") && !profileDraft)) { savePosition(); showPage(false); }
             }
@@ -528,7 +545,10 @@ public final class MainActivity extends Activity {
         notificationReview = null;
         pendingTaskSearchFocus = null; pendingSettingsSheet = "";
         savePosition(); captureDraft();
-        if (destination.equals("task")) taskReturnDevice = page.equals("device") ? selectedId : "";
+        if (destination.equals("task")) {
+            taskReturnDevice = page.equals("device") ? selectedId : "";
+            claudeTaskTab = "stream";
+        }
         else if (destination.equals("pairing")) taskReturnDevice = page.equals("devices") ? "devices" : "";
         page = safePage(destination); selectedId = id == null ? "" : id; pageEpoch++; actionRevision++; cancelDuration(); clearNotificationRequest();
         if (workspacePage()) workspaceEnteredElapsed = SystemClock.elapsedRealtime();
@@ -581,12 +601,14 @@ public final class MainActivity extends Activity {
         taskHeroCard = null; taskHeroStyleKey = ""; expandedRootActions = null;
         UsageAlerts.dismissSettings(this); liveSettings.dismiss(); currentSettingsSheet = ""; settingsSheetDialog = null;
         if (helpDialog != null && (loadedToken.isEmpty() || !pageKey().equals(helpPage))) dismissHelp();
-        dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissNewTaskSheet();
+        dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet();
         if (taskResults != null) { taskResults.dispose(); taskResults = null; }
+        if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; }
+        claudeChangesScroll = null; claudeFilesScroll = null; claudeSessionDiffCard = null; claudeChangesEmpty = null; claudeTopTabPills = null; claudeSessionDiffFiles = 0;
         taskHeadingTitle = null; taskHeadingTool = null;
         taskPreviewSection = null; devicePreviewSection = null; deviceNewTaskButton = null;
         taskInfoBody = null; taskInfoSummary = null; taskInfoChevron = null;
-        if (!previousPage.equals("task") && page.equals("task")) taskInfoExpanded = false;
+        if (!previousPage.equals("task") && page.equals("task")) { taskInfoExpanded = false; claudeTaskTab = "stream"; }
         taskPreviewSignature = ""; devicePreviewSignature = "";
         if (nativeUsage != null) usagePageState = nativeUsage.saveState(); nativeUsage = null; taskUsage = null;
         list = null; scroll = null; fixedBottomAction = null; taskAdapter = null; deviceAdapter = null; taskScopeFilter = null; taskSourceFilter = null; taskPendingEntry = null; taskSourceCounts = null; taskDetail = null; trackingButton = null; trackingNote = null; archiveButton = null; emptyStateContainer = null; emptyLabel = null; emptyShowAllButton = null; syncDiagnosticsBody = null; deviceStatus = null; nameInput = null; avatarView = null; outputSwitch = null; profileSaveButton = null; avatarPickButton = null;
@@ -617,6 +639,11 @@ public final class MainActivity extends Activity {
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setMinHeight(ui.dp(48)); title.setGravity(Gravity.CENTER_VERTICAL); titleHeading.addView(title, wrap());
+        if (page.equals("task") && isClaudeSelectedTask()) {
+            title.setVisibility(View.GONE);
+            titleHeading.setGravity(Gravity.CENTER);
+            titleHeading.addView(buildClaudeTaskTopTabs(), new LinearLayout.LayoutParams(-2, -2));
+        }
         if (integratedHeader) { title.setAlpha(0f); title.setTranslationY(ui.dp(6)); }
         connection = ui.text("", 14, false); connection.setTextColor(ui.warning);
         int warningInset = overlayHeader ? ui.dp(10) : 0;
@@ -837,7 +864,7 @@ public final class MainActivity extends Activity {
         updateNavigationInsets();
     }
     private boolean hidesBottomNavigation() {
-        return "task".equals(page) && fixedBottomAction != null;
+        return "task".equals(page) && (fixedBottomAction != null || taskStreamView != null);
     }
     private int navigationClearance() {
         if (loadedToken.isEmpty() || imeVisible) return 0;
@@ -861,9 +888,13 @@ public final class MainActivity extends Activity {
     private void updateContentPadding(int top) {
         int clearance = navigationClearance();
         int bottomSafe = imeVisible ? 0 : navInsetBottom;
-        if (scroll != null) setVerticalPadding(scroll, top, fixedBottomAction != null ? ui.dp(16) : (clearance + ui.dp(12)));
+        boolean composerVisible = fixedBottomAction != null && fixedBottomAction.getVisibility() == View.VISIBLE;
+        if (scroll != null) setVerticalPadding(scroll, top, composerVisible ? ui.dp(14) : (clearance + ui.dp(12)));
+        if (taskStreamView != null) taskStreamView.setTopAndBottomPadding(top, composerVisible ? ui.dp(12) : (bottomSafe + ui.dp(18)));
+        if (claudeChangesScroll != null) setVerticalPadding(claudeChangesScroll, top, composerVisible ? ui.dp(14) : (bottomSafe + ui.dp(18)));
+        if (claudeFilesScroll != null) setVerticalPadding(claudeFilesScroll, top, composerVisible ? ui.dp(14) : (bottomSafe + ui.dp(18)));
         if (fixedBottomAction != null) {
-            int actionBottom = "task".equals(page) ? Math.max(ui.dp(10), bottomSafe + ui.dp(4)) : (ui.dp(8) + clearance);
+            int actionBottom = "task".equals(page) ? Math.max(ui.dp(12), bottomSafe + ui.dp(8)) : (ui.dp(8) + clearance);
             setVerticalPadding(fixedBottomAction, fixedBottomAction.getPaddingTop(), actionBottom);
         }
         if (list != null) setVerticalPadding(list, top, listBaseBottomPadding + (fixedBottomAction == null ? clearance : 0));
@@ -1228,6 +1259,32 @@ public final class MainActivity extends Activity {
         taskMoreSheet = null;
         dialog.dismiss();
     }
+    private void dismissStreamDepthSheet() {
+        if (streamDepthSheet == null) return;
+        LivePresentationSheet dialog = streamDepthSheet;
+        streamDepthSheet = null;
+        dialog.dismiss();
+    }
+    private void showStreamDepthSheet() {
+        if (!visible || isFinishing() || isDestroyed() || loadedToken.isEmpty()) return;
+        dismissStreamDepthSheet();
+        final long requestedPage = pageEpoch;
+        String current = streamDepth();
+        LivePresentationSheet dialog = new LivePresentationSheet(this, "会话流展示深度", "关闭深度选择");
+        streamDepthSheet = dialog;
+        dialog.note("控制手机端会话流默认加载的输出详略；在轻量精选下，任意单条长输出依然可以点按展开全文");
+        dialog.choice("轻量精选", "推荐 · 秒开折叠", "light".equals(current), () -> {
+            if (!visible || !samePage(requestedPage) || "light".equals(streamDepth())) return;
+            saveStreamDepthPreference("light");
+        });
+        dialog.choice("完整原始", "长输出与代码片段", "full".equals(current), () -> {
+            if (!visible || !samePage(requestedPage) || "full".equals(streamDepth())) return;
+            saveStreamDepthPreference("full");
+        });
+        dialog.setOnDismissListener(ignored -> { if (streamDepthSheet == dialog) streamDepthSheet = null; });
+        try { dialog.show(); }
+        catch (RuntimeException ignored) { dismissStreamDepthSheet(); }
+    }
     private void showTaskMoreSheet() {
         if (!visible || isFinishing() || isDestroyed() || !page.equals("task") || loadedToken.isEmpty()) return;
         JSONObject task = findTask(selectedId);
@@ -1249,8 +1306,13 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        if (taskResults != null) {
-            dialog.action("刷新最终结果与状态", () -> {
+        if ("claude".equals(task.optString("tool")) && syncOutput()) {
+            String depthLabel = "full".equals(streamDepth()) ? "完整原始" : "轻量精选";
+            dialog.action("会话流深度（当前：" + depthLabel + "）", this::showStreamDepthSheet);
+        }
+        if (taskResults != null || taskStreamView != null) {
+            dialog.action(taskStreamView != null ? "刷新会话流与状态" : "刷新最终结果与状态", () -> {
+                if (taskStreamView != null) taskStreamView.refreshNow();
                 if (taskResults != null) taskResults.refreshNow();
             });
         }
@@ -1689,9 +1751,301 @@ public final class MainActivity extends Activity {
             taskHeroCard.setBackground(ui.specularCard(ui.surface, 24, 0, false));
         }
     }
+    private boolean isClaudeSelectedTask() {
+        JSONObject task = findTask(selectedId);
+        return task != null && "claude".equals(task.optString("tool"));
+    }
+    private View buildClaudeTaskTopTabs() {
+        LinearLayout capsule = ui.row();
+        capsule.setGravity(Gravity.CENTER_VERTICAL);
+        capsule.setBackground(ui.specularCard(ui.soft, 18, 0, false));
+        capsule.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
+
+        final String[] keys = {"stream", "changes", "files"};
+        claudeTopTabPills = new TextView[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            final String key = keys[i];
+            TextView pill = ui.text("", 12.8f, false);
+            ui.applyControlSpacing(pill);
+            ui.applyTabular(pill);
+            pill.setSingleLine(true);
+            pill.setMinHeight(ui.dp(31));
+            pill.setGravity(Gravity.CENTER);
+            pill.setPaddingRelative(ui.dp(12), ui.dp(5), ui.dp(12), ui.dp(5));
+            pill.setClickable(true);
+            pill.setFocusable(true);
+            pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            pill.setOnClickListener(v -> {
+                if (key.equals(claudeTaskTab)) return;
+                ui.tickHaptic(v);
+                claudeTaskTab = key;
+                syncClaudeTaskTabVisibility();
+            });
+            claudeTopTabPills[i] = pill;
+            capsule.addView(pill, new LinearLayout.LayoutParams(-2, -2));
+        }
+        updateClaudeTaskTopTabs();
+        return capsule;
+    }
+    private void updateClaudeTaskTopTabs() {
+        if (claudeTopTabPills == null || claudeTopTabPills.length < 3) return;
+        int filesCount = taskResults == null ? 0 : taskResults.deliverableFileCount();
+        String[] labels = {
+                "会话",
+                claudeSessionDiffFiles > 0 ? ("变更 " + claudeSessionDiffFiles) : "变更",
+                filesCount > 0 ? ("文件 " + filesCount) : "文件"
+        };
+        String[] keys = {"stream", "changes", "files"};
+        String activeKey = ("changes".equals(claudeTaskTab) || "files".equals(claudeTaskTab)) ? claudeTaskTab : "stream";
+        for (int i = 0; i < 3; i++) {
+            TextView pill = claudeTopTabPills[i];
+            if (pill == null) continue;
+            boolean active = keys[i].equals(activeKey);
+            if (!android.text.TextUtils.equals(pill.getText(), labels[i])) pill.setText(labels[i]);
+            pill.setSelected(active);
+            pill.setTypeface(active ? ui.medium : ui.regular);
+            pill.setTextColor(active ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
+            pill.setBackground(ui.ripple(active ? ui.text : Color.TRANSPARENT, 15));
+        }
+    }
+    private void syncClaudeTaskTabVisibility() {
+        updateClaudeTaskTopTabs();
+        String activeKey = ("changes".equals(claudeTaskTab) || "files".equals(claudeTaskTab)) ? claudeTaskTab : "stream";
+        if (taskStreamView != null) {
+            taskStreamView.view.setVisibility("stream".equals(activeKey) ? View.VISIBLE : View.GONE);
+        }
+        if (claudeChangesScroll != null) {
+            claudeChangesScroll.setVisibility("changes".equals(activeKey) ? View.VISIBLE : View.GONE);
+        }
+        if (claudeFilesScroll != null) {
+            claudeFilesScroll.setVisibility("files".equals(activeKey) ? View.VISIBLE : View.GONE);
+        }
+        if (fixedBottomAction != null && taskStreamView != null) {
+            fixedBottomAction.setVisibility("stream".equals(activeKey) ? View.VISIBLE : View.GONE);
+            updateContentPadding(taskStreamView.scroll.getPaddingTop());
+        }
+    }
+    private void buildClaudeStreamTask(final JSONObject task, final JSONObject device) {
+        LinearLayout frame = ui.column();
+        body.addView(frame, new FrameLayout.LayoutParams(-1, -1));
+
+        FrameLayout viewport = new FrameLayout(this);
+        frame.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        taskDetail = new NativePages.TaskDetail(ui);
+        final String resultTaskId = selectedId, resultToken = loadedToken;
+        final long resultSession = sessionEpoch, resultPage = pageEpoch;
+        final boolean interactive = NativeSessionControlPolicy.provider(task.optString("tool"));
+
+        taskResults = new NativeTaskResults(ui, resultTaskId, resultToken, interactive, new NativeTaskResults.Host() {
+            public TrackingService.ApprovalReview takeNotificationReview() {
+                TrackingService.ApprovalReview review = notificationReview;
+                notificationReview = null;
+                return review;
+            }
+            public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
+            public boolean visible() { return MainActivity.this.visible; }
+            public void failure(NativeApi.Failure failure) { if (failure.status == 401 || failure.status == 403) invalidate(resultToken); }
+            public void notice(String message) { if (MainActivity.this.visible) MainActivity.this.notice(message); }
+        }, taskResultsState);
+        taskResultsState = null;
+        taskResults.setStreamMode(true);
+        taskResults.setOnFilesChanged(this::updateClaudeTaskTopTabs);
+        final NativeTaskResults results = taskResults;
+
+        // Tab 2: Session Code Changes View ("变更")
+        claudeChangesScroll = new ScrollView(this);
+        claudeChangesScroll.setFillViewport(false);
+        claudeChangesScroll.setClipToPadding(false);
+        claudeChangesScroll.setVerticalScrollBarEnabled(false);
+        claudeChangesScroll.setVerticalFadingEdgeEnabled(true);
+        claudeChangesScroll.setFadingEdgeLength(ui.dp(20));
+        LinearLayout changesCol = ui.column();
+        changesCol.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(20));
+        LinearLayout diffContainer = ui.column();
+        claudeSessionDiffCard = new NativeDiffCard(ui, diffContainer);
+        changesCol.addView(diffContainer, wrap());
+
+        LinearLayout emptyChanges = ui.card();
+        emptyChanges.setGravity(Gravity.CENTER_HORIZONTAL);
+        emptyChanges.setPadding(ui.dp(22), ui.dp(32), ui.dp(22), ui.dp(30));
+        NativeUi.Icon codeIcon = (NativeUi.Icon) ui.icon("code", 26);
+        codeIcon.setInk(ui.muted);
+        emptyChanges.addView(codeIcon, new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
+        emptyChanges.addView(ui.space(12));
+        TextView ecTitle = ui.text("本会话暂未记录到文件变更", 15f, true);
+        ecTitle.setGravity(Gravity.CENTER);
+        emptyChanges.addView(ecTitle, wrap());
+        emptyChanges.addView(ui.space(6));
+        String providerLabel = NativeScreenPolicy.toolLabel(task.optString("tool", "claude"));
+        TextView ecSub = ui.text("当 " + providerLabel + " 编辑或创建源码文件后，这里会按文件汇总全部代码修改块", 13f, false);
+        ecSub.setTextColor(ui.muted);
+        ecSub.setGravity(Gravity.CENTER);
+        emptyChanges.addView(ecSub, wrap());
+        claudeChangesEmpty = emptyChanges;
+        changesCol.addView(emptyChanges, wrap());
+        claudeChangesScroll.addView(changesCol, new FrameLayout.LayoutParams(-1, -2));
+
+        // Tab 3: Deliverables, Dev Previews & Session Metadata ("文件")
+        claudeFilesScroll = new ScrollView(this);
+        claudeFilesScroll.setFillViewport(false);
+        claudeFilesScroll.setClipToPadding(false);
+        claudeFilesScroll.setVerticalScrollBarEnabled(false);
+        claudeFilesScroll.setVerticalFadingEdgeEnabled(true);
+        claudeFilesScroll.setFadingEdgeLength(ui.dp(20));
+        LinearLayout filesCol = ui.column();
+        filesCol.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(20));
+
+        taskPreviewSection = ui.column();
+        taskPreviewSection.setVisibility(View.GONE);
+        LinearLayout.LayoutParams prevLp = wrap();
+        prevLp.bottomMargin = ui.dp(12);
+        filesCol.addView(taskPreviewSection, prevLp);
+
+        filesCol.addView(results.view, wrap());
+        filesCol.addView(ui.space(14));
+
+        LinearLayout metaCard = ui.card();
+        metaCard.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16));
+        metaCard.addView(ui.heading("实况与会话信息", 16), wrap());
+        metaCard.addView(ui.space(12));
+
+        LinearLayout trackingRow = ui.row();
+        trackingRow.setGravity(Gravity.CENTER_VERTICAL);
+        NativeUi.Icon bellIcon = (NativeUi.Icon) ui.icon("bell", 18);
+        bellIcon.setInk(ui.muted);
+        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18));
+        bellLp.setMarginEnd(ui.dp(11));
+        trackingRow.addView(bellIcon, bellLp);
+        LinearLayout trackWords = ui.column();
+        TextView trackTitle = ui.text("系统实况通知", 14.5f, false);
+        trackTitle.setTypeface(ui.medium);
+        ui.applyControlSpacing(trackTitle);
+        trackWords.addView(trackTitle, wrap());
+        trackingNote = ui.text("", 12, false);
+        trackingNote.setTextColor(ui.muted);
+        ui.applyControlSpacing(trackingNote);
+        trackingNote.setSingleLine(true);
+        trackingNote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tnLp = wrap(); tnLp.topMargin = ui.dp(2);
+        trackWords.addView(trackingNote, tnLp);
+        trackingRow.addView(trackWords, new LinearLayout.LayoutParams(0, -2, 1));
+        trackingButton = ui.button("开启追踪", false, () -> {
+            if (selectedId.equals(TrackingService.trackedId)) {
+                TrackingService.requestStop(this, TrackingService.generation);
+                updateTracking();
+            } else chooseTrackingDuration(selectedId, loadedToken, ++actionRevision);
+        });
+        trackingButton.setSingleLine(true);
+        trackingButton.setMinHeight(ui.dp(34));
+        trackingButton.setPadding(ui.dp(13), ui.dp(6), ui.dp(13), ui.dp(6));
+        trackingButton.setTextSize(13);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(-2, -2);
+        tbLp.setMarginStart(ui.dp(10));
+        trackingRow.addView(trackingButton, tbLp);
+        metaCard.addView(trackingRow, wrap());
+
+        View metaDivider = new View(this);
+        metaDivider.setBackgroundColor(ui.line);
+        LinearLayout.LayoutParams mdLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
+        mdLp.topMargin = ui.dp(14);
+        mdLp.bottomMargin = ui.dp(14);
+        metaCard.addView(metaDivider, mdLp);
+
+        LinearLayout.LayoutParams noteSpace = wrap(); noteSpace.bottomMargin = ui.dp(12);
+        metaCard.addView(taskDetail.noteSection, noteSpace);
+        metaCard.addView(taskDetail.projectRow, wrap());
+
+        if (interactive) {
+            taskUsage = new NativeUsagePage.TaskCard(ui, this::showHelp);
+            taskUsage.update(task);
+            LinearLayout.LayoutParams usageLp = wrap(); usageLp.bottomMargin = ui.dp(6);
+            metaCard.addView(taskUsage.view, usageLp);
+        }
+
+        LinearLayout bottomActions = ui.row();
+        LinearLayout.LayoutParams baLp = wrap(); baLp.topMargin = ui.dp(12);
+        if (device != null) {
+            TextView devBtn = ui.button("查看所属电脑", false, () -> navigate("device", task.optString("device_id")));
+            devBtn.setMinHeight(ui.dp(40));
+            devBtn.setTextSize(13);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, -2, 1);
+            dLp.setMarginEnd(ui.dp(8));
+            bottomActions.addView(devBtn, dLp);
+        }
+        archiveButton = ui.button(task.optBoolean("archived") ? "恢复任务" : "归档任务", false, () -> {
+            JSONObject current = findTask(selectedId);
+            if (current != null) archive(current);
+        });
+        archiveButton.setMinHeight(ui.dp(40));
+        archiveButton.setTextSize(13);
+        archiveButton.setTextColor(ui.muted);
+        bottomActions.addView(archiveButton, new LinearLayout.LayoutParams(0, -2, 1));
+        metaCard.addView(bottomActions, baLp);
+        filesCol.addView(metaCard, wrap());
+        claudeFilesScroll.addView(filesCol, new FrameLayout.LayoutParams(-1, -2));
+
+        // Tab 1 (Default Option A): Full-Screen Immersive Claude Session Stream ("会话")
+        taskStreamView = new NativeSessionStreamView(ui, resultTaskId, resultToken, new NativeSessionStreamView.Host() {
+            @Override public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
+            @Override public boolean visible() { return MainActivity.this.visible; }
+            @Override public void failure(NativeApi.Failure failure) { if (failure.status == 401 || failure.status == 403) invalidate(resultToken); }
+            @Override public void notice(String message) { if (MainActivity.this.visible) MainActivity.this.notice(message); }
+            @Override public void onSessionDiffUpdated(JSONObject sessionDiff, int fileCount) {
+                claudeSessionDiffFiles = Math.max(0, fileCount);
+                if (claudeSessionDiffCard != null) claudeSessionDiffCard.bind(sessionDiff);
+                if (claudeChangesEmpty != null) claudeChangesEmpty.setVisibility(claudeSessionDiffFiles > 0 ? View.GONE : View.VISIBLE);
+                if (taskResults != null) taskResults.setExternalDiffCount(claudeSessionDiffFiles);
+                updateClaudeTaskTopTabs();
+            }
+            @Override public void onChooseDepth() { showStreamDepthSheet(); }
+            @Override public void onOpenDevice(String deviceId) { navigate("device", deviceId); }
+            @Override public void onEnableSync() { navigate("sync", ""); }
+        });
+        taskStreamView.fallbackErrorSlot.addView(taskDetail.errorSection, wrap());
+        if (interactive) {
+            LinearLayout.LayoutParams attLp = wrap();
+            attLp.topMargin = ui.dp(10);
+            taskStreamView.extraBottomSlot.addView(results.attentionView, attLp);
+            final NativeSessionStreamView targetStream = taskStreamView;
+            final View targetAttention = results.attentionView;
+            targetAttention.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (taskStreamView != targetStream || !"task".equals(page)) return;
+                if (targetAttention.getVisibility() == View.VISIBLE && (b - t) > (ob - ot)) {
+                    targetStream.scrollToBottom(true);
+                }
+            });
+        }
+
+        viewport.addView(taskStreamView.view, new FrameLayout.LayoutParams(-1, -1));
+        viewport.addView(claudeChangesScroll, new FrameLayout.LayoutParams(-1, -1));
+        viewport.addView(claudeFilesScroll, new FrameLayout.LayoutParams(-1, -1));
+
+        // Sticky Liquid Glass Reply Composer (visible only on the "会话" tab)
+        if (interactive) {
+            frame.addView(results.composerView, wrap());
+            fixedBottomAction = results.composerView;
+        }
+        focusPendingOnOpen = false;
+        syncClaudeTaskTabVisibility();
+
+        boolean sync = syncOutput();
+        taskDetail.update(task, device, stale(), sync);
+        taskStreamView.updateTaskContext(task, device, stale(), sync, streamDepth());
+        results.update(task, sync);
+        if (hasPendingDocumentResult) {
+            hasPendingDocumentResult = false;
+            results.documentResult(pendingDocumentCode, pendingDocumentResult);
+            pendingDocumentResult = null;
+        }
+    }
     private void buildTask() {
         JSONObject task = findTask(selectedId), device = task == null ? null : findDevice(task.optString("device_id"));
         if (task == null) { placeholder(content(), snapshot == null ? "正在读取任务" : "未找到这条任务"); return; }
+        if ("claude".equals(task.optString("tool"))) {
+            buildClaudeStreamTask(task, device);
+            return;
+        }
 
         LinearLayout frame = ui.column();
         body.addView(frame, new FrameLayout.LayoutParams(-1, -1));
@@ -1699,6 +2053,8 @@ public final class MainActivity extends Activity {
         view.setFillViewport(false);
         view.setClipToPadding(false);
         view.setVerticalScrollBarEnabled(false);
+        view.setVerticalFadingEdgeEnabled(true);
+        view.setFadingEdgeLength(ui.dp(18));
         LinearLayout column = ui.column();
         column.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(24));
         view.addView(column, new FrameLayout.LayoutParams(-1, -2));
@@ -1959,23 +2315,63 @@ public final class MainActivity extends Activity {
     private static JSONObject find(JSONArray values, String id) { for (int i = 0; i < values.length(); i++) { JSONObject item = values.optJSONObject(i); if (item != null && id.equals(item.optString("id"))) return item; } return null; }
     private static JSONArray array(JSONObject object, String key) { JSONArray result = object == null ? null : object.optJSONArray(key); return result == null ? new JSONArray() : result; }
     private boolean syncOutput() { JSONObject pref = snapshot == null ? null : snapshot.optJSONObject("preferences"); if (pref == null && account != null) pref = account.optJSONObject("preferences"); return pref != null && pref.optBoolean("sync_output"); }
+    private String streamDepth() {
+        JSONObject pref = snapshot == null ? null : snapshot.optJSONObject("preferences");
+        if (pref == null && account != null) pref = account.optJSONObject("preferences");
+        String d = pref == null ? "light" : pref.optString("stream_depth", "light");
+        return "full".equals(d) ? "full" : "light";
+    }
+    private void saveStreamDepthPreference(final String nextDepth) {
+        final String normalized = "full".equals(nextDepth) ? "full" : "light";
+        applyStreamDepthPreference(normalized);
+        mutate("stream_depth", "PATCH", "/api/native/preferences", json("stream_depth", normalized), (result, revision) -> {
+            applyStreamDepthPreference(normalized);
+        });
+    }
+    private void applyStreamDepthPreference(String depth) {
+        String normalized = "full".equals(depth) ? "full" : "light";
+        try {
+            if (account != null) {
+                JSONObject pref = account.optJSONObject("preferences");
+                if (pref == null) { pref = new JSONObject(); account.put("preferences", pref); }
+                pref.put("stream_depth", normalized);
+            }
+            if (snapshot != null) {
+                JSONObject pref = snapshot.optJSONObject("preferences");
+                if (pref == null) { pref = new JSONObject(); snapshot.put("preferences", pref); }
+                pref.put("stream_depth", normalized);
+            }
+        } catch (Exception ignored) { }
+        if (page.equals("task") && taskStreamView != null) {
+            JSONObject task = findTask(selectedId);
+            if (task != null) {
+                taskStreamView.updateTaskContext(task, findDevice(task.optString("device_id")), stale(), syncOutput(), normalized);
+            }
+        }
+        if (page.equals("account")) updateAccountHeader();
+    }
     private void updateWorkspace() {
         if (!workspacePage() || loadedToken.isEmpty()) return;
         if (page.equals("task")) {
             JSONObject task = findTask(selectedId); if (taskDetail == null && task != null) { showPage(false); return; }
             if (taskDetail != null) {
                 if (task == null) { showPage(false); return; }
+                boolean claudeMode = "claude".equals(task.optString("tool"));
+                if (claudeMode && taskStreamView == null) { showPage(false); return; }
                 JSONObject computer = findDevice(task.optString("device_id"));
                 if (taskHeadingTitle != null && !android.text.TextUtils.equals(taskHeadingTitle.getText(), task.optString("title", "未命名任务"))) taskHeadingTitle.setText(task.optString("title", "未命名任务"));
                 String computerName = computer == null ? "未知电脑" : computer.optString("name");
                 if (taskHeadingTool != null) ui.bindTaskIdentity(taskHeadingTool, task.optString("tool"), computerName);
                 updateTaskHeroStyle(task, computer);
-                taskDetail.update(task, computer, stale(), syncOutput());
+                boolean sync = syncOutput();
+                taskDetail.update(task, computer, stale(), sync);
                 bindDevPreviewSection(taskPreviewSection, true, task, computer);
                 if (taskUsage != null) taskUsage.update(task);
-                if (taskResults != null) taskResults.update(task, syncOutput());
+                if (taskStreamView != null) taskStreamView.updateTaskContext(task, computer, stale(), sync, streamDepth());
+                if (taskResults != null) taskResults.update(task, sync);
                 if (archiveButton != null) archiveButton.setText(task.optBoolean("archived") ? "恢复任务" : "归档任务");
                 updateTaskInfoAccordionSummary(task);
+                updateClaudeTaskTopTabs();
             }
             updateTracking(); return;
         }
@@ -2306,7 +2702,10 @@ public final class MainActivity extends Activity {
             accountDevicesValue.setText(devSummary);
         }
         if (accountSyncValue != null) {
-            accountSyncValue.setText(account == null && snapshot == null ? "" : (syncOutput() ? "已开启" : "已关闭"));
+            String syncSummary = (account == null && snapshot == null) ? ""
+                    : !syncOutput() ? "已关闭"
+                    : ("full".equals(streamDepth()) ? "已开启 · 完整" : "已开启 · 轻量");
+            accountSyncValue.setText(syncSummary);
         }
         if (accountSessionsValue != null) {
             accountSessionsValue.setText(accountSessionsSummary());
@@ -2643,10 +3042,10 @@ public final class MainActivity extends Activity {
         LinearLayout top = ui.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout words = ui.column();
-        TextView heading = ui.text("同步任务最终输出", 16, true);
+        TextView heading = ui.text("同步会话流与任务输出", 16, true);
         ui.applyControlSpacing(heading);
         words.addView(heading, wrap());
-        TextView sub = ui.text("在手机查看最终回答、Git 变更与配套交付文件", 13f, false);
+        TextView sub = ui.text("在手机实时查看会话流、思考过程、代码修改与配套文件", 13f, false);
         sub.setTextColor(ui.muted);
         LinearLayout.LayoutParams subLp = wrap(); subLp.topMargin = ui.dp(4);
         words.addView(sub, subLp);
@@ -2654,10 +3053,72 @@ public final class MainActivity extends Activity {
         wLp.setMarginEnd(ui.dp(12));
         top.addView(words, wLp);
 
+        final LinearLayout depthContainer = ui.column();
+        depthContainer.setVisibility(syncOutput() ? View.VISIBLE : View.GONE);
+
+        View sep = new View(this);
+        sep.setBackgroundColor(ui.line);
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
+        sepLp.topMargin = ui.dp(14);
+        sepLp.bottomMargin = ui.dp(12);
+        depthContainer.addView(sep, sepLp);
+
+        TextView depthTitle = ui.text("会话流默认展示深度", 13.5f, false);
+        depthTitle.setTextColor(ui.muted);
+        depthContainer.addView(depthTitle, wrap());
+        depthContainer.addView(ui.space(8));
+
+        LinearLayout depthRow = ui.row();
+        depthRow.setBackground(ui.rounded(ui.soft, 14));
+        depthRow.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        final String[] depthKeys = {"light", "full"};
+        final String[] depthLabels = {"轻量精选", "完整原始"};
+        final TextView[] depthBtns = new TextView[2];
+        final TextView depthHint = ui.text("", 12.2f, false);
+        depthHint.setTextColor(ui.muted);
+
+        final Runnable syncDepthUi = () -> {
+            String cur = streamDepth();
+            for (int i = 0; i < 2; i++) {
+                boolean active = depthKeys[i].equals(cur);
+                TextView btn = depthBtns[i];
+                btn.setSelected(active);
+                btn.setTypeface(active ? ui.medium : ui.regular);
+                btn.setTextColor(active ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
+                btn.setBackground(ui.ripple(active ? ui.text : Color.TRANSPARENT, 10));
+            }
+            depthHint.setText("full".equals(cur)
+                    ? "默认同步更长命令输出（320 行）与代码查阅预览片段，适合在手机深度排查日志与源码"
+                    : "自动聚合连续查阅、内联代码修改 Diff 与命令末尾 40 行摘要；单条长输出仍可随时点按展开全文");
+        };
+
+        for (int i = 0; i < 2; i++) {
+            final String dKey = depthKeys[i];
+            TextView btn = ui.text(depthLabels[i], 13.5f, false);
+            btn.setGravity(Gravity.CENTER);
+            btn.setMinHeight(ui.dp(36));
+            btn.setClickable(true);
+            btn.setFocusable(true);
+            btn.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            btn.setOnClickListener(v -> {
+                if (dKey.equals(streamDepth())) return;
+                ui.tickHaptic(v);
+                saveStreamDepthPreference(dKey);
+                syncDepthUi.run();
+            });
+            depthBtns[i] = btn;
+            depthRow.addView(btn, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        syncDepthUi.run();
+        depthContainer.addView(depthRow, wrap());
+        LinearLayout.LayoutParams dhLp = wrap();
+        dhLp.topMargin = ui.dp(9);
+        depthContainer.addView(depthHint, dhLp);
+
         outputSwitch = new Switch(this);
         outputSwitch.setShowText(false);
         outputSwitch.setMinHeight(ui.dp(48));
-        outputSwitch.setContentDescription("同步任务最终输出");
+        outputSwitch.setContentDescription("同步会话流与任务输出");
         outputSwitch.setChecked(syncOutput());
         outputSwitch.setThumbTintList(new android.content.res.ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
@@ -2668,14 +3129,20 @@ public final class MainActivity extends Activity {
         outputSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingSwitch) return; updatingSwitch = true; outputSwitch.setChecked(syncOutput()); updatingSwitch = false;
             Runnable save = () -> mutate("sync", "PATCH", "/api/native/preferences", json("sync_output", checked), (result, revision) -> {
-                applyOutputPreference(checked); if (samePage(revision) && outputSwitch != null) { updatingSwitch = true; outputSwitch.setChecked(checked); updatingSwitch = false; }
+                applyOutputPreference(checked);
+                if (samePage(revision) && outputSwitch != null) {
+                    updatingSwitch = true; outputSwitch.setChecked(checked); updatingSwitch = false;
+                    depthContainer.setVisibility(checked ? View.VISIBLE : View.GONE);
+                    syncDepthUi.run();
+                }
             });
-            if (checked) confirm("同步最终结果？", "开启后，可在已登录设备查看最终结果和下载配套文件", "开启", save); else save.run();
+            if (checked) confirm("开启会话与结果同步？", "开启后，可在已登录设备查看实时会话流、代码变更和配套交付文件", "开启", save); else save.run();
         });
         top.addView(outputSwitch, new LinearLayout.LayoutParams(-2, -2));
         card.addView(top, wrap());
+        card.addView(depthContainer, wrap());
         column.addView(card, wrap());
-        settingsNote(column, "任务运行状态、在线电脑列表与官方额度始终随账号安全同步；关闭上方开关时，仅隐藏对话正文与配套文件");
+        settingsNote(column, "所有会话内容在离开电脑前均自动执行本地脱敏，过滤 .env、API Key、Bearer 凭据与私钥文件；关闭上方开关时立即清空服务端缓存");
     }
     private void loadSavedSyncDiagnostics() {
         String fp = tokenFingerprint(loadedToken);
@@ -2794,11 +3261,13 @@ public final class MainActivity extends Activity {
             if (snapshot != null) { JSONObject pref = snapshot.optJSONObject("preferences"); if (pref == null) { pref = new JSONObject(); snapshot.put("preferences", pref); } pref.put("sync_output", enabled); }
             if (!enabled) { JSONArray all = tasks(); for (int i = 0; i < all.length(); i++) { JSONObject task = all.optJSONObject(i); if (task != null) { task.put("output", ""); task.put("preview", ""); task.remove("error_analysis"); } } }
         } catch (Exception ignored) { }
-        if (!enabled && taskDetail != null && page.equals("task")) {
+        if (taskDetail != null && page.equals("task")) {
             JSONObject task = findTask(selectedId);
             if (task != null) {
-                taskDetail.update(task, findDevice(task.optString("device_id")), stale(), false);
-                if (taskResults != null) taskResults.update(task, false);
+                JSONObject comp = findDevice(task.optString("device_id"));
+                taskDetail.update(task, comp, stale(), enabled);
+                if (taskStreamView != null) taskStreamView.updateTaskContext(task, comp, stale(), enabled, streamDepth());
+                if (taskResults != null) taskResults.update(task, enabled);
             }
         }
     }
@@ -3211,6 +3680,7 @@ public final class MainActivity extends Activity {
         draftName = ""; draftAvatar = ""; pendingAvatarUri = ""; pairingCode = ""; pairingExpires = "";
         mutations.clear(); listPositions.clear(); scrollPositions.clear(); workbenchHeaderScroll = 0; clearNotificationRequest();
         if (taskResults != null) { taskResults.dispose(); taskResults = null; }
+        if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; }
         // Wait for the cookie store's durable clear before ending this process and its old workers.
         WebSessionCookies.clear(() -> ServerSettings.closeForRestart(this));
     }
@@ -3346,6 +3816,7 @@ public final class MainActivity extends Activity {
         if (page.equals("tasks")) saved.putInt("workbench_header_scroll", currentWorkbenchHeaderScroll());
         if (scroll != null) saved.putInt("scroll_y", scroll.getScrollY());
         saved.putBoolean("task_info_expanded", taskInfoExpanded);
+        saved.putString("claude_task_tab", claudeTaskTab);
         saved.putLong("page_epoch", pageEpoch); saved.putString("picker_fingerprint", tokenFingerprint(pickerToken)); saved.putString("picker_page", pickerPage); saved.putLong("picker_epoch", pickerEpoch);
         saved.putString("task_return_device", taskReturnDevice); saved.putString("avatar_uri", pendingAvatarUri); saved.putString("state_fingerprint", tokenFingerprint(loadedToken)); super.onSaveInstanceState(saved);
     }
@@ -3361,10 +3832,10 @@ public final class MainActivity extends Activity {
         if (hasFocus && systemBars != null) updateHeaderSurface();
         if (hasFocus) restoreTaskSearchFocus();
     }
-    @Override protected void onPause() { pendingSettingsSheet = showingSettingsSheet(); visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); if (newTaskSheet != null && !newTaskSheet.isAwaitingExternalPicker()) dismissNewTaskSheet(); if (bingWallpaper != null) bingWallpaper.cancel(); if (taskResults != null) taskResults.pause(); captureDraft(); savePosition(); dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); handler.removeCallbacks(heartbeat); handler.removeCallbacks(refreshWorkspace); super.onPause(); }
+    @Override protected void onPause() { pendingSettingsSheet = showingSettingsSheet(); visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); if (newTaskSheet != null && !newTaskSheet.isAwaitingExternalPicker()) dismissNewTaskSheet(); if (bingWallpaper != null) bingWallpaper.cancel(); if (taskResults != null) taskResults.pause(); if (taskStreamView != null) taskStreamView.pause(); captureDraft(); savePosition(); dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); handler.removeCallbacks(heartbeat); handler.removeCallbacks(refreshWorkspace); super.onPause(); }
     @Override protected void onDestroy() {
         if (bingWallpaper != null) bingWallpaper.close();
-        visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissNewTaskSheet(); cancelSearchAnimation(); if (taskResults != null) { taskResults.dispose(); taskResults = null; } sessionEpoch++; pageEpoch++; actionRevision++; dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); clearNotificationRequest(); handler.removeCallbacksAndMessages(null); workbenchReader.shutdown(); worker.shutdown();
+        visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet(); cancelSearchAnimation(); if (taskResults != null) { taskResults.dispose(); taskResults = null; } if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; } sessionEpoch++; pageEpoch++; actionRevision++; dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); clearNotificationRequest(); handler.removeCallbacksAndMessages(null); workbenchReader.shutdown(); worker.shutdown();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); super.onDestroy();
     }
     private static String tokenFingerprint(String token) {
