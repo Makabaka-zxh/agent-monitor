@@ -783,10 +783,10 @@ def test_antigravity_stream_steps_diffs_and_end_to_end(tmp_path):
             "thinking": "先读取视图源码并更新步骤清单",
             "content": "",
             "tool_calls": [
-                {"name": "update_steps", "args": {"steps": [{"title": "读取视图代码", "status": "done"}, {"title": "应用底部修复", "status": "in_progress"}]}},
-                {"name": "read_file", "args": {"Path": str(ws / "src" / "view.py")}},
-                {"name": "update_focus", "args": {"focus": "正在分析布局间距"}},
-                {"name": "search_web", "args": {"query": "Android baselineAligned bottom"}},
+                {"name": "update_steps", "args": {"steps": json.dumps([{"title": "读取视图代码", "status": "done"}, {"title": "应用底部修复", "status": "in_progress"}], ensure_ascii=False)}},
+                {"name": "read_file", "args": {"Path": json.dumps(str(ws / "src" / "view.py"))}},
+                {"name": "update_focus", "args": {"focus": json.dumps("正在分析布局间距", ensure_ascii=False)}},
+                {"name": "search_web", "args": {"query": json.dumps("Android baselineAligned bottom")}},
             ],
         },
         {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:02Z", "content": "Created At: 2026-12-03T01:05:02Z\nOK"},
@@ -819,7 +819,7 @@ def test_antigravity_stream_steps_diffs_and_end_to_end(tmp_path):
                 },
                 {
                     "name": "run_command",
-                    "args": {"CommandLine": "pytest -q", "toolSummary": "运行单元测试"},
+                    "args": {"CommandLine": '"pytest -q\\necho ok', "toolSummary": json.dumps("运行单元测试", ensure_ascii=False)},
                 },
             ],
         },
@@ -880,6 +880,8 @@ def test_antigravity_stream_steps_diffs_and_end_to_end(tmp_path):
 
     cmd = stream["items"][6]
     assert cmd["status"] == "done"
+    assert cmd["description"] == "运行单元测试"
+    assert cmd["command"] == "pytest -q\necho ok"
     assert "12 passed" in cmd["preview_output"]
     assert "Created At:" not in cmd["preview_output"]
     assert stream["items"][7]["phase"] == "final"

@@ -804,7 +804,10 @@ public final class NativeTaskResults {
         lastContinuationState = cont;
         if (syncEnabled && (syncChanged || changed)) resultRefresh.expect(marker, task.optString("final_result_id"), SystemClock.elapsedRealtime());
         if (interactive && unresolved()) resultRefresh.rememberReply(requestId, result == null ? "" : result.optString("result_id"));
-        if (syncEnabled) fetchResult();
+        if (syncEnabled) {
+            if (streamMode && result == null) main.postDelayed(this::fetchResult, 900);
+            else fetchResult();
+        }
         if (!knownReply || changed || continuationChanged) {
             if (continuationChanged && "continuable".equals(cont)) replyRefreshAt = 0;
             fetchReply(changed || continuationChanged);

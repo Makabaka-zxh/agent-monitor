@@ -645,12 +645,15 @@ public final class MainActivity extends Activity {
             titleHeading.addView(buildClaudeTaskTopTabs(), new LinearLayout.LayoutParams(-2, -2));
         }
         if (integratedHeader) { title.setAlpha(0f); title.setTranslationY(ui.dp(6)); }
-        connection = ui.text("", 14, false); connection.setTextColor(ui.warning);
-        int warningInset = overlayHeader ? ui.dp(10) : 0;
-        // A healthy connection has no placeholder; warnings occupy their own readable line.
-        connection.setVisibility(View.GONE); headerMeta.addView(connection, wrap());
-        connection.setBackground(ui.ripple(overlayHeader ? ui.surface : Color.TRANSPARENT, 12));
-        connection.setPadding(warningInset, ui.dp(6), warningInset, ui.dp(6));
+        connection = ui.text("", 13f, false); connection.setTextColor(ui.warning);
+        int warningInset = ui.dp(12);
+        // A healthy connection has no placeholder; warnings occupy their own readable pill.
+        connection.setVisibility(View.GONE);
+        LinearLayout.LayoutParams connLp = new LinearLayout.LayoutParams(-2, -2);
+        if (!overlayHeader) { connLp.topMargin = ui.dp(4); connLp.setMarginStart(ui.dp(14)); connLp.setMarginEnd(ui.dp(14)); }
+        headerMeta.addView(connection, overlayHeader ? wrap() : connLp);
+        connection.setBackground(ui.ripple(ui.surface, 12));
+        connection.setPadding(warningInset, ui.dp(5.5f), warningInset, ui.dp(5.5f));
         connection.setOnClickListener(v -> {
             if (connection == null || v != connection) return;
             if (connection.getVisibility() == View.VISIBLE && !snapshotBusy) refreshWorkspaceNow();

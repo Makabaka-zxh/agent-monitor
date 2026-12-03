@@ -1,17 +1,81 @@
 package com.agentmonitor.live;
 
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
+import android.text.style.ReplacementSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 
 /** Lightweight, zero-dependency Markdown formatter for native task final results. */
 final class NativeMarkdownText {
     private NativeMarkdownText() {}
+
+    private static final class RoundedCodeSpan extends ReplacementSpan {
+        private final int bgColor, fgColor;
+        private final float hPad, radius;
+        private final RectF rect = new RectF();
+
+        RoundedCodeSpan(int bgColor, int fgColor, float hPad, float radius) {
+            this.bgColor = bgColor;
+            this.fgColor = fgColor;
+            this.hPad = hPad;
+            this.radius = radius;
+        }
+
+        @Override
+        public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+            Typeface prevTf = paint.getTypeface();
+            float prevSz = paint.getTextSize();
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextSize(prevSz * 0.90f);
+            int width = Math.round(paint.measureText(text, start, end) + hPad * 2f);
+            paint.setTypeface(prevTf);
+            paint.setTextSize(prevSz);
+            return width;
+        }
+
+        @Override
+        public void draw(Canvas canvas, CharSequence text, int start, int end,
+                         float x, int top, int y, int bottom, Paint paint) {
+            Typeface prevTf = paint.getTypeface();
+            float prevSz = paint.getTextSize();
+            int prevColor = paint.getColor();
+
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextSize(prevSz * 0.90f);
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            float textW = paint.measureText(text, start, end);
+            float boxTop = y + fm.ascent - radius * 0.25f;
+            float boxBot = y + fm.descent + radius * 0.25f;
+            rect.set(x, boxTop, x + textW + hPad * 2f, boxBot);
+
+            paint.setColor(bgColor);
+            canvas.drawRoundRect(rect, radius, radius, paint);
+
+            paint.setColor(fgColor);
+            canvas.drawText(text, start, end, x + hPad, y, paint);
+
+            paint.setTypeface(prevTf);
+            paint.setTextSize(prevSz);
+            paint.setColor(prevColor);
+        }
+    }
+
+    private static boolean canUseRoundedPill(String token) {
+        if (token.isEmpty() || token.length() > 28) return false;
+        for (int i = 0; i < token.length(); i++) {
+            char ch = token.charAt(i);
+            if (ch == ' ' || ch == '\n' || ch == '\t' || ch >= 0x2E80) return false;
+        }
+        return true;
+    }
 
     static CharSequence format(String raw, NativeUi ui) {
         if (raw == null || raw.isEmpty()) return "";
@@ -98,15 +162,25 @@ final class NativeMarkdownText {
             if (c == '`') {
                 int close = text.indexOf('`', i + 1);
                 if (close > i + 1) {
-                    int start = out.length();
-                    out.append('\u00a0');
-                    out.append(text, i + 1, close);
-                    out.append('\u00a0');
-                    int end = out.length();
-                    out.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new RelativeSizeSpan(0.92f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new BackgroundColorSpan(codeBg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new ForegroundColorSpan(ui.accent), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    String inner = text.substring(i + 1, close);
+                    if (canUseRoundedPill(inner)) {
+                        int start = out.length();
+                        out.append(inner);
+                        int end = out.length();
+                        out.setSpan(new RoundedCodeSpan(codeBg, ui.accent, ui.dp(5f), ui.dp(5.5f)),
+                                start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    } else {
+                        int start = out.length();
+                        out.append('\u00a0');
+                        out.append(inner);
+                        out.append('\u00a0');
+                        int end = out.length();
+                        out.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new RelativeSizeSpan(0.91f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new BackgroundColorSpan(NativeUi.withAlpha(ui.accent, ui.dark ? 24 : 13)),
+                                start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new ForegroundColorSpan(ui.accent), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
                     i = close + 1;
                     continue;
                 }

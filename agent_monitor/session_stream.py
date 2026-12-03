@@ -26,11 +26,11 @@ MAX_KEPT_JSONL_BYTES = 4 * 1024 * 1024
 HEAD_KEEP_BYTES = 128 * 1024
 MAX_STREAM_ITEMS = 240
 MAX_EXPLORE_STEPS = 40
-MAX_HUNK_LINES_LIGHT = 32
+MAX_HUNK_LINES_LIGHT = 24
 MAX_HUNK_LINES_FULL = 160
 MAX_HUNKS_ITEM_DETAIL = 400
-MAX_CMD_LINES_LIGHT = 40
-MAX_CMD_CHARS_LIGHT = 3_600
+MAX_CMD_LINES_LIGHT = 10
+MAX_CMD_CHARS_LIGHT = 1_200
 MAX_CMD_LINES_FULL = 320
 MAX_CMD_CHARS_FULL = 24_000
 MAX_ITEM_DETAIL_CHARS = 120_000
@@ -2425,6 +2425,32 @@ def _classify_agy_error_code(err_text: str) -> str:
     return ""
 
 
+def _unwrap_agy_args(raw_args: Any) -> dict[str, Any]:
+    """Decode JSON-stringified arg values emitted in compact Antigravity transcript.jsonl."""
+    if not isinstance(raw_args, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for k, v in raw_args.items():
+        if isinstance(v, str) and len(v) >= 2 and v[0] in ('"', "[", "{", "t", "f", "n", "-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
+            try:
+                out[k] = json.loads(v)
+                continue
+            except ValueError:
+                if v.startswith('"'):
+                    out[k] = (
+                        v[1:]
+                        .replace("\\\\", "\x00")
+                        .replace('\\"', '"')
+                        .replace("\\n", "\n")
+                        .replace("\\r", "")
+                        .replace("\\t", "\t")
+                        .replace("\x00", "\\")
+                    )
+                    continue
+        out[k] = v
+    return out
+
+
 def parse_antigravity_stream(
     records: list[dict],
     *,
@@ -2559,7 +2585,7 @@ def parse_antigravity_stream(
             # 3. Tool calls paired with GENERIC outputs
             for tc_i, tc in enumerate(tool_calls):
                 tname = str(tc.get("name") or "tool")[:120]
-                targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                targs = _unwrap_agy_args(tc.get("args"))
                 gen = generics[tc_i] if tc_i < len(generics) else None
                 g_status_raw = str(gen.get("status") or "") if gen is not None else "RUNNING"
                 status = (
