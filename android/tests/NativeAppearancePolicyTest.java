@@ -22,6 +22,8 @@ public final class NativeAppearancePolicyTest {
         for (String mode : NativeAppearancePolicy.modes()) {
             check(mode.equals(NativeAppearancePolicy.mode(mode)), "known choice restores");
             check(!NativeAppearancePolicy.label(mode).isEmpty(), "choice has a display label");
+            String shortLabel = NativeAppearancePolicy.shortLabel(mode);
+            check(!shortLabel.isEmpty() && shortLabel.length() <= 4, "choice has compact short label");
             for (boolean dark : new boolean[]{false, true}) {
                 int base = NativeAppearancePolicy.background(mode, dark), header = NativeAppearancePolicy.header(mode, dark);
                 check((base >>> 24) == 255 && (header >>> 24) == 255, "system protection is opaque");

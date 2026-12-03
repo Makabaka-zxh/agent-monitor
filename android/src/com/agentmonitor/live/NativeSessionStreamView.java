@@ -66,6 +66,7 @@ public final class NativeSessionStreamView {
     private final LinearLayout liveFooter;
     private final View liveDot;
     private final TextView liveText;
+    public final LinearLayout headerActionSlot;
     public final LinearLayout extraBottomSlot;
     public final LinearLayout fallbackErrorSlot;
     private final LinearLayout jumpBottomPill;
@@ -179,6 +180,12 @@ public final class NativeSessionStreamView {
 
         View flexSpacer = new View(ui.activity);
         subMetaRow.addView(flexSpacer, new LinearLayout.LayoutParams(0, 1, 1));
+
+        headerActionSlot = ui.row();
+        headerActionSlot.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-2, -2);
+        actLp.setMarginEnd(ui.dp(6));
+        subMetaRow.addView(headerActionSlot, actLp);
 
         headerDepthPill = ui.text("轻量精选 ▾", 11.5f, false);
         headerDepthPill.setTypeface(ui.medium);

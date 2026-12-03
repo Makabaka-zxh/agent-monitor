@@ -97,6 +97,9 @@ public final class MainActivity extends Activity {
     private Dialog settingsSheetDialog;
     private View pageRule;
     private TextView title, connection, trackingButton, trackingNote, archiveButton, emptyLabel, deviceStatus, profileSaveButton, avatarPickButton;
+    private LinearLayout trackingChip;
+    private TextView trackingChipText;
+    private NativeUi.Icon trackingChipIcon;
     private TextView loginStatus, loginNote, loginButton, loginCheckButton;
     private LinearLayout emptyStateContainer, syncDiagnosticsBody;
     private TextView emptyShowAllButton, taskPendingEntry;
@@ -611,7 +614,7 @@ public final class MainActivity extends Activity {
         if (!previousPage.equals("task") && page.equals("task")) { taskInfoExpanded = false; claudeTaskTab = "stream"; }
         taskPreviewSignature = ""; devicePreviewSignature = "";
         if (nativeUsage != null) usagePageState = nativeUsage.saveState(); nativeUsage = null; taskUsage = null;
-        list = null; scroll = null; fixedBottomAction = null; taskAdapter = null; deviceAdapter = null; taskScopeFilter = null; taskSourceFilter = null; taskPendingEntry = null; taskSourceCounts = null; taskDetail = null; trackingButton = null; trackingNote = null; archiveButton = null; emptyStateContainer = null; emptyLabel = null; emptyShowAllButton = null; syncDiagnosticsBody = null; deviceStatus = null; nameInput = null; avatarView = null; outputSwitch = null; profileSaveButton = null; avatarPickButton = null;
+        list = null; scroll = null; fixedBottomAction = null; taskAdapter = null; deviceAdapter = null; taskScopeFilter = null; taskSourceFilter = null; taskPendingEntry = null; taskSourceCounts = null; taskDetail = null; trackingButton = null; trackingNote = null; trackingChip = null; trackingChipText = null; trackingChipIcon = null; archiveButton = null; emptyStateContainer = null; emptyLabel = null; emptyShowAllButton = null; syncDiagnosticsBody = null; deviceStatus = null; nameInput = null; avatarView = null; outputSwitch = null; profileSaveButton = null; avatarPickButton = null;
         loginStatus = null; loginNote = null; loginButton = null; loginCheckButton = null;
         accountCard = null; accountName = null; accountSubtitle = null; accountRetry = null; accountAvatar = null; accountChevron = null;
         accountDevicesValue = null; accountSyncValue = null; accountSessionsValue = null;
@@ -1913,50 +1916,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout metaCard = ui.card();
         metaCard.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16));
-        metaCard.addView(ui.heading("实况与会话信息", 16), wrap());
+        metaCard.addView(ui.heading("会话信息", 16), wrap());
         metaCard.addView(ui.space(12));
-
-        LinearLayout trackingRow = ui.row();
-        trackingRow.setGravity(Gravity.CENTER_VERTICAL);
-        NativeUi.Icon bellIcon = (NativeUi.Icon) ui.icon("bell", 18);
-        bellIcon.setInk(ui.muted);
-        LinearLayout.LayoutParams bellLp = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18));
-        bellLp.setMarginEnd(ui.dp(11));
-        trackingRow.addView(bellIcon, bellLp);
-        LinearLayout trackWords = ui.column();
-        TextView trackTitle = ui.text("系统实况通知", 14.5f, false);
-        trackTitle.setTypeface(ui.medium);
-        ui.applyControlSpacing(trackTitle);
-        trackWords.addView(trackTitle, wrap());
-        trackingNote = ui.text("", 12, false);
-        trackingNote.setTextColor(ui.muted);
-        ui.applyControlSpacing(trackingNote);
-        trackingNote.setSingleLine(true);
-        trackingNote.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams tnLp = wrap(); tnLp.topMargin = ui.dp(2);
-        trackWords.addView(trackingNote, tnLp);
-        trackingRow.addView(trackWords, new LinearLayout.LayoutParams(0, -2, 1));
-        trackingButton = ui.button("开启追踪", false, () -> {
-            if (selectedId.equals(TrackingService.trackedId)) {
-                TrackingService.requestStop(this, TrackingService.generation);
-                updateTracking();
-            } else chooseTrackingDuration(selectedId, loadedToken, ++actionRevision);
-        });
-        trackingButton.setSingleLine(true);
-        trackingButton.setMinHeight(ui.dp(34));
-        trackingButton.setPadding(ui.dp(13), ui.dp(6), ui.dp(13), ui.dp(6));
-        trackingButton.setTextSize(13);
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(-2, -2);
-        tbLp.setMarginStart(ui.dp(10));
-        trackingRow.addView(trackingButton, tbLp);
-        metaCard.addView(trackingRow, wrap());
-
-        View metaDivider = new View(this);
-        metaDivider.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams mdLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
-        mdLp.topMargin = ui.dp(14);
-        mdLp.bottomMargin = ui.dp(14);
-        metaCard.addView(metaDivider, mdLp);
 
         LinearLayout.LayoutParams noteSpace = wrap(); noteSpace.bottomMargin = ui.dp(12);
         metaCard.addView(taskDetail.noteSection, noteSpace);
@@ -2009,6 +1970,37 @@ public final class MainActivity extends Activity {
             @Override public void onEnableSync() { navigate("sync", ""); }
         });
         taskStreamView.fallbackErrorSlot.addView(taskDetail.errorSection, wrap());
+
+        LinearLayout chip = ui.row();
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPaddingRelative(ui.dp(8), ui.dp(4.5f), ui.dp(10), ui.dp(4.5f));
+        chip.setBackground(ui.borderedRipple(ui.soft, 10));
+        NativeUi.Icon chipIcon = (NativeUi.Icon) ui.icon("bell", 13);
+        chipIcon.setInk(ui.accent);
+        chip.addView(chipIcon, new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13)));
+        TextView chipText = ui.text("开启追踪", 11.5f, false);
+        chipText.setTypeface(ui.medium);
+        ui.applyControlSpacing(chipText);
+        chipText.setSingleLine(true);
+        chipText.setTextColor(ui.accent);
+        LinearLayout.LayoutParams chipTextLp = new LinearLayout.LayoutParams(-2, -2);
+        chipTextLp.setMarginStart(ui.dp(4));
+        chip.addView(chipText, chipTextLp);
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        chip.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            if (selectedId.equals(TrackingService.trackedId)) {
+                TrackingService.requestStop(this, TrackingService.generation);
+                updateTracking();
+            } else chooseTrackingDuration(selectedId, loadedToken, ++actionRevision);
+        });
+        chip.setVisibility(View.GONE);
+        taskStreamView.headerActionSlot.addView(chip, new LinearLayout.LayoutParams(-2, -2));
+        trackingChip = chip;
+        trackingChipText = chipText;
+        trackingChipIcon = chipIcon;
         if (interactive) {
             LinearLayout.LayoutParams attLp = wrap();
             attLp.topMargin = ui.dp(10);
@@ -2573,7 +2565,7 @@ public final class MainActivity extends Activity {
                 modernMenuRowWithValueView("cloud", ui.text, "结果同步", "", accountSyncValue, () -> navigate("sync", "")),
                 modernMenuRowWithValueView("shield", ui.text, "登录设备", "", accountSessionsValue, () -> navigate("sessions", ""))));
 
-        String appearanceSummary = (ui.liquidGlass ? "液态玻璃 · " : "") + NativeAppearancePolicy.label(ui.backgroundMode);
+        String appearanceSummary = NativeAppearancePolicy.shortLabel(ui.backgroundMode);
         String liveSummary = !TrackingService.trackedId.isEmpty() ? "追踪中" : "";
         addAccountSection(column, "应用设置", menuGroup(
                 modernMenuRow("palette", ui.text, "外观与显示", "", appearanceSummary, () -> navigate("settings-appearance", "")),
@@ -2710,7 +2702,7 @@ public final class MainActivity extends Activity {
         if (accountSyncValue != null) {
             String syncSummary = (account == null && snapshot == null) ? ""
                     : !syncOutput() ? "已关闭"
-                    : ("full".equals(streamDepth()) ? "已开启 · 完整" : "已开启 · 轻量");
+                    : ("full".equals(streamDepth()) ? "完整" : "轻量");
             accountSyncValue.setText(syncSummary);
         }
         if (accountSessionsValue != null) {
@@ -2735,25 +2727,25 @@ public final class MainActivity extends Activity {
         LinearLayout column = content(); nativeUsage = new NativeUsagePage(ui, this::showHelp, () -> { nextUsage = 0; fetchUsage(); }, () -> UsageAlerts.showSettings(this));
         nativeUsage.restoreState(usagePageState); nativeUsage.update(usageSummary, usageBusy, usageFailed); column.addView(nativeUsage.view, wrap());
     }
+    private void buildAppearanceSettings(LinearLayout column) {
+        settingsSection(column, "背景");
+        appearancePage = new NativeAppearancePage(ui, mode -> {
+            if (!visible || !(page.equals("settings-appearance") || page.equals("settings-background")) || isFinishing() || isDestroyed()) return;
+            NativeAppearancePreferences.setMode(this, mode);
+            savePosition(); recreate();
+        });
+        column.addView(appearancePage.view, wrap());
+        if (wallpaperResult != null) appearancePage.show(wallpaperResult);
+        column.addView(ui.space(20));
+        settingsSection(column, "卡片材质");
+        column.addView(buildLiquidGlassControlCard(), wrap());
+    }
     private void buildSettings() {
         LinearLayout column = content();
         switch (page) {
             case "settings-background":
-                appearancePage = new NativeAppearancePage(ui, mode -> {
-                    if (!visible || !page.equals("settings-background") || isFinishing() || isDestroyed()) return;
-                    NativeAppearancePreferences.setMode(this, mode);
-                    savePosition(); recreate();
-                });
-                column.addView(appearancePage.view, wrap());
-                if (wallpaperResult != null) appearancePage.show(wallpaperResult);
-                break;
             case "settings-appearance":
-                settingsSection(column, "卡片材质");
-                column.addView(buildLiquidGlassControlCard(), wrap());
-                column.addView(ui.space(20));
-                settingsSection(column, "画布与壁纸");
-                column.addView(menuGroup(modernMenuRow("palette", ui.text, "应用背景", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-background", ""))), wrap());
-                settingsNote(column, "开启后全部页面卡片切换为通透流光材质，可随时关闭恢复纯色卡片");
+                buildAppearanceSettings(column);
                 break;
             case "settings-live":
                 if (!TrackingService.trackedId.isEmpty()) {
@@ -2808,7 +2800,7 @@ public final class MainActivity extends Activity {
             default:
                 settingsSection(column, "应用设置");
                 column.addView(menuGroup(
-                        modernMenuRow("palette", ui.text, "外观与显示", "", NativeAppearancePolicy.label(ui.backgroundMode), () -> navigate("settings-appearance", "")),
+                        modernMenuRow("palette", ui.text, "外观与显示", "", NativeAppearancePolicy.shortLabel(ui.backgroundMode), () -> navigate("settings-appearance", "")),
                         modernMenuRow("bell", ui.text, "实况通知", "", "", () -> navigate("settings-live", "")),
                         modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
                         modernMenuRow("link", ui.text, "服务与关于", "", installedVersionLabel(), () -> navigate("settings-support", ""))), wrap());
@@ -2818,26 +2810,20 @@ public final class MainActivity extends Activity {
     private View buildLiquidGlassControlCard() {
         LinearLayout card = ui.column();
         card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
-        card.setPadding(ui.dp(18), ui.dp(15), ui.dp(18), ui.dp(15));
+        card.setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(14));
 
         LinearLayout toggleRow = ui.row();
         toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout words = ui.column();
-        TextView heading = ui.text("液态玻璃效果", 16f, true);
+        TextView heading = ui.text("液态玻璃", 16f, true);
         ui.applyControlSpacing(heading);
-        words.addView(heading, wrap());
-        TextView sub = ui.text("与底部导航栏一致的通透折射与流光边", 12.5f, false);
-        sub.setTextColor(ui.muted);
-        LinearLayout.LayoutParams subLp = wrap(); subLp.topMargin = ui.dp(3);
-        words.addView(sub, subLp);
         LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, -2, 1);
         wLp.setMarginEnd(ui.dp(12));
-        toggleRow.addView(words, wLp);
+        toggleRow.addView(heading, wLp);
 
         Switch glassSwitch = new Switch(this);
         glassSwitch.setShowText(false);
         glassSwitch.setMinHeight(ui.dp(48));
-        glassSwitch.setContentDescription("液态玻璃效果");
+        glassSwitch.setContentDescription("液态玻璃");
         glassSwitch.setChecked(ui.liquidGlass);
         glassSwitch.setThumbTintList(new android.content.res.ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
@@ -2849,17 +2835,14 @@ public final class MainActivity extends Activity {
         final LinearLayout styleContainer = ui.column();
         styleContainer.setVisibility(ui.liquidGlass ? View.VISIBLE : View.GONE);
 
-        View sep = new View(this);
-        sep.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f)));
-        sepLp.topMargin = ui.dp(14);
-        sepLp.bottomMargin = ui.dp(12);
-        styleContainer.addView(sep, sepLp);
+        LinearLayout opacityRow = ui.row();
+        opacityRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams opLp = wrap();
+        opLp.topMargin = ui.dp(10);
 
-        TextView styleLabel = ui.text("玻璃通透度", 13.5f, false);
+        TextView styleLabel = ui.text("通透度", 13.5f, false);
         styleLabel.setTextColor(ui.muted);
-        styleContainer.addView(styleLabel, wrap());
-        styleContainer.addView(ui.space(8));
+        opacityRow.addView(styleLabel, new LinearLayout.LayoutParams(-2, -2));
 
         LinearLayout styleRow = ui.row();
         styleRow.setBackground(ui.rounded(ui.soft, 14));
@@ -2896,7 +2879,10 @@ public final class MainActivity extends Activity {
             styleRow.addView(btn, new LinearLayout.LayoutParams(0, -2, 1));
         }
         syncStyleButtons.run();
-        styleContainer.addView(styleRow, wrap());
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(0, -2, 1);
+        srLp.setMarginStart(ui.dp(12));
+        opacityRow.addView(styleRow, srLp);
+        styleContainer.addView(opacityRow, opLp);
 
         glassSwitch.setOnCheckedChangeListener((button, checked) -> {
             ui.tickHaptic(button);
@@ -3582,23 +3568,55 @@ public final class MainActivity extends Activity {
     private static JSONObject json(Object... values) { JSONObject object = new JSONObject(); try { for (int i = 0; i + 1 < values.length; i += 2) object.put(String.valueOf(values[i]), values[i + 1]); } catch (Exception ignored) { } return object; }
 
     private void updateTracking() {
-        if (trackingButton == null || !page.equals("task")) return;
+        if (!page.equals("task") || (trackingButton == null && trackingChip == null)) return;
         boolean active = selectedId.equals(TrackingService.trackedId); JSONObject task = findTask(selectedId), device = task == null ? null : findDevice(task.optString("device_id"));
         boolean runnable = task != null && !stale() && device != null && TrackingPolicy.confirmedRunning(true, task.optBoolean("archived"), device.optBoolean("online"), task.optString("status"));
-        trackingButton.setText(active ? "停止追踪" : "开启追踪");
-        trackingButton.setEnabled(active || runnable);
-        trackingButton.setAlpha(active || runnable ? 1f : .5f);
-        trackingButton.setTextColor(active ? ui.danger : runnable ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
-        trackingButton.setBackground(ui.ripple(active ? ui.soft : runnable ? ui.accent : ui.soft, 11));
-        String detail = active ? TrackingService.trackingMessage : runnable ? "锁屏与通知栏实时更新进展" : "任务执行中可开启";
-        if (active && TrackingService.untilTaskEnd) detail = "正在通知栏跟踪 · 直至结束";
-        else if (active && TrackingService.endsAt > 0) {
-            long minutes = Math.max(1, (TrackingService.endsAt - SystemClock.elapsedRealtime() + 59999) / 60000);
-            detail = "跟踪中 · 剩 " + (minutes >= 60 ? (minutes / 60) + " 小时" + (minutes % 60 > 0 ? " " + (minutes % 60) + " 分" : "") : minutes + " 分钟");
+        if (trackingButton != null) {
+            trackingButton.setText(active ? "停止追踪" : "开启追踪");
+            trackingButton.setEnabled(active || runnable);
+            trackingButton.setAlpha(active || runnable ? 1f : .5f);
+            trackingButton.setTextColor(active ? ui.danger : runnable ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
+            trackingButton.setBackground(ui.ripple(active ? ui.soft : runnable ? ui.accent : ui.soft, 11));
         }
         if (trackingNote != null) {
+            String detail = active ? TrackingService.trackingMessage : runnable ? "锁屏与通知栏实时更新进展" : "任务执行中可开启";
+            if (active && TrackingService.untilTaskEnd) detail = "正在通知栏跟踪 · 直至结束";
+            else if (active && TrackingService.endsAt > 0) {
+                long minutes = Math.max(1, (TrackingService.endsAt - SystemClock.elapsedRealtime() + 59999) / 60000);
+                detail = "跟踪中 · 剩 " + (minutes >= 60 ? (minutes / 60) + " 小时" + (minutes % 60 > 0 ? " " + (minutes % 60) + " 分" : "") : minutes + " 分钟");
+            }
             if (!android.text.TextUtils.equals(trackingNote.getText(), detail)) trackingNote.setText(detail);
             trackingNote.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (trackingChip != null) {
+            boolean showChip = active || runnable;
+            trackingChip.setVisibility(showChip ? View.VISIBLE : View.GONE);
+            if (taskStreamView != null) {
+                taskStreamView.headerActionSlot.setVisibility(showChip ? View.VISIBLE : View.GONE);
+            }
+            if (showChip) {
+                String label;
+                if (!active) {
+                    label = "开启追踪";
+                } else if (TrackingService.untilTaskEnd) {
+                    label = "追踪中";
+                } else if (TrackingService.endsAt > 0) {
+                    long minutes = Math.max(1, (TrackingService.endsAt - SystemClock.elapsedRealtime() + 59999) / 60000);
+                    String rem = minutes >= 60
+                            ? (minutes / 60) + " 时" + (minutes % 60 > 0 ? " " + (minutes % 60) + " 分" : "")
+                            : minutes + " 分";
+                    label = "追踪中 · 剩 " + rem;
+                } else {
+                    label = "追踪中";
+                }
+                int tint = active ? ui.okEmerald : ui.accent;
+                if (trackingChipText != null) {
+                    if (!android.text.TextUtils.equals(trackingChipText.getText(), label)) trackingChipText.setText(label);
+                    trackingChipText.setTextColor(tint);
+                }
+                if (trackingChipIcon != null) trackingChipIcon.setInk(tint);
+                trackingChip.setContentDescription(active ? "停止实况追踪" : "开启实况追踪");
+            }
         }
         if (task != null) updateTaskInfoAccordionSummary(task);
     }

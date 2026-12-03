@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .antigravity_quota import read_antigravity_quota
-from .usage_claude_cli import MAX_LIMITS, SUPPORTED_VERSIONS, ClaudeCliQuotaReader
+from .usage_claude_cli import MAX_LIMITS, ClaudeCliQuotaReader, supported_version
 from .usage_ledger import SHANGHAI, UsageLedger, read_claude_quota_file
 from .usage_statusline import atomic_write, decode, safe_path
 
@@ -30,6 +30,20 @@ _CLAUDE_QUOTA_STATUSES = frozenset({
     "no_numeric_windows", "reader_failed", "ingest_failed", "refresh_failed",
 })
 _CLAUDE_QUOTA_PHASES = frozenset({"pin", "version", "auth", "usage", "complete"})
+
+
+def _save_claude_pin(state_dir, path: Path, version: str, digest: str) -> None:
+    pin_path = Path(state_dir) / "claude-quota-cli.json"
+    payload = {
+        "version": version,
+        "executable": str(path).replace("\\", "/"),
+        "expected_sha256": digest,
+        "enabled": True,
+    }
+    atomic_write(pin_path, json.dumps(payload, allow_nan=False, separators=(",", ":")).encode("utf-8"))
+    logging.getLogger("agent_monitor").info(
+        "Claude quota reader followed managed Claude Code update to %s", version
+    )
 
 
 def _claude_quota_reader(state_dir, enabled):
@@ -63,12 +77,19 @@ def _claude_quota_reader(state_dir, enabled):
                 or any(ord(char) < 32 for char in executable) or not Path(executable).is_absolute()
                 or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected)):
             return None
+        repin = lambda p, v, d: _save_claude_pin(state_dir, p, v, d)
         if has_version:
             ver = data["version"]
-            if not isinstance(ver, str) or ver not in SUPPORTED_VERSIONS:
+            if not supported_version(ver):
                 return None
-            return ClaudeCliQuotaReader(Path(executable), expected.lower(), enabled=True, version=ver)
-        return ClaudeCliQuotaReader(Path(executable), expected.lower(), enabled=True)
+            return ClaudeCliQuotaReader(
+                Path(executable), expected.lower(), enabled=True, version=ver,
+                auto_follow=True, on_repin=repin,
+            )
+        return ClaudeCliQuotaReader(
+            Path(executable), expected.lower(), enabled=True,
+            auto_follow=True, on_repin=repin,
+        )
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         return None  # No inferred path, credentials, fallback executable or raw diagnostics.
 

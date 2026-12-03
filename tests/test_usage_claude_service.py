@@ -5,7 +5,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import httpx
 import pytest
@@ -51,7 +51,9 @@ def test_config_requires_explicit_local_opt_in_and_strict_bounded_file(tmp_path,
     save_config(tmp_path, config(tmp_path))
     assert _claude_quota_reader(tmp_path, False) is None
     assert _claude_quota_reader(tmp_path, True) is constructor.return_value
-    constructor.assert_called_once_with(tmp_path / "claude.exe", "a" * 64, enabled=True)
+    constructor.assert_called_once_with(
+        tmp_path / "claude.exe", "a" * 64, enabled=True, auto_follow=True, on_repin=ANY
+    )
     constructor.reset_mock()
     path = tmp_path / "claude-quota-cli.json"
     for raw in (b"x" * 4097, b"[]", b"{}", b"not json",
@@ -69,9 +71,19 @@ def test_config_accepts_explicit_supported_version_and_rejects_unknown_version(t
     monkeypatch.setattr(usage_service, "ClaudeCliQuotaReader", constructor)
     save_config(tmp_path, config(tmp_path, version="2.1.330"))
     assert _claude_quota_reader(tmp_path, True) is constructor.return_value
-    constructor.assert_called_once_with(tmp_path / "claude.exe", "a" * 64, enabled=True, version="2.1.330")
+    constructor.assert_called_once_with(
+        tmp_path / "claude.exe", "a" * 64, enabled=True, version="2.1.330",
+        auto_follow=True, on_repin=ANY,
+    )
     constructor.reset_mock()
-    save_config(tmp_path, config(tmp_path, version="2.1.999"))
+    save_config(tmp_path, config(tmp_path, version="2.1.334"))
+    assert _claude_quota_reader(tmp_path, True) is constructor.return_value
+    constructor.assert_called_once_with(
+        tmp_path / "claude.exe", "a" * 64, enabled=True, version="2.1.334",
+        auto_follow=True, on_repin=ANY,
+    )
+    constructor.reset_mock()
+    save_config(tmp_path, config(tmp_path, version="2.2.0"))
     assert _claude_quota_reader(tmp_path, True) is None
     constructor.assert_not_called()
 

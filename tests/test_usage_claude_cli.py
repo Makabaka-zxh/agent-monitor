@@ -285,7 +285,7 @@ class ReaderTests(unittest.TestCase):
                 reader = cli.ClaudeCliQuotaReader(path, sha, enabled=True, runner=self.runner)
                 self.assertIsNone(reader.poll().snapshot)
                 self.assertEqual(self.calls, [])
-        reader = self.reader(version="2.1.282")
+        reader = self.reader(version="2.2.0")
         self.assertEqual(reader.poll().status, "invalid_pin")
         self.assertEqual(self.calls, [])
         reader = self.reader(); reader._runner = lambda *args: cli.CommandResult(0, b"2.1.282 (Claude Code)")
@@ -315,7 +315,7 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("--strict-mcp-config", args)
         self.assertEqual(args[args.index("--tools")+1], "")
         self.assertEqual(json.loads(args[args.index("--settings")+1]), {"disableAllHooks": True})
-        self.assertLessEqual(timeout, 45)
+        self.assertLessEqual(timeout, cli.TOTAL_TIMEOUT)
         self.assertEqual(self.reader().last_phase, "idle")
 
     def test_five_minute_floor_failure_backoff_and_success_reset(self):
@@ -355,11 +355,11 @@ class ReaderTests(unittest.TestCase):
     def test_parent_deadline_covers_all_commands(self):
         def slow(args, timeout):
             answer = self.runner(args, timeout)
-            self.clock.t += 18
+            self.clock.t += 48
             return answer
         reader = self.reader(); reader._runner = slow
         self.assertEqual(reader.poll().status, "timeout")
-        self.assertEqual([timeout for _, timeout in self.calls], [45, 27, 9])
+        self.assertEqual([timeout for _, timeout in self.calls], [120, 72, 24])
         self.assertEqual(reader.last_phase, "usage")
 
     def test_slow_official_usage_can_finish_within_shared_budget(self):
@@ -369,7 +369,7 @@ class ReaderTests(unittest.TestCase):
             return answer
         reader = self.reader(); reader._runner = slow
         self.assertEqual(reader.poll().status, "ok")
-        self.assertEqual([timeout for _, timeout in self.calls], [45, 44, 43])
+        self.assertEqual([timeout for _, timeout in self.calls], [120, 119, 118])
         self.assertEqual(reader.last_phase, "complete")
 
     def test_auth_timeout_is_classified_without_starting_usage(self):
@@ -421,6 +421,101 @@ class ReaderTests(unittest.TestCase):
         self.assertNotIn(PRIVATE, json.dumps(asdict(read)))
         self.assertEqual(out.getvalue()+err.getvalue(), "")
         self.assertNotIn(PRIVATE, repr(cli.CommandResult(0, PRIVATE.encode())))
+
+    def test_supported_version_bounds(self):
+        for valid in ("2.1.220", "2.1.334", "2.1.1000"):
+            with self.subTest(valid=valid):
+                self.assertTrue(cli.supported_version(valid))
+        for invalid in ("2.1.219", "2.2.0", "2.1.334b", None):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(cli.supported_version(invalid))
+
+    def _make_managed_pair(self):
+        root = Path(self.directory.name) / "claude-code"
+        old_exe = root / "2.1.330" / "abc123" / "claude.exe"
+        new_exe = root / "2.1.334" / "def456" / "claude.exe"
+        old_exe.parent.mkdir(parents=True, exist_ok=True)
+        new_exe.parent.mkdir(parents=True, exist_ok=True)
+        old_exe.write_bytes(b"old binary")
+        old_sha = hashlib.sha256(old_exe.read_bytes()).hexdigest()
+        new_exe.write_bytes(b"new binary 2.1.334")
+        new_sha = hashlib.sha256(new_exe.read_bytes()).hexdigest()
+        return old_exe, old_sha, new_exe, new_sha
+
+    def test_auto_follow_managed_update_succeeds_and_repins(self):
+        old_exe, old_sha, new_exe, new_sha = self._make_managed_pair()
+        old_exe.unlink()
+        repinned = []
+        calls = []
+
+        def runner(args, timeout):
+            calls.append((args, timeout))
+            if args[-1] == "--version":
+                return cli.CommandResult(0, b"2.1.334 (Claude Code)\n")
+            if "auth" in args:
+                return cli.CommandResult(0, json.dumps(self.auth).encode())
+            return self.usage
+
+        reader = cli.ClaudeCliQuotaReader(
+            old_exe, old_sha, enabled=True, version="2.1.330",
+            monotonic=self.clock.monotonic, utcnow=self.clock.utcnow,
+            runner=runner, auto_follow=True,
+            publisher_check=lambda p: True,
+            on_repin=lambda p, v, d: repinned.append((p, v, d)),
+        )
+        read = reader.poll()
+        self.assertEqual(read.status, "ok")
+        self.assertEqual(reader.version, "2.1.334")
+        self.assertEqual(reader.executable, new_exe)
+        self.assertEqual(repinned, [(new_exe, "2.1.334", new_sha)])
+        self.assertEqual(len(calls), 3)
+
+    def test_auto_follow_rejects_unverified_publisher(self):
+        old_exe, old_sha, new_exe, _ = self._make_managed_pair()
+        old_exe.unlink()
+        reader = cli.ClaudeCliQuotaReader(
+            old_exe, old_sha, enabled=True, version="2.1.330",
+            monotonic=self.clock.monotonic, utcnow=self.clock.utcnow,
+            runner=self.runner, auto_follow=True,
+            publisher_check=lambda p: False,
+        )
+        read = reader.poll()
+        self.assertEqual(read.status, "executable_unavailable")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(reader.executable, old_exe)
+
+    def test_auto_follow_ignores_non_managed_layout(self):
+        root = Path(self.directory.name) / "custom-bin"
+        old_exe = root / "2.1.330" / "abc123" / "claude.exe"
+        new_exe = root / "2.1.334" / "def456" / "claude.exe"
+        old_exe.parent.mkdir(parents=True, exist_ok=True)
+        new_exe.parent.mkdir(parents=True, exist_ok=True)
+        old_exe.write_bytes(b"old")
+        old_sha = hashlib.sha256(old_exe.read_bytes()).hexdigest()
+        new_exe.write_bytes(b"new")
+        old_exe.unlink()
+        reader = cli.ClaudeCliQuotaReader(
+            old_exe, old_sha, enabled=True, version="2.1.330",
+            monotonic=self.clock.monotonic, utcnow=self.clock.utcnow,
+            runner=self.runner, auto_follow=True,
+            publisher_check=lambda p: True,
+        )
+        self.assertEqual(reader.poll().status, "executable_unavailable")
+        self.assertEqual(self.calls, [])
+
+    def test_pin_mismatch_does_not_auto_follow(self):
+        old_exe, _, new_exe, _ = self._make_managed_pair()
+        called_check = []
+        reader = cli.ClaudeCliQuotaReader(
+            old_exe, "0" * 64, enabled=True, version="2.1.330",
+            monotonic=self.clock.monotonic, utcnow=self.clock.utcnow,
+            runner=self.runner, auto_follow=True,
+            publisher_check=lambda p: called_check.append(p) or True,
+        )
+        self.assertEqual(reader.poll().status, "pin_mismatch")
+        self.assertEqual(called_check, [])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(reader.executable, old_exe)
 
 
 class ChildContainmentTests(unittest.TestCase):

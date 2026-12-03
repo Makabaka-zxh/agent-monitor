@@ -17,6 +17,15 @@ public final class NativeAppearancePolicy {
             default: return "云白";
         }
     }
+    public static String shortLabel(String mode) {
+        switch (mode(mode)) {
+            case "sand": return "暖砂";
+            case "mist": return "雾青";
+            case "blue": return "浅海";
+            case "bing": return "每日壁纸";
+            default: return "云白";
+        }
+    }
     public static String glassStyle(String value) {
         if ("subtle".equals(value) || "clear".equals(value)) return value;
         return "balanced";

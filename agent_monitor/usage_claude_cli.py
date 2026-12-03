@@ -26,9 +26,14 @@ from .usage_statusline import decode, safe_path
 
 SUPPORTED_VERSION = "2.1.281"
 SUPPORTED_VERSIONS = frozenset({"2.1.220", "2.1.281", "2.1.330"})
+MIN_SUPPORTED_PATCH = 220
+_SUPPORTED_VERSION_RE = re.compile(r"2\.1\.(\d{1,4})")
+_BUILD_HASH_RE = re.compile(r"[0-9a-f]{6,64}")
+_ANTHROPIC_CN_RE = re.compile(r'(?:^|,\s*)CN="?Anthropic, PBC"?(?:,|$)')
+_MAX_MANAGED_SCAN = 64
 MIN_INTERVAL = 300
 MAX_BACKOFF = 3600
-TOTAL_TIMEOUT = 45
+TOTAL_TIMEOUT = 120
 MAX_OUTPUT = 1024 * 1024
 MAX_LINE = 256 * 1024
 MAX_LIMITS = 64
@@ -436,6 +441,117 @@ def parse_usage_output(raw: bytes, observed_at: datetime) -> ClaudeQuotaRead:
         timespec="microseconds").replace("+00:00", "Z"), **snapshot})
 
 
+def supported_version(value) -> bool:
+    """Accept verified 2.1.x versions from MIN_SUPPORTED_PATCH onward."""
+    if not isinstance(value, str):
+        return False
+    match = _SUPPORTED_VERSION_RE.fullmatch(value)
+    return match is not None and int(match.group(1)) >= MIN_SUPPORTED_PATCH
+
+
+def managed_install_root(executable: Path) -> Path | None:
+    """Return the claude-code directory if executable matches Claude Desktop's managed layout."""
+    try:
+        path = Path(executable)
+        if not path.is_absolute() or path.name.lower() != "claude.exe":
+            return None
+        build_dir = path.parent
+        version_dir = build_dir.parent
+        code_dir = version_dir.parent
+        if code_dir == version_dir or code_dir.name.lower() != "claude-code":
+            return None
+        if not supported_version(version_dir.name) or not _BUILD_HASH_RE.fullmatch(build_dir.name):
+            return None
+        return code_dir
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def find_managed_update(executable: Path, current_version: str) -> tuple[Path, str] | None:
+    """Find the newest valid Claude Desktop managed claude.exe sibling without following links."""
+    root = managed_install_root(executable)
+    if root is None or not safe_path(root):
+        return None
+    best: tuple[tuple[int, int], Path, str] | None = None
+    try:
+        version_entries = []
+        with os.scandir(root) as it:
+            for idx, entry in enumerate(it):
+                if idx >= _MAX_MANAGED_SCAN:
+                    break
+                version_entries.append(entry)
+    except OSError:
+        return None
+    for ver_entry in version_entries:
+        try:
+            ver_name = ver_entry.name
+            if not supported_version(ver_name) or not ver_entry.is_dir(follow_symlinks=False):
+                continue
+            ver_path = Path(ver_entry.path)
+            if not safe_path(ver_path):
+                continue
+            patch = int(ver_name.split(".")[2])
+            build_entries = []
+            with os.scandir(ver_path) as bit:
+                for bidx, bentry in enumerate(bit):
+                    if bidx >= _MAX_MANAGED_SCAN:
+                        break
+                    build_entries.append(bentry)
+            for build_entry in build_entries:
+                try:
+                    if not _BUILD_HASH_RE.fullmatch(build_entry.name) or not build_entry.is_dir(follow_symlinks=False):
+                        continue
+                    candidate = Path(build_entry.path) / "claude.exe"
+                    if not safe_path(candidate):
+                        continue
+                    info = candidate.stat()
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    rank = (patch, info.st_mtime_ns)
+                    if best is None or rank > best[0]:
+                        best = (rank, candidate, ver_name)
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return (best[1], best[2]) if best is not None else None
+
+
+def _verify_anthropic_signature(path: Path, timeout: float = 60) -> bool:
+    """Verify Windows Authenticode signature is Valid and signed by Anthropic, PBC."""
+    if os.name != "nt":
+        return False
+    try:
+        system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+        powershell = Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        if not powershell.is_file():
+            return False
+        env = os.environ.copy()
+        env["AGENT_MONITOR_SIG_TARGET"] = str(path)
+        command = (
+            "$s=Get-AuthenticodeSignature -LiteralPath $env:AGENT_MONITOR_SIG_TARGET; "
+            "[Console]::Out.Write($s.Status.ToString()+'|'+$s.SignerCertificate.Subject)"
+        )
+        result = subprocess.run(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if result.returncode != 0 or not result.stdout:
+            return False
+        parts = result.stdout.split("|", 1)
+        if len(parts) != 2:
+            return False
+        status, subject = parts[0].strip(), parts[1].strip()
+        return status == "Valid" and _ANTHROPIC_CN_RE.search(subject) is not None
+    except Exception:
+        return False
+
+
 class ClaudeCliQuotaReader:
     """A service-owned reader; poll never refreshes a snapshot on failure.
 
@@ -448,7 +564,10 @@ class ClaudeCliQuotaReader:
                  enabled: bool = False, version: str = SUPPORTED_VERSION,
                  monotonic: Callable[[], float] = time.monotonic,
                  utcnow: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                 runner: Callable[[list[str], float], CommandResult] | None = None):
+                 runner: Callable[[list[str], float], CommandResult] | None = None,
+                 auto_follow: bool = False,
+                 publisher_check: Callable[[Path], bool] | None = None,
+                 on_repin: Callable[[Path, str, str], None] | None = None):
         self.executable = Path(executable) if executable is not None else None
         self.expected_sha256 = expected_sha256.lower() if isinstance(expected_sha256, str) else ""
         self.version = version
@@ -456,6 +575,9 @@ class ClaudeCliQuotaReader:
         self._monotonic = monotonic
         self._utcnow = utcnow
         self._runner = runner or _run_command
+        self.auto_follow = auto_follow is True
+        self._publisher_check = publisher_check or _verify_anthropic_signature
+        self._on_repin = on_repin
         self._next_attempt = 0.0
         self._failures = 0
         self._lock = threading.Lock()
@@ -464,7 +586,7 @@ class ClaudeCliQuotaReader:
     def _pin(self, deadline):
         path = self.executable
         if (path is None or not path.is_absolute() or path.suffix.lower() != ".exe"
-                or self.version not in SUPPORTED_VERSIONS
+                or not supported_version(self.version)
                 or not re.fullmatch(r"[0-9a-f]{64}", self.expected_sha256)):
             return "invalid_pin", None
         if not safe_path(path):
@@ -485,6 +607,49 @@ class ClaudeCliQuotaReader:
         if _identity(before) != _identity(after) or digest.hexdigest() != self.expected_sha256:
             return "pin_mismatch", None
         return "ok", _identity(after)
+
+    def _follow(self, deadline) -> bool:
+        if self.executable is None:
+            return False
+        found = find_managed_update(self.executable, self.version)
+        if found is None:
+            return False
+        candidate, new_version = found
+        if os.path.normcase(str(candidate)) == os.path.normcase(str(self.executable)):
+            return False
+        if not safe_path(candidate):
+            return False
+        try:
+            if not self._publisher_check(candidate):
+                return False
+        except Exception:
+            return False
+        hash_deadline = max(deadline, self._monotonic() + TOTAL_TIMEOUT)
+        try:
+            before = candidate.stat()
+            if not stat.S_ISREG(before.st_mode):
+                return False
+            digest = hashlib.sha256()
+            with candidate.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    if self._monotonic() >= hash_deadline:
+                        return False
+                    digest.update(chunk)
+            after = candidate.stat()
+        except OSError:
+            return False
+        if _identity(before) != _identity(after):
+            return False
+        hex_digest = digest.hexdigest()
+        self.executable = candidate
+        self.version = new_version
+        self.expected_sha256 = hex_digest
+        if self._on_repin is not None:
+            try:
+                self._on_repin(candidate, new_version, hex_digest)
+            except Exception:
+                pass
+        return True
 
     def _invoke(self, tail, deadline):
         remaining = deadline - self._monotonic()
@@ -508,6 +673,9 @@ class ClaudeCliQuotaReader:
     def _read(self, deadline):
         self.last_phase = "pin"
         status, identity = self._pin(deadline)
+        if status == "executable_unavailable" and self.auto_follow and self._follow(deadline):
+            deadline = max(deadline, self._monotonic() + TOTAL_TIMEOUT)
+            status, identity = self._pin(deadline)
         if status != "ok":
             return ClaudeQuotaRead(status)
         self.last_phase = "version"
