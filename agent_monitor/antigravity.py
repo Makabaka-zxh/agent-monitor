@@ -382,6 +382,40 @@ def resolve_antigravity_deliverable_roots(session_id: str, *,
         return None
 
 
+def resolve_antigravity_transcript(
+    session_id: str, *, base: Path | str | None = None, include_model: bool = True
+) -> tuple[Path, Path, Path | None, str] | None:
+    """Resolve verified transcript.jsonl, logs_dir, optional workspace cwd, and latest model ID."""
+    try:
+        if not isinstance(session_id, str) or len(session_id) != 36 or str(UUID(session_id)) != session_id:
+            return None
+        root_base = _plain_directory(_base(base))
+        rows = _read(base, 0, session_id=session_id, query=_SELECT_SESSION)
+        workspace = "[]"
+        if len(rows) == 1:
+            workspace, source, killed = rows[0]
+            if source not in _LOCAL_SOURCES or type(killed) is not int or killed != 0:
+                return None
+        else:
+            live = _live_conversations(base) if _is_default_base(base) else {}
+            if not (len(rows) == 0 and _is_default_base(base) and session_id in live):
+                return None
+        logs = _plain_directory(root_base / "brain" / session_id / ".system_generated" / "logs")
+        transcript = logs / "transcript.jsonl"
+        _file(transcript, size_limit=2**63 - 1)
+        cwd = resolve_antigravity_workspace(workspace)
+        if cwd is not None and not cwd.is_dir():
+            cwd = None
+        model_name = ""
+        if include_model:
+            conv_db = root_base / "conversations" / f"{session_id}.db"
+            if conv_db.exists():
+                model_name = read_latest_antigravity_model(conv_db) or ""
+        return transcript, logs, cwd, model_name
+    except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError):
+        return None
+
+
 def _status(native, not_idle, killed, updated, now, stale_seconds):
     if type(not_idle) is not int or not_idle not in (0, 1) or type(killed) is not int or killed != 0:
         return "unknown"

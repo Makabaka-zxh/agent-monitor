@@ -585,15 +585,18 @@ class ResultSync:
     def _sync_streams(self, client, config, snapshot):
         if not config.sync_output or not config.stream_sync_v1:
             return
-        claude_tasks = [
+        stream_tasks = [
             t for t in snapshot.get("tasks", [])
-            if isinstance(t, dict) and t.get("tool") == "claude" and isinstance(t.get("id"), str)
+            if isinstance(t, dict)
+            and t.get("tool") in {"claude", "codex", "antigravity"}
+            and (t.get("tool") != "antigravity" or config.antigravity_v1)
+            and isinstance(t.get("id"), str)
         ]
-        if not claude_tasks:
+        if not stream_tasks:
             return
         # Prioritize running/waiting tasks so live remote sessions update every tick
-        claude_tasks.sort(key=lambda t: 0 if t.get("status") in {"running", "waiting"} else 1)
-        candidates = claude_tasks[:16]
+        stream_tasks.sort(key=lambda t: 0 if t.get("status") in {"running", "waiting"} else 1)
+        candidates = stream_tasks[:16]
         if self._streams is None:
             from .session_stream import LocalSessionStreams
             self._streams = LocalSessionStreams(self.local)
@@ -643,7 +646,7 @@ class ResultSync:
                 "/api/agent/streams",
                 {
                     "source_id": sid,
-                    "tool": "claude",
+                    "tool": stream_payload["tool"],
                     "stream_id": stream_payload["stream_id"],
                     "depth": depth,
                     "stream": stream_payload,

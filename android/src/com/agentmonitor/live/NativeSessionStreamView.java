@@ -1767,6 +1767,8 @@ public final class NativeSessionStreamView {
     }
 
     private static String formatModelLabel(String raw) {
+        String formatted = NativeUsageFormat.modelName(raw);
+        if (formatted != null && !formatted.trim().isEmpty()) return formatted;
         String lower = raw.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("opus")) return raw.replace("claude-", "Claude ").replace("-202", " · 202");
         if (lower.contains("sonnet")) return raw.replace("claude-", "Claude ");

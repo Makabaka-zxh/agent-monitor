@@ -1306,7 +1306,7 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        if ("claude".equals(task.optString("tool")) && syncOutput()) {
+        if (isStreamSupportedTool(task.optString("tool")) && syncOutput()) {
             String depthLabel = "full".equals(streamDepth()) ? "完整原始" : "轻量精选";
             dialog.action("会话流深度（当前：" + depthLabel + "）", this::showStreamDepthSheet);
         }
@@ -1751,9 +1751,12 @@ public final class MainActivity extends Activity {
             taskHeroCard.setBackground(ui.specularCard(ui.surface, 24, 0, false));
         }
     }
+    private static boolean isStreamSupportedTool(String tool) {
+        return "claude".equals(tool) || "codex".equals(tool) || "antigravity".equals(tool);
+    }
     private boolean isClaudeSelectedTask() {
         JSONObject task = findTask(selectedId);
-        return task != null && "claude".equals(task.optString("tool"));
+        return task != null && isStreamSupportedTool(task.optString("tool"));
     }
     private View buildClaudeTaskTopTabs() {
         LinearLayout capsule = ui.row();
@@ -2042,7 +2045,7 @@ public final class MainActivity extends Activity {
     private void buildTask() {
         JSONObject task = findTask(selectedId), device = task == null ? null : findDevice(task.optString("device_id"));
         if (task == null) { placeholder(content(), snapshot == null ? "正在读取任务" : "未找到这条任务"); return; }
-        if ("claude".equals(task.optString("tool"))) {
+        if (isStreamSupportedTool(task.optString("tool"))) {
             buildClaudeStreamTask(task, device);
             return;
         }

@@ -1,4 +1,4 @@
-"""Structured, privacy-redacted session stream parser (Phase 1: Claude Code).
+"""Structured, privacy-redacted session stream parser (Claude Code, Codex, Antigravity).
 
 Transforms append-only local agent transcripts into a normalized mobile-first
 conversation and tool timeline, supporting both lightweight summaries and
@@ -6,6 +6,7 @@ full-depth output inspection without exposing raw filesystem paths or secrets.
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -138,10 +139,15 @@ def redact_secrets(text: str, *, max_input_chars: int = MAX_ITEM_DETAIL_CHARS + 
     if len(text) > max_input_chars:
         text = text[-max_input_chars:] if from_tail else text[:max_input_chars]
     cleaned = _clean_terminal_text(text)
-    cleaned = _PEM_BLOCK_RE.sub("[已脱敏私钥]", cleaned)
-    cleaned = _URL_USERINFO_RE.sub(r"\1\2:[已脱敏]@", cleaned)
-    cleaned = _AUTH_HEADER_RE.sub(r"\1[已脱敏凭据]", cleaned)
-    cleaned = _BEARER_RE.sub(r"\1 [已脱敏凭据]", cleaned)
+    if "PRIVATE KEY-----" in cleaned:
+        cleaned = _PEM_BLOCK_RE.sub("[已脱敏私钥]", cleaned)
+    if "://" in cleaned and "@" in cleaned:
+        cleaned = _URL_USERINFO_RE.sub(r"\1\2:[已脱敏]@", cleaned)
+    lower_probe = cleaned.lower()
+    if "authorization" in lower_probe:
+        cleaned = _AUTH_HEADER_RE.sub(r"\1[已脱敏凭据]", cleaned)
+    if "bearer" in lower_probe:
+        cleaned = _BEARER_RE.sub(r"\1 [已脱敏凭据]", cleaned)
     cleaned = _TOKEN_PREFIX_RE.sub("[已脱敏密钥]", cleaned)
 
     def _replace_env(match: re.Match[str]) -> str:
@@ -193,14 +199,32 @@ def is_sensitive_path(raw_path: str, cwd: Path | None = None) -> bool:
 
 
 def _is_temp_scratch_path(raw_path: str, disp_path: str) -> bool:
-    """Exclude OS temp/scratch files from the aggregated project Code Changes tab."""
+    """Exclude OS temp/scratch/brain internal files from the aggregated project Code Changes tab."""
+    disp_norm = (disp_path or "").replace("\\", "/").strip()
+    is_workspace_rel = bool(
+        disp_norm
+        and not disp_norm.startswith(("/", "~"))
+        and not re.match(r"^[A-Za-z]:/", disp_norm)
+    )
+    if is_workspace_rel:
+        low_rel = disp_norm.lower()
+        return (
+            low_rel.startswith((".claude/", ".codex/", ".gemini/"))
+            or "/.claude/" in low_rel
+            or "/.codex/" in low_rel
+            or "/.gemini/antigravity/brain/" in low_rel
+        )
     for candidate in (raw_path, disp_path):
         norm = (candidate or "").replace("\\", "/").lower()
         if (
             "/appdata/local/temp/" in norm
             or norm.startswith(("/tmp/", "/private/tmp/", "/var/folders/", "~/appdata/local/temp/"))
             or "/.claude/" in norm
+            or "/.codex/" in norm
+            or "/.gemini/antigravity/brain/" in norm
+            or norm.startswith("~/.gemini/antigravity/brain/")
             or "/temp/claude/" in norm
+            or bool(re.search(r"/brain/[0-9a-f]{8}-[0-9a-f-]{27}/", norm))
         ):
             return True
     return False
@@ -1229,6 +1253,21 @@ def _coalesce_timeline(raw_events: list[dict]) -> list[dict]:
                 })
             continue
 
+        # Deduplicate back-to-back identical user turns (e.g. Codex event_msg + response_item)
+        if (
+            kind == "user_turn"
+            and out
+            and out[-1]["kind"] == "user_turn"
+            and out[-1]["text"] == ev["text"]
+        ):
+            out[-1]["image_count"] = max(out[-1].get("image_count", 0), ev.get("image_count", 0))
+            continue
+
+        # Replace back-to-back plan_update cards with the newest checklist snapshot
+        if kind == "plan_update" and out and out[-1]["kind"] == "plan_update":
+            out[-1] = ev
+            continue
+
         # Merge consecutive assistant commentary blocks within the same flow
         if (
             kind == "assistant_text"
@@ -1241,8 +1280,6 @@ def _coalesce_timeline(raw_events: list[dict]) -> list[dict]:
             out[-1]["text"] = merged
             continue
 
-        # Remove trailing empty redacted thinking right before substantive prose if desired? Keep if sole indicator,
-        # otherwise drop pure empty redacted thinking right before non-empty thinking.
         out.append(ev)
 
     # Final polish: update single-item explore_group titles cleanly
@@ -1255,9 +1292,13 @@ def _coalesce_timeline(raw_events: list[dict]) -> list[dict]:
     return out
 
 
-def _compute_live_activity(timeline: list[dict], *, trailing_thinking: bool = False) -> str:
+def _compute_live_activity(
+    timeline: list[dict], *, trailing_thinking: bool = False, focus_hint: str = ""
+) -> str:
     if trailing_thinking:
         return "正在思考推理…"
+    if focus_hint:
+        return focus_hint[:80]
     if not timeline:
         return ""
     last = timeline[-1]
@@ -1280,6 +1321,1576 @@ def _compute_live_activity(timeline: list[dict], *, trailing_thinking: bool = Fa
     if kind == "user_turn":
         return "已收到指令，准备响应…"
     return ""
+
+
+def _record_session_edit(
+    session_edits: dict[str, dict],
+    *,
+    raw_fp: str,
+    disp_path: str,
+    action: str,
+    add_cnt: int,
+    del_cnt: int,
+    full_rec_hunks: list[dict],
+    patch_trunc: bool,
+) -> None:
+    if _is_temp_scratch_path(raw_fp, disp_path):
+        return
+    if add_cnt <= 0 and del_cnt <= 0 and action not in {"create", "delete"}:
+        return
+    existing = session_edits.get(disp_path)
+    file_status = "added" if action == "create" else ("deleted" if action == "delete" else "modified")
+    if existing is None:
+        session_edits[disp_path] = {
+            "path": disp_path,
+            "status": file_status,
+            "additions": add_cnt,
+            "deletions": del_cnt,
+            "hunks": list(full_rec_hunks[:6]),
+            "truncated": patch_trunc or len(full_rec_hunks) > 6,
+        }
+    else:
+        existing["additions"] += add_cnt
+        existing["deletions"] += del_cnt
+        if file_status == "deleted":
+            existing["status"] = "deleted"
+        combined = existing["hunks"] + list(full_rec_hunks)
+        existing["hunks"] = combined[-6:]
+        existing["truncated"] = existing["truncated"] or patch_trunc or len(combined) > 6
+
+
+def _finalize_stream_payload(
+    tool: str,
+    raw_events: list[dict],
+    detail_index: dict[str, dict],
+    session_edits: dict[str, dict],
+    *,
+    depth: StreamDepth,
+    model_name: str,
+    history_truncated: bool,
+    trailing_thinking: bool = False,
+    focus_hint: str = "",
+) -> tuple[dict, dict[str, dict]]:
+    seen_later_boundary = False
+    for ev in reversed(raw_events):
+        kind = ev["kind"]
+        if kind in {"user_turn", "error_banner"} or (kind == "assistant_text" and ev.get("phase") == "final"):
+            seen_later_boundary = True
+        elif seen_later_boundary and ev.get("status") == "running":
+            ev["status"] = "interrupted"
+
+    timeline = _coalesce_timeline(raw_events)
+    if len(timeline) > MAX_STREAM_ITEMS:
+        timeline = timeline[-MAX_STREAM_ITEMS:]
+        history_truncated = True
+
+    kept_ids: set[str] = set()
+    for idx, item in enumerate(timeline, start=1):
+        item["seq"] = idx
+        kept_ids.add(item["id"])
+        if item["kind"] == "explore_group":
+            for st in item.get("steps") or ():
+                if isinstance(st, dict) and isinstance(st.get("id"), str):
+                    kept_ids.add(st["id"])
+    pruned_details = {k: v for k, v in detail_index.items() if k in kept_ids}
+
+    live_activity = _compute_live_activity(
+        timeline, trailing_thinking=trailing_thinking, focus_hint=focus_hint
+    )
+    session_diff = _build_session_diff_summary(session_edits)
+    stream_sig_src = json.dumps(
+        [(it["id"], it["kind"], it.get("status", ""), len(str(it.get("text", "") or it.get("preview_output", ""))))
+         for it in timeline],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    stream_id = hashlib.sha256(
+        f"{tool}:{depth}:{history_truncated}:{stream_sig_src}".encode("utf-8")
+    ).hexdigest()
+    return {
+        "tool": tool,
+        "depth": depth,
+        "stream_id": stream_id,
+        "model": model_name,
+        "total_items": len(timeline),
+        "history_truncated": history_truncated,
+        "live_activity": live_activity,
+        "session_diff": session_diff,
+        "items": timeline,
+    }, pruned_details
+
+
+# ==============================================================================
+# Codex Session Stream Parser
+# ==============================================================================
+
+_CODEX_SKIP_SUBSTRINGS = (
+    b'"type":"world_state"',
+    b'"type": "world_state"',
+    b'"type":"token_usage_record"',
+    b'"type": "token_usage_record"',
+    b'"type":"token_count"',
+    b'"type": "token_count"',
+)
+
+_CODEX_USER_SYSTEM_BLOCK_RE = re.compile(
+    r"^\s*(?:#\s*AGENTS\.md instructions\b|"
+    r"<(?:INSTRUCTIONS|environment_context|permissions instructions|collaboration_mode|"
+    r"app-context|subagent_notification|turn_aborted|system-reminder)\b[\s\S]*$)",
+    re.IGNORECASE,
+)
+_CODEX_INLINE_SYS_TAGS_RE = re.compile(
+    r"<(?:environment_context|permissions instructions|collaboration_mode|app-context|"
+    r"subagent_notification|system-reminder)>[\s\S]*?"
+    r"</(?:environment_context|permissions instructions|collaboration_mode|app-context|"
+    r"subagent_notification|system-reminder)>",
+    re.IGNORECASE,
+)
+_APPLY_PATCH_BLOCK_RE = re.compile(r"\*\*\* Begin Patch\r?\n([\s\S]*?)(?:\*\*\* End Patch|$)")
+_JS_EXEC_CMD_RE = re.compile(
+    r"exec_command\s*\(\s*\{\s*cmd\s*:\s*(?:`([^`]+)`|\"((?:\\.|[^\"\\])+)\"|'((?:\\.|[^'\\])+)')",
+    re.DOTALL,
+)
+_JS_WEB_SEARCH_RE = re.compile(
+    r"web_search\s*\(\s*\{\s*(?:query|q)\s*:\s*(?:`([^`]+)`|\"((?:\\.|[^\"\\])+)\"|'((?:\\.|[^'\\])+)')",
+    re.DOTALL,
+)
+_CODEX_NOISY_WAIT_TOOLS = frozenset({"sleep", "wait", "wait_agent", "list_agents"})
+
+
+def _filter_codex_lines(chunk: bytes) -> list[bytes]:
+    kept: list[bytes] = []
+    for raw_line in chunk.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        head_probe = line[:180]
+        if any(tok in head_probe for tok in _CODEX_SKIP_SUBSTRINGS):
+            continue
+        kept.append(line)
+    return kept
+
+
+def _read_codex_records(path: Path) -> tuple[list[dict], bool]:
+    """Read verified Codex JSONL or .jsonl.zst records, fast-skipping world_state blobs."""
+    if path.name.endswith(".jsonl.zst"):
+        from .compressed_logs import ZstdReadError, read_zstd_window
+        try:
+            head_b, tail_b, gap = read_zstd_window(
+                path, head_bytes=HEAD_KEEP_BYTES, max_bytes=MAX_KEPT_JSONL_BYTES
+            )
+        except ZstdReadError:
+            return [], False
+        lines = (_filter_codex_lines(head_b)[:20] + _filter_codex_lines(tail_b)) if gap else _filter_codex_lines(tail_b)
+        return _decode_lines(lines), bool(gap)
+
+    with path.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return [], False
+        size = info.st_size
+        if size <= MAX_KEPT_JSONL_BYTES:
+            return _decode_lines(_filter_codex_lines(handle.read(size))), False
+
+        head_raw = handle.read(HEAD_KEEP_BYTES)
+        last_nl = head_raw.rfind(b"\n")
+        if last_nl >= 0:
+            head_raw = head_raw[:last_nl]
+        head_lines = _filter_codex_lines(head_raw)[:20]
+
+        tail_start = max(len(head_raw), size - MAX_STREAM_SCAN_BYTES)
+        history_truncated = tail_start > len(head_raw)
+        handle.seek(tail_start)
+        tail_raw = handle.read(size - tail_start)
+        if tail_start > 0:
+            first_nl = tail_raw.find(b"\n")
+            tail_raw = tail_raw[first_nl + 1:] if first_nl >= 0 else b""
+        tail_lines = _filter_codex_lines(tail_raw)
+
+        kept_tail: list[bytes] = []
+        budget = 0
+        for line in reversed(tail_lines):
+            if budget + len(line) > MAX_KEPT_JSONL_BYTES and len(kept_tail) >= 80:
+                history_truncated = True
+                break
+            kept_tail.append(line)
+            budget += len(line)
+        kept_tail.reverse()
+        return _decode_lines(head_lines) + _decode_lines(kept_tail), history_truncated
+
+
+def _parse_codex_tool_output(raw_output: Any) -> tuple[str, int | None, bool]:
+    """Unwrap Codex function_call_output / custom_tool_call_output into (clean_text, exit_code, is_error)."""
+    text = ""
+    exit_code: int | None = None
+    is_error = False
+
+    if isinstance(raw_output, list):
+        parts: list[str] = []
+        for entry in raw_output:
+            if isinstance(entry, dict):
+                if isinstance(entry.get("text"), str):
+                    parts.append(entry["text"])
+                elif isinstance(entry.get("content"), str):
+                    parts.append(entry["content"])
+        text = "\n".join(parts)
+    elif isinstance(raw_output, str):
+        stripped = raw_output.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    meta = parsed.get("metadata") if isinstance(parsed.get("metadata"), dict) else {}
+                    if isinstance(meta.get("exit_code"), int):
+                        exit_code = meta["exit_code"]
+                    if isinstance(parsed.get("output"), str):
+                        text = parsed["output"]
+                    elif isinstance(parsed.get("error"), str):
+                        text = parsed["error"]
+                        is_error = True
+                    else:
+                        text = raw_output
+                else:
+                    text = raw_output
+            except ValueError:
+                text = raw_output
+        else:
+            text = raw_output
+    elif isinstance(raw_output, dict):
+        text = str(raw_output.get("output") or raw_output.get("text") or "")
+
+    norm = text.replace("\r\n", "\n")
+    if norm.startswith("aborted before dispatch"):
+        return norm, exit_code, True
+
+    m_exit = re.match(
+        r"^(?:Exit code:\s*(-?\d+)\n)?(?:Wall time:[^\n]*\n)?(?:Total output lines:[^\n]*\n)?Output:\n([\s\S]*)$",
+        norm,
+    )
+    if m_exit:
+        if m_exit.group(1) is not None:
+            try:
+                exit_code = int(m_exit.group(1))
+            except ValueError:
+                pass
+        norm = m_exit.group(2)
+    else:
+        m_repl = re.match(
+            r"^Script (completed|failed)[^\n]*\n(?:Wall time[^\n]*\n)?Output:\n([\s\S]*)$",
+            norm,
+        )
+        if m_repl:
+            if m_repl.group(1) == "failed":
+                is_error = True
+            norm = m_repl.group(2)
+
+    m_proc = re.search(r"^Process exited with code (-?\d+)\b", norm, re.MULTILINE)
+    if m_proc and exit_code is None:
+        try:
+            exit_code = int(m_proc.group(1))
+        except ValueError:
+            pass
+
+    if exit_code is not None and exit_code != 0:
+        is_error = True
+    return norm, exit_code, is_error
+
+
+def _extract_codex_user_prompt(payload: dict) -> tuple[str, int] | None:
+    content = payload.get("content")
+    image_count = 0
+    kept_parts: list[str] = []
+    if isinstance(content, str):
+        if _CODEX_USER_SYSTEM_BLOCK_RE.match(content):
+            return None
+        kept_parts.append(content)
+    elif isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = str(block.get("type") or "")
+            if btype in {"input_image", "image", "image_url"}:
+                image_count += 1
+            elif btype in {"input_text", "text"} and isinstance(block.get("text"), str):
+                txt = block["text"]
+                if _CODEX_USER_SYSTEM_BLOCK_RE.match(txt):
+                    continue
+                kept_parts.append(txt)
+    else:
+        return None
+
+    joined = "\n".join(kept_parts)
+    cleaned = _CODEX_INLINE_SYS_TAGS_RE.sub("", joined)
+    cleaned = _USER_STRIP_TAGS_RE.sub("", cleaned)
+    cleaned = redact_secrets(cleaned).strip()
+    if not cleaned and image_count > 0:
+        cleaned = "[附带图片]"
+    if not cleaned:
+        return None
+    return cleaned[:MAX_TEXT_CHARS], image_count
+
+
+def _parse_codex_apply_patch_section(
+    raw_lines: list[str], *, max_lines: int
+) -> tuple[list[dict], int, int, bool]:
+    hunks: list[dict] = []
+    add_cnt = 0
+    del_cnt = 0
+    emitted = 0
+    truncated = False
+    cur_header = "@@ -1 +1 @@"
+    cur_lines: list[dict] = []
+    old_no = 1
+    new_no = 1
+
+    def _flush() -> None:
+        nonlocal cur_lines
+        if cur_lines:
+            hunks.append({"header": cur_header, "lines": cur_lines})
+            cur_lines = []
+
+    for raw in raw_lines:
+        if raw.startswith("*** "):
+            continue
+        if raw.startswith("@@"):
+            _flush()
+            cur_header = redact_secrets(raw.strip())[:100] or "@@ -1 +1 @@"
+            m_nums = re.search(r"-(\d+)(?:,\d+)?\s+\+(\d+)", cur_header)
+            if m_nums:
+                old_no = max(1, int(m_nums.group(1)))
+                new_no = max(1, int(m_nums.group(2)))
+            continue
+        prefix = raw[0] if raw else " "
+        body = redact_secrets(raw[1:] if raw else "")[:200]
+        if prefix == "+":
+            add_cnt += 1
+            kind = "add"
+            o_num, n_num = None, new_no
+            new_no += 1
+        elif prefix == "-":
+            del_cnt += 1
+            kind = "del"
+            o_num, n_num = old_no, None
+            old_no += 1
+        elif prefix == "\\":
+            continue
+        else:
+            kind = "ctx"
+            o_num, n_num = old_no, new_no
+            old_no += 1
+            new_no += 1
+        if emitted < max_lines:
+            cur_lines.append({"kind": kind, "old_line": o_num, "new_line": n_num, "text": body})
+            emitted += 1
+        else:
+            truncated = True
+    _flush()
+    return hunks, add_cnt, del_cnt, truncated
+
+
+def _emit_codex_patch_events(
+    patch_body: str,
+    *,
+    base_id: str,
+    ts: str,
+    status: str,
+    err_text: str,
+    cwd: Path | None,
+    depth: StreamDepth,
+    detail_index: dict[str, dict],
+    session_edits: dict[str, dict],
+) -> list[dict]:
+    events: list[dict] = []
+    sections: list[tuple[str, str, list[str]]] = []
+    cur_op = ""
+    cur_path = ""
+    cur_buf: list[str] = []
+
+    for line in patch_body.splitlines():
+        m_hdr = re.match(r"^\*\*\*\s+(Update|Add|Delete)\s+File:\s*(.+?)\s*$", line)
+        if m_hdr:
+            if cur_path:
+                sections.append((cur_op, cur_path, cur_buf))
+            cur_op = m_hdr.group(1).lower()
+            cur_path = m_hdr.group(2).strip()
+            cur_buf = []
+        elif cur_path:
+            cur_buf.append(line)
+    if cur_path:
+        sections.append((cur_op, cur_path, cur_buf))
+
+    max_inline = MAX_HUNK_LINES_FULL if depth == "full" else MAX_HUNK_LINES_LIGHT
+    for idx, (op, raw_fp, buf) in enumerate(sections):
+        item_id = f"tool:{base_id}:p{idx}"
+        disp_path = display_path(raw_fp, cwd) or raw_fp or "未命名文件"
+        sensitive = is_sensitive_path(raw_fp, cwd)
+        action = "create" if op == "add" else ("delete" if op == "delete" else "edit")
+
+        if sensitive:
+            hunks, add_cnt, del_cnt, patch_trunc, has_full = [], 0, 0, False, False
+        else:
+            hunks, add_cnt, del_cnt, patch_trunc = _parse_codex_apply_patch_section(buf, max_lines=max_inline)
+            if patch_trunc:
+                full_hunks, _, _, full_trunc = _parse_codex_apply_patch_section(buf, max_lines=MAX_HUNKS_ITEM_DETAIL)
+                detail_index[item_id] = {
+                    "item_id": item_id,
+                    "kind": "file_edit",
+                    "title": disp_path,
+                    "subtitle": f"+{add_cnt} -{del_cnt}",
+                    "hunks": full_hunks,
+                    "content": "",
+                    "truncated": full_trunc,
+                }
+            has_full = item_id in detail_index
+            if status == "done":
+                full_rec = detail_index[item_id]["hunks"] if has_full else hunks
+                _record_session_edit(
+                    session_edits,
+                    raw_fp=raw_fp,
+                    disp_path=disp_path,
+                    action=action,
+                    add_cnt=add_cnt,
+                    del_cnt=del_cnt,
+                    full_rec_hunks=full_rec,
+                    patch_trunc=patch_trunc,
+                )
+
+        events.append({
+            "id": item_id,
+            "kind": "file_edit",
+            "timestamp": ts,
+            "tool": "apply_patch",
+            "path": disp_path,
+            "action": action,
+            "status": status,
+            "sensitive": sensitive,
+            "additions": add_cnt,
+            "deletions": del_cnt,
+            "hunks": hunks,
+            "truncated": patch_trunc,
+            "has_full": has_full,
+            "error_text": err_text[:400] if status == "error" else "",
+        })
+    return events
+
+
+_CODEX_MUTATION_RE = re.compile(
+    r"(?:>>|(?:^|\s)\d*>\s*[^\s&]|"
+    r"(?:^|[;&|]\s*)(?:Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|"
+    r"rm|mv|cp|mkdir|touch|chmod|pytest|python|python3|npm|pnpm|yarn|cargo|gradle|javac|dotnet)\b|"
+    r"\bsed\s+-i\b|"
+    r"(?:^|[;&|]\s*)git\s+(?:add|commit|push|checkout|reset|merge|rebase|cherry-pick|stash)\b)",
+    re.IGNORECASE,
+)
+
+
+def _classify_codex_explore_cmd(cmd: str, cwd: Path | None) -> tuple[bool, str, str] | None:
+    """If cmd is a single read-only inspection/search command, return (is_read, label, raw_target)."""
+    s = cmd.strip()
+    if not s or "\n" in s or _CODEX_MUTATION_RE.search(s):
+        return None
+    # Strip harmless leading PowerShell / UTF-8 preamble
+    s_clean = re.sub(r"^\$[A-Za-z0-9_:]+\s*=\s*[^;]+;\s*", "", s).strip()
+    # Ripgrep / Select-String / Get-ChildItem / find
+    if re.match(r"^(?:rg|grep|Select-String)\b", s_clean, re.IGNORECASE):
+        if "--files" in s_clean:
+            return False, f"查找文件 ({shorten_command(s_clean, cwd)[:64]})", ""
+        return False, f"搜索代码 ({shorten_command(s_clean, cwd)[:68]})", ""
+    if re.match(r"^(?:Get-ChildItem|ls|dir|find)\b", s_clean, re.IGNORECASE):
+        return True, f"浏览目录 ({shorten_command(s_clean, cwd)[:64]})", ""
+    # Get-Content / cat / head / tail / sed -n
+    m_gc = re.match(
+        r"^(?:Get-Content|cat|head|tail)\b(?:\s+-[A-Za-z0-9]+(?:\s+\d+)?)*\s+['\"]?([^'\"|;]+)['\"]?",
+        s_clean,
+        re.IGNORECASE,
+    )
+    if m_gc:
+        raw_fp = m_gc.group(1).strip()
+        return True, display_path(raw_fp, cwd) or shorten_command(s_clean, cwd)[:72], raw_fp
+    if re.match(r"^git\s+(?:status|diff|log|show)\b", s_clean, re.IGNORECASE):
+        return True, shorten_command(s_clean, cwd)[:72], ""
+    return None
+
+
+def parse_codex_stream(
+    records: list[dict],
+    *,
+    cwd: Path | None = None,
+    depth: StreamDepth = "light",
+    history_truncated: bool = False,
+) -> tuple[dict, dict[str, dict]]:
+    """Parse Codex JSONL records into the normalized mobile session stream schema."""
+    from .failure_reasons import failure_code_for_codex
+
+    results_by_id: dict[str, dict] = {}
+    model_name = ""
+    resolved_cwd = cwd
+
+    for rec in records:
+        rtype = rec.get("type")
+        pl = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+        if rtype == "session_meta" and resolved_cwd is None and isinstance(pl.get("cwd"), str):
+            try:
+                resolved_cwd = Path(pl["cwd"])
+            except Exception:
+                pass
+        elif rtype == "turn_context":
+            if isinstance(pl.get("model"), str) and pl["model"]:
+                model_name = pl["model"]
+            if resolved_cwd is None and isinstance(pl.get("cwd"), str):
+                try:
+                    resolved_cwd = Path(pl["cwd"])
+                except Exception:
+                    pass
+        elif rtype == "response_item" and pl.get("type") in {"function_call_output", "custom_tool_call_output"}:
+            cid = str(pl.get("call_id") or pl.get("id") or "")
+            if cid:
+                out_text, exit_code, is_err = _parse_codex_tool_output(pl.get("output"))
+                results_by_id[cid] = {
+                    "text": out_text,
+                    "exit_code": exit_code,
+                    "is_error": is_err,
+                    "timestamp": _iso_or_empty(rec.get("timestamp")),
+                }
+
+    raw_events: list[dict] = []
+    detail_index: dict[str, dict] = {}
+    session_edits: dict[str, dict] = {}
+
+    for rec_idx, rec in enumerate(records):
+        rtype = rec.get("type")
+        ts = _iso_or_empty(rec.get("timestamp"))
+        pl = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+        ptype = pl.get("type")
+
+        if rtype == "event_msg":
+            if ptype == "user_message" and isinstance(pl.get("message"), str):
+                cleaned_u = redact_secrets(_CODEX_INLINE_SYS_TAGS_RE.sub("", pl["message"])).strip()
+                if cleaned_u and not _CODEX_USER_SYSTEM_BLOCK_RE.match(cleaned_u):
+                    raw_events.append({
+                        "id": f"user:ev-{rec_idx}",
+                        "kind": "user_turn",
+                        "timestamp": ts,
+                        "text": cleaned_u[:MAX_TEXT_CHARS],
+                        "image_count": len(pl.get("images") or ()) if isinstance(pl.get("images"), list) else 0,
+                    })
+            elif ptype in {"error", "turn_failed", "task_failed"}:
+                if ptype == "error" and (pl.get("will_retry") is True or pl.get("retrying") is True):
+                    continue
+                code = failure_code_for_codex(pl)
+                err_msg = redact_secrets(str(pl.get("message") or pl.get("error") or "")).strip()
+                raw_events.append({
+                    "id": f"err:ev-{rec_idx}",
+                    "kind": "error_banner",
+                    "timestamp": ts,
+                    "failure_code": code,
+                    "text": err_msg[:1200] or "本轮 Codex 执行异常中断",
+                })
+            continue
+
+        if rtype != "response_item":
+            continue
+
+        if ptype == "message":
+            role = pl.get("role")
+            if role == "user":
+                prompt = _extract_codex_user_prompt(pl)
+                if prompt is not None:
+                    text, img_cnt = prompt
+                    mid = str(pl.get("id") or f"u-{rec_idx}")[:48]
+                    raw_events.append({
+                        "id": f"user:{mid}",
+                        "kind": "user_turn",
+                        "timestamp": ts,
+                        "text": text,
+                        "image_count": img_cnt,
+                    })
+            elif role == "assistant":
+                raw_txt = collector._assistant_text(pl.get("content"))
+                cleaned_txt = redact_secrets(raw_txt).strip()
+                if cleaned_txt:
+                    is_final = pl.get("phase") in {"final", "final_answer"}
+                    mid = str(pl.get("id") or f"a-{rec_idx}")[:48]
+                    raw_events.append({
+                        "id": f"txt:{mid}",
+                        "kind": "assistant_text",
+                        "timestamp": ts,
+                        "phase": "final" if is_final else "commentary",
+                        "text": cleaned_txt[:MAX_TEXT_CHARS],
+                        "truncated": len(cleaned_txt) > MAX_TEXT_CHARS,
+                    })
+            continue
+
+        if ptype == "reasoning":
+            summary_list = pl.get("summary") if isinstance(pl.get("summary"), list) else []
+            s_parts = [
+                b["text"] for b in summary_list
+                if isinstance(b, dict) and isinstance(b.get("text"), str)
+            ]
+            cleaned_think = redact_secrets("\n\n".join(s_parts)).strip()
+            rid = str(pl.get("id") or f"r-{rec_idx}")[:48]
+            t_id = f"think:{rid}"
+            raw_events.append({
+                "id": t_id,
+                "kind": "thinking",
+                "timestamp": ts,
+                "text": cleaned_think[:MAX_THINKING_PREVIEW_CHARS],
+                "redacted": not bool(cleaned_think),
+                "has_full": len(cleaned_think) > MAX_THINKING_PREVIEW_CHARS,
+            })
+            if len(cleaned_think) > MAX_THINKING_PREVIEW_CHARS:
+                detail_index[t_id] = {
+                    "item_id": t_id,
+                    "kind": "thinking",
+                    "title": "完整思考摘要",
+                    "content": cleaned_think[:MAX_ITEM_DETAIL_CHARS],
+                    "truncated": len(cleaned_think) > MAX_ITEM_DETAIL_CHARS,
+                }
+            continue
+
+        if ptype == "web_search_call":
+            wid = str(pl.get("id") or pl.get("call_id") or f"ws-{rec_idx}")[:48]
+            act = pl.get("action") if isinstance(pl.get("action"), dict) else {}
+            q = redact_secrets(str(act.get("query") or pl.get("query") or ""))[:100]
+            raw_events.append({
+                "id": f"tool:{wid}",
+                "kind": "_explore_step",
+                "timestamp": ts,
+                "tool": "web_search",
+                "is_read": False,
+                "label": f"网页搜索 {q}".strip(),
+                "detail": "",
+                "status": "done" if pl.get("status") == "completed" else "running",
+                "sensitive": False,
+                "preview": "",
+                "has_full": False,
+            })
+            continue
+
+        if ptype in {"function_call", "custom_tool_call", "mcp_tool_call"}:
+            cid = str(pl.get("call_id") or pl.get("id") or f"c-{rec_idx}")[:56]
+            tname = str(pl.get("name") or "tool")[:120]
+            if tname in _CODEX_NOISY_WAIT_TOOLS:
+                continue
+            matched = results_by_id.get(cid)
+            res_text = matched["text"] if matched is not None else ""
+            is_err = bool(matched and matched["is_error"])
+            status = "running" if matched is None else ("error" if is_err else "done")
+
+            raw_args_str = ""
+            targs: dict[str, Any] = {}
+            if ptype == "custom_tool_call":
+                raw_inp = pl.get("input")
+                if isinstance(raw_inp, str):
+                    raw_args_str = raw_inp
+                    if raw_inp.lstrip().startswith("{"):
+                        try:
+                            parsed_in = json.loads(raw_inp)
+                            if isinstance(parsed_in, dict):
+                                targs = parsed_in
+                        except ValueError:
+                            pass
+                elif isinstance(raw_inp, dict):
+                    targs = raw_inp
+            else:
+                raw_arg_field = pl.get("arguments")
+                if isinstance(raw_arg_field, str):
+                    raw_args_str = raw_arg_field
+                    try:
+                        parsed_arg = json.loads(raw_arg_field)
+                        if isinstance(parsed_arg, dict):
+                            targs = parsed_arg
+                    except ValueError:
+                        pass
+                elif isinstance(raw_arg_field, dict):
+                    targs = raw_arg_field
+
+            # 1. Check for apply_patch (direct tool OR inside JS REPL exec)
+            patch_src = str(targs.get("patch") or raw_args_str or "")
+            patch_blocks = _APPLY_PATCH_BLOCK_RE.findall(patch_src)
+            if tname == "apply_patch" or patch_blocks:
+                for b_i, p_body in enumerate(patch_blocks):
+                    raw_events.extend(
+                        _emit_codex_patch_events(
+                            p_body,
+                            base_id=f"{cid}-{b_i}",
+                            ts=ts,
+                            status=status,
+                            err_text=redact_secrets(res_text).strip(),
+                            cwd=resolved_cwd,
+                            depth=depth,
+                            detail_index=detail_index,
+                            session_edits=session_edits,
+                        )
+                    )
+                if patch_blocks:
+                    continue
+
+            # 2. Plan checklist (update_plan)
+            if tname == "update_plan":
+                raw_plan = targs.get("plan") if isinstance(targs.get("plan"), list) else []
+                plan_items: list[dict] = []
+                done_cnt = 0
+                for entry in raw_plan[:24]:
+                    if not isinstance(entry, dict):
+                        continue
+                    lbl = redact_secrets(str(entry.get("step") or entry.get("title") or "")).strip()
+                    if not lbl:
+                        continue
+                    rst = str(entry.get("status") or "pending").lower()
+                    nst = "done" if rst in {"completed", "done"} else (
+                        "in_progress" if rst in {"in_progress", "running", "active"} else "pending"
+                    )
+                    if nst == "done":
+                        done_cnt += 1
+                    plan_items.append({"title": lbl[:180], "status": nst})
+                if plan_items:
+                    raw_events.append({
+                        "id": f"tool:{cid}",
+                        "kind": "plan_update",
+                        "timestamp": ts,
+                        "status": status,
+                        "completed_count": done_cnt,
+                        "total_count": len(plan_items),
+                        "items": plan_items,
+                    })
+                continue
+
+            # 3. Async user message tool -> commentary text
+            if tname == "send_message_to_user_async":
+                u_note = redact_secrets(str(targs.get("message") or targs.get("text") or raw_args_str)).strip()
+                if u_note:
+                    raw_events.append({
+                        "id": f"txt:{cid}",
+                        "kind": "assistant_text",
+                        "timestamp": ts,
+                        "phase": "commentary",
+                        "text": u_note[:MAX_TEXT_CHARS],
+                        "truncated": len(u_note) > MAX_TEXT_CHARS,
+                    })
+                continue
+
+            # 4. Shell & JS REPL execution
+            if tname in {"exec_command", "shell_command", "shell", "local_shell_call", "exec", "js", "write_stdin"}:
+                extracted_cmds: list[str] = []
+                if tname in {"exec", "js"} and raw_args_str:
+                    ws_matches = _JS_WEB_SEARCH_RE.findall(raw_args_str)
+                    if ws_matches and not _JS_EXEC_CMD_RE.search(raw_args_str):
+                        for wm_i, grp in enumerate(ws_matches[:6]):
+                            q_str = redact_secrets(next((g for g in grp if g), ""))[:100]
+                            raw_events.append({
+                                "id": f"tool:{cid}:ws{wm_i}",
+                                "kind": "_explore_step",
+                                "timestamp": ts,
+                                "tool": "web_search",
+                                "is_read": False,
+                                "label": f"网页搜索 {q_str}".strip(),
+                                "detail": "",
+                                "status": status,
+                                "sensitive": False,
+                                "preview": "",
+                                "has_full": False,
+                            })
+                        continue
+                    for grp in _JS_EXEC_CMD_RE.findall(raw_args_str):
+                        c_found = next((g for g in grp if g), "").strip()
+                        if c_found:
+                            extracted_cmds.append(c_found)
+                elif isinstance(targs.get("cmd"), str):
+                    extracted_cmds.append(targs["cmd"])
+                elif isinstance(targs.get("command"), list):
+                    extracted_cmds.append(" ".join(str(x) for x in targs["command"]))
+                elif isinstance(targs.get("command"), str):
+                    extracted_cmds.append(targs["command"])
+
+                # If all extracted commands are pure read/search inspections, emit explore steps
+                if extracted_cmds and len(extracted_cmds) <= 6:
+                    classified = [_classify_codex_explore_cmd(c, resolved_cwd) for c in extracted_cmds]
+                    if all(c is not None for c in classified) and status != "error":
+                        redacted_body = redact_secrets(res_text).strip()
+                        for c_idx, c_info in enumerate(classified):
+                            assert c_info is not None
+                            is_read, lbl, raw_target = c_info
+                            step_id = f"tool:{cid}" if len(classified) == 1 else f"tool:{cid}:e{c_idx}"
+                            sens = is_sensitive_path(raw_target, resolved_cwd) if raw_target else False
+                            has_f = False
+                            prev_s = ""
+                            if not sens and redacted_body and c_idx == len(classified) - 1:
+                                has_f = True
+                                if depth == "full":
+                                    prev_s = _head_lines(redacted_body, 20, 2_000)[0]
+                                detail_index[step_id] = {
+                                    "item_id": step_id,
+                                    "kind": "explore_step",
+                                    "title": lbl,
+                                    "subtitle": "",
+                                    "content": redacted_body[:MAX_ITEM_DETAIL_CHARS],
+                                    "truncated": len(redacted_body) > MAX_ITEM_DETAIL_CHARS,
+                                }
+                            raw_events.append({
+                                "id": step_id,
+                                "kind": "_explore_step",
+                                "timestamp": ts,
+                                "tool": "Read" if is_read else "Grep",
+                                "is_read": is_read,
+                                "label": lbl[:180],
+                                "detail": "",
+                                "status": status,
+                                "sensitive": sens,
+                                "preview": "[已按本地隐私规则隐藏敏感文件内容]" if sens else prev_s,
+                                "has_full": has_f,
+                            })
+                        continue
+
+                if extracted_cmds:
+                    shown_cmd = shorten_command(extracted_cmds[0], resolved_cwd)
+                    if len(extracted_cmds) > 1:
+                        shown_cmd = f"{shown_cmd}  (+{len(extracted_cmds) - 1} 条命令)"
+                elif tname == "write_stdin":
+                    shown_cmd = f"输入交互终端: {redact_secrets(str(targs.get('chars') or '')).strip()[:80]}"
+                else:
+                    clean_js = re.sub(r"^//\s*@exec:[^\n]*\n?", "", raw_args_str).strip()
+                    first_js = clean_js.splitlines()[0] if clean_js else tname
+                    shown_cmd = shorten_command(first_js, resolved_cwd)
+
+                item_id = f"tool:{cid}"
+                raw_line_count = res_text.count("\n") + 1 if res_text.strip() else 0
+                was_pre_sliced = len(res_text) > MAX_ITEM_DETAIL_CHARS
+                redacted_out = redact_secrets(res_text, max_input_chars=MAX_ITEM_DETAIL_CHARS, from_tail=True).strip("\n")
+                max_l = MAX_CMD_LINES_FULL if depth == "full" else MAX_CMD_LINES_LIGHT
+                max_c = MAX_CMD_CHARS_FULL if depth == "full" else MAX_CMD_CHARS_LIGHT
+                preview_out, sliced_l, out_trunc = _tail_lines(redacted_out, max_l, max_c)
+                total_l = max(raw_line_count, sliced_l)
+                out_trunc = out_trunc or was_pre_sliced
+                has_full = False
+                if redacted_out and out_trunc:
+                    has_full = True
+                    detail_index[item_id] = {
+                        "item_id": item_id,
+                        "kind": "command_run",
+                        "title": "终端执行",
+                        "subtitle": shown_cmd,
+                        "content": redacted_out[:MAX_ITEM_DETAIL_CHARS],
+                        "total_lines": total_l,
+                        "truncated": was_pre_sliced,
+                    }
+                exit_c = matched["exit_code"] if matched is not None else None
+                desc = f"退出码 {exit_c}" if (exit_c is not None and exit_c != 0) else ""
+                raw_events.append({
+                    "id": item_id,
+                    "kind": "command_run",
+                    "timestamp": ts,
+                    "tool": tname,
+                    "command": shown_cmd or tname,
+                    "description": desc,
+                    "status": status,
+                    "preview_output": preview_out,
+                    "total_lines": total_l,
+                    "truncated": out_trunc,
+                    "has_full": has_full,
+                })
+                continue
+
+            # 5. Subagents / Questions / MCP / Generic tools
+            item_id = f"tool:{cid}"
+            category = "tool"
+            title = tname
+            subtitle = ""
+            if tname in {"request_user_input", "request_user_input_async"}:
+                category = "question"
+                qs = targs.get("questions") if isinstance(targs.get("questions"), list) else []
+                first_q = qs[0].get("title") or qs[0].get("question") or "" if (qs and isinstance(qs[0], dict)) else ""
+                title = "等待你的确认"
+                subtitle = redact_secrets(str(first_q)).strip()[:160]
+            elif tname in {"spawn_agent", "followup_task", "send_message"}:
+                category = "subagent"
+                role = str(targs.get("agent_type") or targs.get("role") or targs.get("recipient") or "协作智能体")
+                title = f"子智能体 · {redact_secrets(role)[:64]}"
+                msg_p = str(targs.get("message") or targs.get("prompt") or "")
+                subtitle = redact_secrets(msg_p).strip().splitlines()[0][:140] if msg_p.strip() else ""
+            elif ptype == "mcp_tool_call" or tname.startswith("mcp__"):
+                category = "mcp"
+                srv, act = _format_mcp_name(tname) if tname.startswith("mcp__") else (str(pl.get("server") or "MCP"), tname)
+                title = f"{srv} · {act}"
+
+            redacted_res = redact_secrets(res_text).strip()
+            preview_res, _, res_trunc = _head_lines(
+                redacted_res, 24 if depth == "full" else 6, 2_000 if depth == "full" else 360
+            )
+            has_full = False
+            if redacted_res and res_trunc:
+                has_full = True
+                detail_index[item_id] = {
+                    "item_id": item_id,
+                    "kind": "tool_call",
+                    "title": title,
+                    "subtitle": subtitle,
+                    "content": redacted_res[:MAX_ITEM_DETAIL_CHARS],
+                    "truncated": len(redacted_res) > MAX_ITEM_DETAIL_CHARS,
+                }
+            raw_events.append({
+                "id": item_id,
+                "kind": "tool_call",
+                "timestamp": ts,
+                "tool": tname,
+                "category": category,
+                "title": title[:140],
+                "subtitle": subtitle[:180],
+                "status": status,
+                "preview_output": preview_res,
+                "has_full": has_full,
+            })
+
+    trailing_redacted = bool(
+        raw_events and raw_events[-1]["kind"] == "thinking" and raw_events[-1].get("redacted")
+    )
+    return _finalize_stream_payload(
+        "codex",
+        raw_events,
+        detail_index,
+        session_edits,
+        depth=depth,
+        model_name=model_name,
+        history_truncated=history_truncated,
+        trailing_thinking=trailing_redacted,
+    )
+
+
+# ==============================================================================
+# Antigravity Session Stream Parser
+# ==============================================================================
+
+_AGY_USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>", re.IGNORECASE)
+_AGY_STRIP_META_RE = re.compile(
+    r"<(?:CONTEXT_SUMMARY|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|"
+    r"EPHEMERAL_MESSAGE|IDE_CONTEXT)>[\s\S]*?"
+    r"</(?:CONTEXT_SUMMARY|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|"
+    r"EPHEMERAL_MESSAGE|IDE_CONTEXT)>",
+    re.IGNORECASE,
+)
+_AGY_ATTACHMENT_RE = re.compile(r"(?:^[ \t]*-\s*)?\[Attachment:\s*([^\]]+)\]", re.MULTILINE)
+_AGY_GENERIC_STAMP_RE = re.compile(r"^(?:Created At|Completed At):\s*[^\n]+\n")
+_AGY_SYS_TAIL_RE = re.compile(
+    r"\n*The following is a <SYSTEM_MESSAGE>[\s\S]*$", re.IGNORECASE
+)
+_AGY_EXPLORE_READ = frozenset({"read_file", "view_file", "view_file_outline", "view_code_item", "list_dir"})
+_AGY_EXPLORE_SEARCH = frozenset({"find_by_name", "grep_search", "search_web", "read_url_content"})
+_AGY_EXPLORE_ALL = _AGY_EXPLORE_READ | _AGY_EXPLORE_SEARCH
+_AGY_EDIT_TOOLS = frozenset({"edit_file", "replace_file_content", "multi_replace_file_content", "write_file"})
+_AGY_TRANSIENT_ERR_RE = re.compile(r"API error \(attempt \d+\):", re.IGNORECASE)
+
+
+def _read_antigravity_records(path: Path) -> tuple[list[dict], bool]:
+    max_agy_bytes = 2 * 1024 * 1024
+    max_agy_lines = 720
+    with path.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return [], False
+        size = info.st_size
+        tail_start = max(0, size - max_agy_bytes)
+        if tail_start > 0:
+            handle.seek(tail_start)
+        chunk = handle.read(size - tail_start)
+        if tail_start > 0:
+            nl = chunk.find(b"\n")
+            chunk = chunk[nl + 1:] if nl >= 0 else b""
+        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+        history_truncated = tail_start > 0
+        if len(lines) > max_agy_lines:
+            lines = lines[-max_agy_lines:]
+            history_truncated = True
+        return _decode_lines(lines), history_truncated
+
+
+def _clean_antigravity_generic_text(raw: str) -> str:
+    if not raw:
+        return ""
+    s = raw.replace("\r\n", "\n")
+    while s.startswith(("Created At:", "Completed At:")):
+        nl = s.find("\n")
+        if nl < 0:
+            s = ""
+            break
+        s = s[nl + 1:]
+    if "<SYSTEM_MESSAGE>" in s:
+        marker = s.find("The following is a <SYSTEM_MESSAGE>")
+        if marker >= 0:
+            s = s[:marker].rstrip("\n")
+        else:
+            s = _AGY_SYS_TAIL_RE.sub("", s)
+    return s.strip("\n")
+
+
+def _unified_hunks_from_pair(
+    edits: list[tuple[str, str]], *, max_lines: int
+) -> tuple[list[dict], int, int, bool]:
+    hunks: list[dict] = []
+    additions = 0
+    deletions = 0
+    emitted = 0
+    truncated = False
+
+    for old_s, new_s in edits:
+        old_lines = redact_secrets(old_s).splitlines() if old_s else []
+        new_lines = redact_secrets(new_s).splitlines() if new_s else []
+        if len(old_lines) + len(new_lines) > 260:
+            deletions += len(old_lines)
+            additions += len(new_lines)
+            h_lines: list[dict] = []
+            for idx, ln in enumerate(old_lines):
+                if emitted < max_lines:
+                    h_lines.append({"kind": "del", "old_line": idx + 1, "new_line": None, "text": ln[:200]})
+                    emitted += 1
+                else:
+                    truncated = True
+            for idx, ln in enumerate(new_lines):
+                if emitted < max_lines:
+                    h_lines.append({"kind": "add", "old_line": None, "new_line": idx + 1, "text": ln[:200]})
+                    emitted += 1
+                else:
+                    truncated = True
+            if h_lines:
+                hunks.append({"header": f"@@ -1,{len(old_lines)} +1,{len(new_lines)} @@", "lines": h_lines})
+            continue
+        matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
+        for group in matcher.get_grouped_opcodes(n=2):
+            if not group:
+                continue
+            i1, i2 = group[0][1], group[-1][2]
+            j1, j2 = group[0][3], group[-1][4]
+            h_lines: list[dict] = []
+            for tag, a0, a1, b0, b1 in group:
+                if tag == "equal":
+                    for offset in range(a1 - a0):
+                        if emitted < max_lines:
+                            h_lines.append({
+                                "kind": "ctx",
+                                "old_line": a0 + offset + 1,
+                                "new_line": b0 + offset + 1,
+                                "text": old_lines[a0 + offset][:200],
+                            })
+                            emitted += 1
+                        else:
+                            truncated = True
+                else:
+                    if tag in {"replace", "delete"}:
+                        for idx in range(a0, a1):
+                            deletions += 1
+                            if emitted < max_lines:
+                                h_lines.append({
+                                    "kind": "del",
+                                    "old_line": idx + 1,
+                                    "new_line": None,
+                                    "text": old_lines[idx][:200],
+                                })
+                                emitted += 1
+                            else:
+                                truncated = True
+                    if tag in {"replace", "insert"}:
+                        for idx in range(b0, b1):
+                            additions += 1
+                            if emitted < max_lines:
+                                h_lines.append({
+                                    "kind": "add",
+                                    "old_line": None,
+                                    "new_line": idx + 1,
+                                    "text": new_lines[idx][:200],
+                                })
+                                emitted += 1
+                            else:
+                                truncated = True
+            if h_lines:
+                hunks.append({
+                    "header": f"@@ -{i1 + 1},{max(0, i2 - i1)} +{j1 + 1},{max(0, j2 - j1)} @@",
+                    "lines": h_lines,
+                })
+    return hunks, additions, deletions, truncated
+
+
+def _classify_agy_error_code(err_text: str) -> str:
+    lower = err_text.lower()
+    if "quota" in lower or "resource_exhausted" in lower or "exhausted your capacity" in lower:
+        return "quota_exhausted"
+    if "rate limit" in lower or "too many requests" in lower or "429" in lower:
+        return "rate_limited"
+    if "context" in lower and ("limit" in lower or "exceeded" in lower or "too long" in lower):
+        return "context_limit"
+    if "unauthenticated" in lower or "401" in lower or "auth" in lower and "expired" in lower:
+        return "auth_expired"
+    if "safety" in lower or "recitation" in lower or "blocked" in lower:
+        return "safety_refusal"
+    if "connection" in lower or "request failed" in lower or "timeout" in lower or "eof" in lower:
+        return "network_error"
+    return ""
+
+
+def parse_antigravity_stream(
+    records: list[dict],
+    *,
+    cwd: Path | None = None,
+    depth: StreamDepth = "light",
+    history_truncated: bool = False,
+    model_name: str = "",
+    logs_dir: Path | None = None,
+) -> tuple[dict, dict[str, dict]]:
+    """Parse Antigravity transcript.jsonl steps into the normalized mobile session stream schema."""
+    raw_events: list[dict] = []
+    detail_index: dict[str, dict] = {}
+    session_edits: dict[str, dict] = {}
+    resolved_model = model_name
+    last_focus_hint = ""
+
+    # Precompute index of last PLANNER_RESPONSE so transient retry errors before it can be suppressed
+    last_planner_idx = -1
+    for i, r in enumerate(records):
+        if r.get("type") == "PLANNER_RESPONSE":
+            last_planner_idx = i
+            if isinstance(r.get("model"), str) and r["model"]:
+                resolved_model = r["model"]
+
+    idx = 0
+    total_recs = len(records)
+    while idx < total_recs:
+        rec = records[idx]
+        rtype = rec.get("type")
+        step_no = rec.get("step_index") if isinstance(rec.get("step_index"), int) else idx
+        ts = _iso_or_empty(rec.get("created_at"))
+
+        if rtype == "USER_INPUT" and rec.get("source") == "USER_EXPLICIT":
+            raw_c = rec.get("content") if isinstance(rec.get("content"), str) else ""
+            attachments = _AGY_ATTACHMENT_RE.findall(raw_c)
+            img_count = sum(1 for a in attachments if "image/" in a.lower() or a.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")))
+            m_req = _AGY_USER_REQ_RE.search(raw_c)
+            extracted = m_req.group(1) if m_req else _AGY_STRIP_META_RE.sub("", raw_c)
+            extracted = _AGY_ATTACHMENT_RE.sub("", extracted)
+            cleaned_u = redact_secrets(extracted).strip()
+            if not cleaned_u and img_count > 0:
+                cleaned_u = "[附带图片]"
+            if cleaned_u:
+                last_focus_hint = ""
+                raw_events.append({
+                    "id": f"user:s{step_no}",
+                    "kind": "user_turn",
+                    "timestamp": ts,
+                    "text": cleaned_u[:MAX_TEXT_CHARS],
+                    "image_count": img_count,
+                })
+            idx += 1
+            continue
+
+        if rtype == "ERROR_MESSAGE":
+            err_raw = str(rec.get("error") or rec.get("content") or "").strip()
+            if idx < last_planner_idx and _AGY_TRANSIENT_ERR_RE.search(err_raw):
+                idx += 1
+                continue
+            cleaned_err = redact_secrets(err_raw).strip()
+            if cleaned_err:
+                raw_events.append({
+                    "id": f"err:s{step_no}",
+                    "kind": "error_banner",
+                    "timestamp": ts,
+                    "failure_code": _classify_agy_error_code(err_raw),
+                    "text": cleaned_err[:1200],
+                })
+            idx += 1
+            continue
+
+        if rtype == "PLANNER_RESPONSE" and rec.get("source") == "MODEL":
+            # Collect immediately following GENERIC tool-result steps
+            tool_calls = [tc for tc in (rec.get("tool_calls") or ()) if isinstance(tc, dict)]
+            generics: list[dict] = []
+            look = idx + 1
+            while look < total_recs and len(generics) < len(tool_calls):
+                cand = records[look]
+                ctype = cand.get("type")
+                if ctype == "GENERIC":
+                    generics.append(cand)
+                    look += 1
+                elif ctype == "SYSTEM_MESSAGE":
+                    look += 1
+                else:
+                    break
+
+            # 1. Thinking block
+            raw_think = rec.get("thinking") if isinstance(rec.get("thinking"), str) else ""
+            cleaned_think = redact_secrets(raw_think).strip()
+            if cleaned_think:
+                t_id = f"think:s{step_no}"
+                raw_events.append({
+                    "id": t_id,
+                    "kind": "thinking",
+                    "timestamp": ts,
+                    "text": cleaned_think[:MAX_THINKING_PREVIEW_CHARS],
+                    "redacted": False,
+                    "has_full": len(cleaned_think) > MAX_THINKING_PREVIEW_CHARS,
+                })
+                if len(cleaned_think) > MAX_THINKING_PREVIEW_CHARS:
+                    detail_index[t_id] = {
+                        "item_id": t_id,
+                        "kind": "thinking",
+                        "title": "完整思考过程",
+                        "content": cleaned_think[:MAX_ITEM_DETAIL_CHARS],
+                        "truncated": len(cleaned_think) > MAX_ITEM_DETAIL_CHARS,
+                    }
+
+            # 2. Assistant prose content
+            raw_prose = rec.get("content") if isinstance(rec.get("content"), str) else ""
+            trunc_fields = rec.get("truncated_fields") if isinstance(rec.get("truncated_fields"), list) else []
+            if "content" in trunc_fields and logs_dir is not None and not tool_calls and rec.get("status") == "DONE":
+                from .antigravity import _read_full_step_content
+                recovered = _read_full_step_content(logs_dir, step_no)
+                if recovered is not None:
+                    raw_prose = recovered[0]
+            cleaned_prose = redact_secrets(raw_prose).strip()
+            if cleaned_prose:
+                is_final = (not tool_calls) and rec.get("status") == "DONE"
+                if is_final:
+                    last_focus_hint = ""
+                raw_events.append({
+                    "id": f"txt:s{step_no}",
+                    "kind": "assistant_text",
+                    "timestamp": ts,
+                    "phase": "final" if is_final else "commentary",
+                    "text": cleaned_prose[:MAX_TEXT_CHARS],
+                    "truncated": len(cleaned_prose) > MAX_TEXT_CHARS,
+                })
+
+            # 3. Tool calls paired with GENERIC outputs
+            for tc_i, tc in enumerate(tool_calls):
+                tname = str(tc.get("name") or "tool")[:120]
+                targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                gen = generics[tc_i] if tc_i < len(generics) else None
+                g_status_raw = str(gen.get("status") or "") if gen is not None else "RUNNING"
+                status = (
+                    "running" if g_status_raw == "RUNNING"
+                    else ("error" if g_status_raw in {"ERROR", "INVALID"} else "done")
+                )
+                g_text = _clean_antigravity_generic_text(
+                    gen.get("content") if (gen is not None and isinstance(gen.get("content"), str)) else ""
+                )
+                item_id = f"tool:s{step_no}-{tc_i}"
+
+                if tname == "update_focus":
+                    focus_val = redact_secrets(str(targs.get("focus") or "")).strip()
+                    if focus_val:
+                        last_focus_hint = focus_val
+                    continue
+
+                if tname in {"enter_plan_mode", "exit_plan_mode"}:
+                    continue
+
+                if tname == "manage_task":
+                    act = str(targs.get("Action") or "").lower()
+                    if act in {"list", "kill"}:
+                        continue
+                    if act == "status" and "Status: RUNNING" in g_text:
+                        continue
+
+                # Exploration tools
+                if tname in _AGY_EXPLORE_ALL:
+                    is_read = tname in _AGY_EXPLORE_READ
+                    raw_fp = str(
+                        targs.get("Path") or targs.get("AbsolutePath") or targs.get("TargetFile")
+                        or targs.get("File") or targs.get("DirectoryPath") or targs.get("SearchPath") or ""
+                    )
+                    detail = ""
+                    sensitive = False
+                    if is_read:
+                        label = display_path(raw_fp, cwd) or raw_fp or tname
+                        sensitive = is_sensitive_path(raw_fp, cwd)
+                        m_lines = re.match(r"^Showing lines (\d+)-(\d+) of (\d+)\n([\s\S]*)$", g_text)
+                        if m_lines:
+                            detail = f"第 {m_lines.group(1)}–{m_lines.group(2)} 行 / 共 {m_lines.group(3)} 行"
+                            g_text = m_lines.group(4)
+                    elif tname in {"search_web", "read_url_content"}:
+                        q = redact_secrets(str(targs.get("query") or targs.get("Url") or ""))[:100]
+                        label = ("网页搜索 " if tname == "search_web" else "读取网页 ") + q
+                    elif tname == "find_by_name":
+                        pat = str(targs.get("Pattern") or "")[:80]
+                        label = f"查找文件 {pat}".strip()
+                    else:
+                        q = redact_secrets(str(targs.get("Query") or ""))[:80]
+                        scope = display_path(raw_fp, cwd)
+                        label = f"搜索 “{q}”" + (f" ({scope})" if scope else "")
+
+                    if sensitive:
+                        preview_s = "[已按本地隐私规则隐藏敏感文件内容]"
+                        has_f = False
+                    else:
+                        red_body = redact_secrets(g_text).strip()
+                        has_f = bool(red_body)
+                        preview_s = _head_lines(red_body, 20, 2_000)[0] if (has_f and depth == "full") else ""
+                        if has_f:
+                            detail_index[item_id] = {
+                                "item_id": item_id,
+                                "kind": "explore_step",
+                                "title": label,
+                                "subtitle": detail,
+                                "content": red_body[:MAX_ITEM_DETAIL_CHARS],
+                                "truncated": len(red_body) > MAX_ITEM_DETAIL_CHARS,
+                            }
+                    raw_events.append({
+                        "id": item_id,
+                        "kind": "_explore_step",
+                        "timestamp": ts,
+                        "tool": tname,
+                        "is_read": is_read,
+                        "label": label[:180],
+                        "detail": detail[:80],
+                        "status": status,
+                        "sensitive": sensitive,
+                        "preview": preview_s,
+                        "has_full": has_f,
+                    })
+                    continue
+
+                # File edit tools
+                if tname in _AGY_EDIT_TOOLS:
+                    raw_fp = str(targs.get("Path") or targs.get("TargetFile") or "")
+                    disp_path = display_path(raw_fp, cwd) or raw_fp or "未命名文件"
+                    sensitive = is_sensitive_path(raw_fp, cwd)
+                    is_create = tname == "write_file" and not bool(targs.get("Append"))
+                    max_inline = MAX_HUNK_LINES_FULL if depth == "full" else MAX_HUNK_LINES_LIGHT
+
+                    if sensitive:
+                        hunks, add_cnt, del_cnt, patch_trunc, has_f = [], 0, 0, False, False
+                    elif tname == "write_file":
+                        content_s = str(targs.get("Content") or "")
+                        hunks, add_cnt, del_cnt, patch_trunc = _fallback_patch_from_input(
+                            "Write", {"content": content_s}, None, max_lines=max_inline
+                        )
+                        if patch_trunc:
+                            full_h, _, _, full_t = _fallback_patch_from_input(
+                                "Write", {"content": content_s}, None, max_lines=MAX_HUNKS_ITEM_DETAIL
+                            )
+                            detail_index[item_id] = {
+                                "item_id": item_id,
+                                "kind": "file_edit",
+                                "title": disp_path,
+                                "subtitle": f"+{add_cnt} -{del_cnt}",
+                                "hunks": full_h,
+                                "content": "",
+                                "truncated": full_t,
+                            }
+                        has_f = item_id in detail_index
+                    else:
+                        pairs: list[tuple[str, str]] = []
+                        if tname == "multi_replace_file_content" and isinstance(targs.get("ReplacementChunks"), list):
+                            for ch in targs["ReplacementChunks"][:16]:
+                                if isinstance(ch, dict):
+                                    pairs.append((
+                                        str(ch.get("TargetContent") or ""),
+                                        str(ch.get("ReplacementContent") or ""),
+                                    ))
+                        else:
+                            old_s = str(targs.get("Target") or targs.get("TargetContent") or "")
+                            new_s = str(targs.get("Replacement") or targs.get("ReplacementContent") or "")
+                            pairs.append((old_s, new_s))
+                        hunks, add_cnt, del_cnt, patch_trunc = _unified_hunks_from_pair(pairs, max_lines=max_inline)
+                        if patch_trunc:
+                            full_h, _, _, full_t = _unified_hunks_from_pair(pairs, max_lines=MAX_HUNKS_ITEM_DETAIL)
+                            detail_index[item_id] = {
+                                "item_id": item_id,
+                                "kind": "file_edit",
+                                "title": disp_path,
+                                "subtitle": f"+{add_cnt} -{del_cnt}",
+                                "hunks": full_h,
+                                "content": "",
+                                "truncated": full_t,
+                            }
+                        has_f = item_id in detail_index
+
+                    if not sensitive and status == "done":
+                        full_rec = detail_index[item_id]["hunks"] if has_f else hunks
+                        _record_session_edit(
+                            session_edits,
+                            raw_fp=raw_fp,
+                            disp_path=disp_path,
+                            action="create" if is_create else "edit",
+                            add_cnt=add_cnt,
+                            del_cnt=del_cnt,
+                            full_rec_hunks=full_rec,
+                            patch_trunc=patch_trunc,
+                        )
+
+                    raw_events.append({
+                        "id": item_id,
+                        "kind": "file_edit",
+                        "timestamp": ts,
+                        "tool": tname,
+                        "path": disp_path,
+                        "action": "create" if is_create else "edit",
+                        "status": status,
+                        "sensitive": sensitive,
+                        "additions": add_cnt,
+                        "deletions": del_cnt,
+                        "hunks": hunks,
+                        "truncated": patch_trunc,
+                        "has_full": has_f,
+                        "error_text": redact_secrets(g_text).strip()[:400] if status == "error" else "",
+                    })
+                    continue
+
+                # Command execution
+                if tname in {"run_command", "manage_task"}:
+                    raw_cmd = str(targs.get("CommandLine") or targs.get("Command") or targs.get("TaskId") or "")
+                    desc = redact_secrets(str(targs.get("toolSummary") or "")).strip()[:160]
+                    clean_cmd = shorten_command(raw_cmd, cwd) if tname == "run_command" else f"后台任务结果 ({raw_cmd[-12:]})"
+
+                    cmd_out = g_text
+                    cmd_status = status
+                    if cmd_out.startswith("Tool is running as a background task"):
+                        if cmd_status == "done":
+                            cmd_status = "background"
+                        m_bg_log = re.search(r"Log output:\n([\s\S]*?)(?:\nYOU MUST TAKE ONE OF|$)", cmd_out)
+                        cmd_out = m_bg_log.group(1).strip() if m_bg_log else ""
+                    else:
+                        m_cmd = re.match(r"^Command exited with code (-?\d+)\.\s*(?:Command output:\n)?([\s\S]*)$", cmd_out)
+                        if m_cmd:
+                            try:
+                                ec = int(m_cmd.group(1))
+                                if ec != 0 and cmd_status == "done":
+                                    cmd_status = "error"
+                            except ValueError:
+                                pass
+                            cmd_out = m_cmd.group(2)
+                        elif tname == "manage_task":
+                            m_mt = re.search(r"Log output:\n([\s\S]*?)(?:\nLast progress:|$)", cmd_out)
+                            if m_mt:
+                                cmd_out = m_mt.group(1)
+
+                    raw_l = cmd_out.count("\n") + 1 if cmd_out.strip() else 0
+                    was_pre = len(cmd_out) > MAX_ITEM_DETAIL_CHARS
+                    red_out = redact_secrets(cmd_out, max_input_chars=MAX_ITEM_DETAIL_CHARS, from_tail=True).strip("\n")
+                    max_l = MAX_CMD_LINES_FULL if depth == "full" else MAX_CMD_LINES_LIGHT
+                    max_c = MAX_CMD_CHARS_FULL if depth == "full" else MAX_CMD_CHARS_LIGHT
+                    preview_out, sl_l, out_tr = _tail_lines(red_out, max_l, max_c)
+                    tot_l = max(raw_l, sl_l)
+                    out_tr = out_tr or was_pre
+                    has_f = False
+                    if red_out and out_tr:
+                        has_f = True
+                        detail_index[item_id] = {
+                            "item_id": item_id,
+                            "kind": "command_run",
+                            "title": desc or "命令输出",
+                            "subtitle": clean_cmd,
+                            "content": red_out[:MAX_ITEM_DETAIL_CHARS],
+                            "total_lines": tot_l,
+                            "truncated": was_pre,
+                        }
+                    raw_events.append({
+                        "id": item_id,
+                        "kind": "command_run",
+                        "timestamp": ts,
+                        "tool": tname,
+                        "command": clean_cmd,
+                        "description": desc,
+                        "status": cmd_status,
+                        "preview_output": preview_out,
+                        "total_lines": tot_l,
+                        "truncated": out_tr,
+                        "has_full": has_f,
+                    })
+                    continue
+
+                # Plan checklist
+                if tname in {"update_steps", "task_boundary"}:
+                    if tname == "update_steps" and isinstance(targs.get("steps"), list):
+                        p_items: list[dict] = []
+                        d_cnt = 0
+                        for entry in targs["steps"][:20]:
+                            if not isinstance(entry, dict):
+                                continue
+                            lbl = redact_secrets(str(entry.get("title") or "")).strip()
+                            if not lbl:
+                                continue
+                            rst = str(entry.get("status") or "pending").lower()
+                            nst = "done" if rst in {"done", "completed"} else (
+                                "in_progress" if rst == "in_progress" else "pending"
+                            )
+                            if nst == "done":
+                                d_cnt += 1
+                            p_items.append({"title": lbl[:180], "status": nst})
+                        if p_items:
+                            raw_events.append({
+                                "id": item_id,
+                                "kind": "plan_update",
+                                "timestamp": ts,
+                                "status": status,
+                                "completed_count": d_cnt,
+                                "total_count": len(p_items),
+                                "items": p_items,
+                            })
+                    continue
+
+                # Generic / Subagent / Question / Browser / MCP
+                category = "tool"
+                title = tname
+                subtitle = ""
+                if tname == "ask_question":
+                    category = "question"
+                    qs = targs.get("questions") if isinstance(targs.get("questions"), list) else []
+                    fq = qs[0].get("question") or "" if (qs and isinstance(qs[0], dict)) else ""
+                    title = "向你确认问题"
+                    subtitle = redact_secrets(str(fq)).strip()[:160]
+                elif tname in {"invoke_subagent", "send_message", "run_workflow"}:
+                    category = "subagent"
+                    role = str(targs.get("Role") or targs.get("TypeName") or targs.get("Description") or "子智能体")
+                    title = f"子智能体 · {redact_secrets(role)[:64]}"
+                    pr = str(targs.get("Prompt") or targs.get("Message") or "")
+                    subtitle = redact_secrets(pr).strip().splitlines()[0][:140] if pr.strip() else ""
+                elif tname == "webview_browser":
+                    category = "mcp"
+                    title = "内置浏览器操作"
+                elif tname.startswith("mcp_"):
+                    category = "mcp"
+                    title = tname.replace("mcp_", "MCP · ").replace("_", " ")
+
+                red_res = redact_secrets(g_text).strip()
+                prev_res, _, r_trunc = _head_lines(
+                    red_res, 24 if depth == "full" else 6, 2_000 if depth == "full" else 360
+                )
+                has_f = False
+                if red_res and r_trunc:
+                    has_f = True
+                    detail_index[item_id] = {
+                        "item_id": item_id,
+                        "kind": "tool_call",
+                        "title": title,
+                        "subtitle": subtitle,
+                        "content": red_res[:MAX_ITEM_DETAIL_CHARS],
+                        "truncated": len(red_res) > MAX_ITEM_DETAIL_CHARS,
+                    }
+                raw_events.append({
+                    "id": item_id,
+                    "kind": "tool_call",
+                    "timestamp": ts,
+                    "tool": tname,
+                    "category": category,
+                    "title": title[:140],
+                    "subtitle": subtitle[:180],
+                    "status": status,
+                    "preview_output": prev_res,
+                    "has_full": has_f,
+                })
+
+            idx += 1 + len(generics)
+            continue
+
+        idx += 1
+
+    return _finalize_stream_payload(
+        "antigravity",
+        raw_events,
+        detail_index,
+        session_edits,
+        depth=depth,
+        model_name=resolved_model,
+        history_truncated=history_truncated,
+        focus_hint=last_focus_hint,
+    )
 
 
 def _build_session_diff_summary(session_edits: dict[str, dict]) -> dict | None:
@@ -1361,23 +2972,71 @@ class LocalSessionStreams:
         self._local = local_results
         self._lock = threading.RLock()
         self._cache: dict[tuple[str, str], tuple[tuple, dict, dict[str, dict]]] = {}
+        self._resolved: dict[str, tuple[float, Path, Path | None, Path | None, str]] = {}
 
     def _fingerprint(self, info) -> tuple:
         return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
-    def read_full_state(self, source_id: str, *, depth: StreamDepth = "light") -> tuple[dict, dict[str, dict]] | None:
-        if not isinstance(source_id, str) or not source_id.startswith("claude:"):
-            return None
+    def _resolve_target(self, source_id: str, tool: str, wanted: str) -> tuple[Path, Path | None, Path | None, str] | None:
+        import time as _time
         from .task_results import _unlinked, resolve_local_session
+
+        now = _time.monotonic()
+        with self._lock:
+            hit = self._resolved.get(source_id)
+        if hit is not None and (now - hit[0]) < 20.0 and _unlinked(hit[1]):
+            return hit[1], hit[2], hit[3], hit[4]
+
+        if tool == "antigravity":
+            from .antigravity import resolve_antigravity_transcript
+            agy_base = getattr(self._local, "antigravity_home", None) if self._local is not None else None
+            prev_model = hit[4] if hit is not None else ""
+            resolved = resolve_antigravity_transcript(wanted, base=agy_base, include_model=not bool(prev_model))
+            if resolved is None:
+                with self._lock:
+                    self._resolved.pop(source_id, None)
+                return None
+            transcript_path, logs_dir, cwd, model_name = resolved
+            if not _unlinked(transcript_path):
+                return None
+            valid_cwd = cwd if (cwd and cwd.is_dir() and _unlinked(cwd)) else None
+            eff_model = model_name or prev_model
+            with self._lock:
+                if len(self._resolved) >= 128 and source_id not in self._resolved:
+                    self._resolved.pop(next(iter(self._resolved)))
+                self._resolved[source_id] = (now, transcript_path, logs_dir, valid_cwd, eff_model)
+            return transcript_path, logs_dir, valid_cwd, eff_model
+
         session = (
             self._local.resolve(source_id)
             if self._local is not None
             else resolve_local_session(source_id, require_workspace=False)
         )
-        if session is None or session.tool != "claude" or not _unlinked(session.path):
+        if session is None or session.tool != tool or not _unlinked(session.path):
+            with self._lock:
+                self._resolved.pop(source_id, None)
             return None
+        valid_cwd = session.cwd if (session.cwd and session.cwd.is_dir() and _unlinked(session.cwd)) else None
+        with self._lock:
+            if len(self._resolved) >= 128 and source_id not in self._resolved:
+                self._resolved.pop(next(iter(self._resolved)))
+            self._resolved[source_id] = (now, session.path, None, valid_cwd, "")
+        return session.path, None, valid_cwd, ""
+
+    def read_full_state(self, source_id: str, *, depth: StreamDepth = "light") -> tuple[dict, dict[str, dict]] | None:
+        if not isinstance(source_id, str):
+            return None
+        tool, sep, wanted = source_id.partition(":")
+        if not sep or tool not in {"claude", "codex", "antigravity"} or not wanted:
+            return None
+
+        target = self._resolve_target(source_id, tool, wanted)
+        if target is None:
+            return None
+        target_path, logs_dir, cwd, model_name = target
+
         try:
-            fp = self._fingerprint(session.path.stat())
+            fp = self._fingerprint(target_path.stat())
         except OSError:
             return None
         cache_key = (source_id, depth)
@@ -1385,16 +3044,37 @@ class LocalSessionStreams:
             cached = self._cache.get(cache_key)
             if cached is not None and cached[0] == fp:
                 return cached[1], cached[2]
+
         try:
-            records, history_truncated = _read_claude_records(session.path)
+            if tool == "antigravity":
+                records, history_truncated = _read_antigravity_records(target_path)
+            elif tool == "claude":
+                records, history_truncated = _read_claude_records(target_path)
+            else:
+                records, history_truncated = _read_codex_records(target_path)
         except OSError:
             return None
         if not records:
             return None
-        cwd = session.cwd if (session.cwd and session.cwd.is_dir() and _unlinked(session.cwd)) else None
-        stream, details = parse_claude_stream(
-            records, cwd=cwd, depth=depth, history_truncated=history_truncated
-        )
+
+        if tool == "antigravity":
+            stream, details = parse_antigravity_stream(
+                records,
+                cwd=cwd,
+                depth=depth,
+                history_truncated=history_truncated,
+                model_name=model_name,
+                logs_dir=logs_dir,
+            )
+        elif tool == "claude":
+            stream, details = parse_claude_stream(
+                records, cwd=cwd, depth=depth, history_truncated=history_truncated
+            )
+        else:
+            stream, details = parse_codex_stream(
+                records, cwd=cwd, depth=depth, history_truncated=history_truncated
+            )
+
         with self._lock:
             if len(self._cache) >= 96 and cache_key not in self._cache:
                 self._cache.pop(next(iter(self._cache)))

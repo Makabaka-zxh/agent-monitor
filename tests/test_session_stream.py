@@ -13,7 +13,9 @@ from agent_monitor.session_stream import (
     LocalSessionStreams,
     _is_temp_scratch_path,
     is_sensitive_path,
+    parse_antigravity_stream,
     parse_claude_stream,
+    parse_codex_stream,
     redact_secrets,
 )
 from agent_monitor.task_results import LocalResults, TaskResults
@@ -520,3 +522,364 @@ def test_native_stream_endpoints_incremental_cursor_and_remote_connector_sync(tm
         with app.state.store.lock:
             rem_count = app.state.store.db.execute("SELECT COUNT(*) FROM session_streams").fetchone()[0]
         assert rem_count == 0
+
+
+def test_codex_stream_apply_patch_js_exec_and_explore_grouping(tmp_path):
+    ws = tmp_path / "codex-repo"
+    ws.mkdir()
+    cwd = str(ws)
+    records = [
+        {"type": "session_meta", "payload": {"id": "019a0000-0000-7000-8000-000000000001", "cwd": cwd}},
+        {"type": "turn_context", "payload": {"cwd": cwd, "model": "gpt-5.4"}},
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:00Z",
+            "payload": {
+                "type": "message",
+                "id": "m-user-1",
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "# AGENTS.md instructions\n\n<INSTRUCTIONS>internal</INSTRUCTIONS>"},
+                    {"type": "input_text", "text": f"<environment_context>\n  <cwd>{cwd}</cwd>\n</environment_context>"},
+                    {"type": "input_text", "text": "重构路由并补齐测试"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AA=="},
+                ],
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:01Z",
+            "payload": {
+                "type": "reasoning",
+                "id": "r-1",
+                "summary": [{"type": "summary_text", "text": "先检索 router.py 并确认接口定义"}],
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:02Z",
+            "payload": {
+                "type": "custom_tool_call",
+                "call_id": "call_explore_1",
+                "name": "exec",
+                "input": (
+                    f"await Promise.allSettled([\n"
+                    f"  tools.exec_command({{cmd:`rg -n 'route' '{cwd}/src'`}}),\n"
+                    f"  tools.exec_command({{cmd:`Get-Content -LiteralPath '{cwd}/src/router.py'`}})\n"
+                    f"])"
+                ),
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:03Z",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": "call_explore_1",
+                "output": [{"type": "input_text", "text": "Script completed\nWall time 0.1 seconds\nOutput:\ndef route(): pass\n"}],
+            },
+        },
+        # Encrypted-only reasoning between explore calls must not split explore_group
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:04Z",
+            "payload": {"type": "reasoning", "id": "r-enc", "summary": [], "encrypted_content": "enc"},
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:04Z",
+            "payload": {"type": "web_search_call", "id": "ws-1", "status": "completed", "action": {"query": "FastAPI APIRouter prefix"}},
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:05Z",
+            "payload": {
+                "type": "function_call",
+                "call_id": "call_plan_1",
+                "name": "update_plan",
+                "arguments": json.dumps({
+                    "plan": [
+                        {"step": "拆分 router 模块", "status": "completed"},
+                        {"step": "运行 pytest 验证", "status": "in_progress"},
+                    ]
+                }),
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:05Z",
+            "payload": {"type": "function_call_output", "call_id": "call_plan_1", "output": "Plan updated"},
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:06Z",
+            "payload": {
+                "type": "custom_tool_call",
+                "call_id": "call_patch_1",
+                "name": "exec",
+                "input": (
+                    "text(await tools.apply_patch(`*** Begin Patch\n"
+                    f"*** Update File: {cwd}/src/router.py\n"
+                    "@@ -1,2 +1,3 @@\n"
+                    " def route(req):\n"
+                    "-    return None\n"
+                    "+    if req is None:\n"
+                    "+        return {}\n"
+                    f"*** Update File: {cwd}/.env\n"
+                    "+SECRET_TOKEN=topsecretvalue999\n"
+                    "*** End Patch`))"
+                ),
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:07Z",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": "call_patch_1",
+                "output": [{"type": "input_text", "text": "Script completed\nWall time 0.0 seconds\nOutput:\nSuccess.\n"}],
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:08Z",
+            "payload": {
+                "type": "function_call",
+                "call_id": "call_pytest_1",
+                "name": "exec_command",
+                "arguments": json.dumps({"cmd": "pytest -q"}),
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:10Z",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "call_pytest_1",
+                "output": "Exit code: 0\nWall time: 0.4 seconds\nOutput:\n" + "\n".join(f"line_{i:02d}" for i in range(1, 52)),
+            },
+        },
+        {
+            "type": "response_item",
+            "timestamp": "2026-12-03T01:00:12Z",
+            "payload": {
+                "type": "message",
+                "id": "m-final-1",
+                "role": "assistant",
+                "phase": "final_answer",
+                "content": [{"type": "output_text", "text": "路由重构已完成并通过测试。"}],
+            },
+        },
+    ]
+
+    stream, details = parse_codex_stream(records, cwd=ws, depth="light")
+    assert stream["tool"] == "codex"
+    assert stream["model"] == "gpt-5.4"
+    kinds = [it["kind"] for it in stream["items"]]
+    assert kinds == [
+        "user_turn",
+        "thinking",
+        "explore_group",
+        "plan_update",
+        "file_edit",
+        "file_edit",
+        "command_run",
+        "assistant_text",
+    ]
+    assert stream["items"][0]["text"] == "重构路由并补齐测试"
+    assert stream["items"][0]["image_count"] == 1
+    assert "AGENTS.md" not in stream["items"][0]["text"]
+
+    grp = stream["items"][2]
+    assert grp["read_count"] == 1
+    assert grp["search_count"] == 2
+
+    edit_router = stream["items"][4]
+    assert edit_router["path"] == "src/router.py"
+    assert edit_router["additions"] == 2
+    assert edit_router["deletions"] == 1
+
+    edit_env = stream["items"][5]
+    assert edit_env["sensitive"] is True
+    assert edit_env["hunks"] == []
+    assert "topsecretvalue999" not in json.dumps(stream, ensure_ascii=False)
+    assert stream["session_diff"]["total_files"] == 1
+
+    cmd = stream["items"][6]
+    assert cmd["truncated"] is True
+    assert cmd["has_full"] is True
+    assert "line_01" in details["tool:call_pytest_1"]["content"]
+    assert stream["items"][7]["phase"] == "final"
+
+
+def test_antigravity_stream_steps_diffs_and_end_to_end(tmp_path):
+    import sqlite3
+    ws = tmp_path / "agy-workspace"
+    ws.mkdir()
+    (ws / "src").mkdir()
+    agy_home = tmp_path / "agy-home"
+    agy_home.mkdir()
+    sid = "a1b2c3d4-0000-4000-8000-000000000099"
+    logs_dir = agy_home / "brain" / sid / ".system_generated" / "logs"
+    logs_dir.mkdir(parents=True)
+
+    # Create verified conversation_summaries.db index
+    db_path = agy_home / "conversation_summaries.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            last_modified_time TEXT,
+            workspace_uris TEXT,
+            status TEXT,
+            source TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER,
+            not_fully_idle INTEGER,
+            killed INTEGER,
+            step_count INTEGER,
+            last_user_input_step_index INTEGER
+        )"""
+    )
+    ws_uri = ws.as_uri()
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, '', 0, 0, 0, 8, 0)",
+        (sid, "Antigravity Stream Test", "2026-12-03T01:10:00Z", json.dumps([ws_uri]), "CASCADE_RUN_STATUS_IDLE", "TRAJECTORY_SOURCE_CASCADE_CLIENT"),
+    )
+    conn.commit()
+    conn.close()
+
+    steps = [
+        {
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-03T01:05:00Z",
+            "content": (
+                "<CONTEXT_SUMMARY>old context</CONTEXT_SUMMARY>\n"
+                "<USER_REQUEST>\n优化底部显示并检查代码\n"
+                "  - [Attachment: image/png (C:/Users/alice/.gemini/antigravity/brain/x/shot.png)]\n"
+                "</USER_REQUEST>"
+            ),
+        },
+        # Transient retry error before planner response must be suppressed
+        {
+            "step_index": 1,
+            "source": "SYSTEM",
+            "type": "ERROR_MESSAGE",
+            "status": "DONE",
+            "created_at": "2026-12-03T01:05:01Z",
+            "error": 'API error (attempt 1): request failed: Post "https://example.googleapis.com"',
+        },
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-03T01:05:02Z",
+            "model": "gemini-3-pro",
+            "thinking": "先读取视图源码并更新步骤清单",
+            "content": "",
+            "tool_calls": [
+                {"name": "update_steps", "args": {"steps": [{"title": "读取视图代码", "status": "done"}, {"title": "应用底部修复", "status": "in_progress"}]}},
+                {"name": "read_file", "args": {"Path": str(ws / "src" / "view.py")}},
+                {"name": "update_focus", "args": {"focus": "正在分析布局间距"}},
+                {"name": "search_web", "args": {"query": "Android baselineAligned bottom"}},
+            ],
+        },
+        {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:02Z", "content": "Created At: 2026-12-03T01:05:02Z\nOK"},
+        {"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:03Z", "content": "Created At: 2026-12-03T01:05:02Z\nCompleted At: 2026-12-03T01:05:03Z\nShowing lines 1-2 of 2\ndef render():\n    return 1\n"},
+        {"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:03Z", "content": "OK"},
+        {"step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:04Z", "content": "Created At: 2026-12-03T01:05:04Z\nsetBaselineAligned(false)"},
+        {
+            "step_index": 7,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-03T01:05:05Z",
+            "thinking": "",
+            "content": "",
+            "tool_calls": [
+                {
+                    "name": "edit_file",
+                    "args": {
+                        "Path": str(ws / "src" / "view.py"),
+                        "Target": "def render():\n    return 1\n",
+                        "Replacement": "def render():\n    return 2\n",
+                    },
+                },
+                {
+                    "name": "write_file",
+                    "args": {
+                        "Path": str(agy_home / "brain" / sid / "scratch" / "tmp.py"),
+                        "Content": "print('scratch')\n",
+                    },
+                },
+                {
+                    "name": "run_command",
+                    "args": {"CommandLine": "pytest -q", "toolSummary": "运行单元测试"},
+                },
+            ],
+        },
+        {"step_index": 8, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:06Z", "content": "Made 1 replacement"},
+        {"step_index": 9, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:06Z", "content": "Wrote file"},
+        {"step_index": 10, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:05:07Z", "content": "Created At: 2026-12-03T01:05:06Z\nCompleted At: 2026-12-03T01:05:07Z\nCommand exited with code 0.\n\nCommand output:\n12 passed in 0.20s\n"},
+        {
+            "step_index": 11,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-03T01:05:09Z",
+            "thinking": "",
+            "content": "底部布局已优化并通过 **12** 项测试。",
+            "tool_calls": [],
+        },
+    ]
+    (logs_dir / "transcript.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in steps) + "\n", encoding="utf-8"
+    )
+
+    local = LocalResults(codex_home=tmp_path / "no-codex", claude_home=tmp_path / "no-claude", antigravity_home=agy_home)
+    streams = LocalSessionStreams(local)
+    res = streams.read_full_state(f"antigravity:{sid}", depth="light")
+    assert res is not None
+    stream, details = res
+    assert stream["tool"] == "antigravity"
+    assert stream["model"] == "gemini-3-pro"
+
+    kinds = [it["kind"] for it in stream["items"]]
+    assert kinds == [
+        "user_turn",
+        "thinking",
+        "plan_update",
+        "explore_group",
+        "file_edit",
+        "file_edit",
+        "command_run",
+        "assistant_text",
+    ]
+    assert stream["items"][0]["text"] == "优化底部显示并检查代码"
+    assert stream["items"][0]["image_count"] == 1
+    assert "alice" not in json.dumps(stream, ensure_ascii=False)
+
+    # read_file + search_web coalesced across update_focus!
+    grp = stream["items"][3]
+    assert grp["read_count"] == 1
+    assert grp["search_count"] == 1
+    assert grp["steps"][0]["detail"] == "第 1–2 行 / 共 2 行"
+
+    # SequenceMatcher kept unchanged line 1 ("def render():") as ctx, only +1 -1!
+    edit_v = stream["items"][4]
+    assert edit_v["path"] == "src/view.py"
+    assert edit_v["additions"] == 1
+    assert edit_v["deletions"] == 1
+    # Scratch file under .gemini/antigravity/brain excluded from session_diff!
+    assert stream["session_diff"]["total_files"] == 1
+
+    cmd = stream["items"][6]
+    assert cmd["status"] == "done"
+    assert "12 passed" in cmd["preview_output"]
+    assert "Created At:" not in cmd["preview_output"]
+    assert stream["items"][7]["phase"] == "final"

@@ -768,13 +768,14 @@ class StreamStatus(BaseModel):
 class StreamUpload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_id: str = Field(min_length=1, max_length=200)
-    tool: str = Field(pattern=r"^claude$")
+    tool: str = Field(pattern=r"^(codex|claude|antigravity)$")
     stream_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     depth: str = Field(default="light", pattern=r"^(light|full)$")
     stream: dict[str, Any]
     details: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
+STREAM_TOOLS = frozenset({"claude", "codex", "antigravity"})
 MAX_STREAM_CACHE_BYTES = 48 * 1024 * 1024
 STREAM_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9:_.-]{1,128}$")
 
@@ -1010,13 +1011,13 @@ class TaskResults:
             tool = task_meta.get("tool", "")
             is_local = bool(row["local"])
             remote_row = None
-            if not is_local and tool == "claude":
+            if not is_local and tool in STREAM_TOOLS:
                 remote_row = self.store.db.execute(
                     "SELECT stream_id,depth,payload FROM session_streams WHERE device_id=? AND source_id=?",
                     (device, source),
                 ).fetchone()
 
-        if tool != "claude":
+        if tool not in STREAM_TOOLS:
             return {
                 "task_id": task_id,
                 "available": False,
@@ -1024,7 +1025,7 @@ class TaskResults:
                 "tool": tool,
                 "depth": effective_depth,
                 "capability": "local" if is_local else "remote",
-                "reason": "当前阶段已优先开放 Claude Code 实时会话流",
+                "reason": "当前任务类型暂不支持实时会话流",
                 "items": [],
             }
 
@@ -1037,7 +1038,7 @@ class TaskResults:
                     "task_id": task_id,
                     "available": False,
                     "supported": True,
-                    "tool": "claude",
+                    "tool": tool,
                     "depth": effective_depth,
                     "capability": "local",
                     "reason": "正在等待会话产生首条记录…",
@@ -1057,7 +1058,7 @@ class TaskResults:
                 "task_id": task_id,
                 "available": False,
                 "supported": True,
-                "tool": "claude",
+                "tool": tool,
                 "depth": effective_depth,
                 "capability": "remote",
                 "reason": "等待电脑同步会话流；如长期未出现请更新电脑端连接器",
@@ -1083,7 +1084,7 @@ class TaskResults:
             device, source, row = self._task(task_id)
             self._enabled()
             task_meta = json.loads(row["payload"])
-            if task_meta.get("tool") != "claude":
+            if task_meta.get("tool") not in STREAM_TOOLS:
                 raise HTTPException(404, "条目不存在")
             is_local = bool(row["local"])
             remote_details_raw = None
@@ -1123,7 +1124,7 @@ class TaskResults:
         _, source, row = self._task(device + ":" + payload.source_id)
         if row["local"] or json.loads(row["payload"])["tool"] != payload.tool:
             raise HTTPException(403, "任务不属于这台电脑")
-        if payload.stream.get("stream_id") != payload.stream_id or payload.stream.get("tool") != "claude":
+        if payload.stream.get("stream_id") != payload.stream_id or payload.stream.get("tool") != payload.tool:
             raise HTTPException(422, "会话流校验失败")
         items = payload.stream.get("items")
         if not isinstance(items, list) or len(items) > 300:
