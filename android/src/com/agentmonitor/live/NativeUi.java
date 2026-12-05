@@ -50,6 +50,8 @@ public final class NativeUi {
     public String glassStyle;
     private Bitmap blurredWallpaper;
     private BitmapShader blurredWallpaperShader;
+    private Bitmap grainBitmap;
+    private BitmapShader grainShader;
     public final int bg, surface, text, muted, accent, line, soft, warning, danger;
     public final int liveCyan, gateAmber, okEmerald, errCoral, claudeTint, codexTint, agyTint;
     public final Typeface regular, medium, strong, mono, monoStrong;
@@ -65,8 +67,9 @@ public final class NativeUi {
         text = color(dark ? "#F2F5F8" : "#171A20");
         muted = color(dark ? "#9AA4B2" : "bing".equals(backgroundMode) ? "#3E4C5B" : "#68707D");
         accent = color(dark ? "#A6C4E2" : "bing".equals(backgroundMode) ? "#2F4E68" : "#2D4B6B");
-        line = color(dark ? "#2A2F3A" : "#E7E9EF");
-        soft = color(dark ? "#262A34" : "#ECEDF2");
+        boolean glassTokens = liquidGlass && !reducedTransparencyEnabled();
+        line = glassTokens ? (dark ? 0x26FFFFFF : 0x1F0F2D46) : color(dark ? "#2A2F3A" : "#E7E9EF");
+        soft = glassTokens ? (dark ? 0x1FFFFFFF : 0x0F0F2D46) : color(dark ? "#262A34" : "#ECEDF2");
         warning = color(dark ? "#F2BE68" : "bing".equals(backgroundMode) ? "#8A5812" : "#9A6416");
         danger = color(dark ? "#F28B8B" : "bing".equals(backgroundMode) ? "#A43636" : "#B43C3C");
         liveCyan = color(dark ? "#4CC9F0" : "#0284C7");
@@ -215,6 +218,17 @@ public final class NativeUi {
             boxBlur(scratch, px, w, h, false, 5);
             boxBlur(px, scratch, w, h, true, 5);
             boxBlur(scratch, px, w, h, false, 5);
+            for (int i = 0; i < px.length; i++) {
+                int c = px[i];
+                int r = (c >>> 16) & 255;
+                int g = (c >>> 8) & 255;
+                int b = c & 255;
+                float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                int nr = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * 1.35f)));
+                int ng = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * 1.35f)));
+                int nb = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * 1.35f)));
+                px[i] = 0xFF000000 | (nr << 16) | (ng << 8) | nb;
+            }
             Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.setHasAlpha(false);
             out.setPixels(px, 0, w, 0, 0, w, h);
@@ -597,12 +611,35 @@ public final class NativeUi {
         }
     }
 
+    private BitmapShader ensureGrainShader() {
+        if (grainShader != null && grainBitmap != null && !grainBitmap.isRecycled()) return grainShader;
+        try {
+            int size = 64;
+            int[] pixels = new int[size * size];
+            java.util.Random rng = new java.util.Random(7);
+            for (int i = 0; i < pixels.length; i++) {
+                int alpha = rng.nextInt(19);
+                int rgb = rng.nextBoolean() ? 0x00FFFFFF : 0x00000000;
+                pixels[i] = (alpha << 24) | rgb;
+            }
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            bmp.setPixels(pixels, 0, size, 0, 0, size, size);
+            grainBitmap = bmp;
+            grainShader = new BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        } catch (Throwable ignored) {
+            grainBitmap = null;
+            grainShader = null;
+        }
+        return grainShader;
+    }
+
     private final class SpecularCardDrawable extends Drawable {
         private final int fillColor, railColor;
         private final float radius;
         private final boolean activeGlow;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint grainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF fillRect = new RectF();
@@ -612,6 +649,7 @@ public final class NativeUi {
         private final Path clipPath = new Path();
         private final int[] viewLoc = new int[2];
         private String cachedGlassKey = "";
+        private int drawableAlpha = 255;
 
         SpecularCardDrawable(int fill, float radiusPx, int rail, boolean glow) {
             this.fillColor = fill;
@@ -620,6 +658,8 @@ public final class NativeUi {
             this.activeGlow = glow;
             fillPaint.setStyle(Paint.Style.FILL);
             glowPaint.setStyle(Paint.Style.FILL);
+            grainPaint.setStyle(Paint.Style.FILL);
+            grainPaint.setAlpha(dark ? 120 : 90);
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(Math.max(1f, dp(0.9f)));
             sheenPaint.setStyle(Paint.Style.STROKE);
@@ -638,41 +678,45 @@ public final class NativeUi {
         }
 
         private void updateGlassShaders() {
-            String key = glassStyle + "|" + (dark ? "1" : "0") + "|" + Math.round(fillRect.width()) + "x" + Math.round(fillRect.height());
+            boolean hasWp = "bing".equals(backgroundMode) && blurredWallpaper != null && !blurredWallpaper.isRecycled();
+            String key = glassStyle + "|" + (dark ? "1" : "0") + "|" + (hasWp ? "1" : "0") + "|" + Math.round(fillRect.width()) + "x" + Math.round(fillRect.height());
             if (key.equals(cachedGlassKey)) return;
             cachedGlassKey = key;
 
-            boolean hasWp = "bing".equals(backgroundMode) && blurredWallpaper != null && !blurredWallpaper.isRecycled();
             int topGlass, botGlass;
             if ("subtle".equals(glassStyle)) {
                 topGlass = dark ? (hasWp ? 0xCE283442 : 0xDC26313E) : (hasWp ? 0xDCFFFFFF : 0xEAFFFFFF);
                 botGlass = dark ? (hasWp ? 0xD81A222C : 0xE61B222B) : (hasWp ? 0xCFEEF3F8 : 0xE0F1F5FA);
             } else if ("clear".equals(glassStyle)) {
-                topGlass = dark ? (hasWp ? 0x8E2F3E4E : 0xAC2E3D4D) : (hasWp ? 0x98FFFFFF : 0xBDFFFFFF);
-                botGlass = dark ? (hasWp ? 0xA01C2632 : 0xBE1C2530) : (hasWp ? 0x86EBF2F9 : 0xACEBF1F8);
+                topGlass = dark ? (hasWp ? 0x7A2F3E4E : 0x9A2E3D4D) : (hasWp ? 0x88FFFFFF : 0xB0FFFFFF);
+                botGlass = dark ? (hasWp ? 0x8E1C2632 : 0xB01C2530) : (hasWp ? 0x76EBF2F9 : 0x9EEBF1F8);
             } else {
                 // "balanced": matches NativeGlassNavigation bottom Dock material
-                topGlass = dark ? (hasWp ? 0xB4334252 : 0xC62B3846) : (hasWp ? 0xBAFFFFFF : 0xD4FFFFFF);
-                botGlass = dark ? (hasWp ? 0xC41E2936 : 0xD41D2631) : (hasWp ? 0xA8EDF3F9 : 0xC4EEF3F9);
+                topGlass = dark ? (hasWp ? 0xA62C3846 : 0xBE2A3542) : (hasWp ? 0xB0FFFFFF : 0xCCFFFFFF);
+                botGlass = dark ? (hasWp ? 0xB81B232D : 0xCC1C242E) : (hasWp ? 0x9CF1F5FA : 0xB8F0F4F9);
             }
             glowPaint.setShader(new LinearGradient(
                     0, fillRect.top, 0, fillRect.bottom,
                     topGlass, botGlass, Shader.TileMode.CLAMP));
 
+            grainPaint.setShader(ensureGrainShader());
+            grainPaint.setAlpha((drawableAlpha * (dark ? 120 : 90)) / 255);
+
             strokePaint.setShader(new LinearGradient(
-                    fillRect.left, fillRect.top, fillRect.right, fillRect.bottom,
+                    0, fillRect.top, 0, fillRect.bottom,
                     new int[]{
-                            dark ? 0x7688A0B8 : 0xF5FFFFFF,
-                            dark ? 0x1C4F6274 : 0x52FFFFFF,
-                            dark ? 0x4A687C8D : 0xA8D2DEE9
+                            dark ? 0x66FFFFFF : 0xF0FFFFFF,
+                            0x00FFFFFF,
+                            0x00FFFFFF,
+                            dark ? 0x33000000 : 0x1A0F2D46
                     },
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                    new float[]{0f, 0.42f, 0.78f, 1f}, Shader.TileMode.CLAMP));
 
             float inset = Math.min(fillRect.width() * 0.22f, radius * 0.82f);
             float sx1 = fillRect.left + inset;
             float sx2 = fillRect.right - inset;
             if (sx2 > sx1) {
-                int peak = dark ? 0x52C8E0F8 : 0xF2FFFFFF;
+                int peak = dark ? 0x3DE6F0FF : 0xE6FFFFFF;
                 sheenPaint.setShader(new LinearGradient(
                         sx1, fillRect.top, sx2, fillRect.top,
                         new int[]{0x00FFFFFF, peak, peak, 0x00FFFFFF},
@@ -713,13 +757,19 @@ public final class NativeUi {
 
             updateGlassShaders();
 
-            // 1. Subtle Dock-style concentric drop shadow
-            for (int i = 2; i >= 1; i--) {
+            // 1. Soft 3-layer ambient + elevation drop shadow
+            float[] shadowSpread = {dp(5), dp(3), dp(1)};
+            float[] shadowOffsetY = {dp(7), dp(4), dp(1.5f)};
+            int[] shadowColors = dark
+                    ? new int[]{0x06000000, 0x0C000000, 0x16000000}
+                    : new int[]{0x030F2D46, 0x060F2D46, 0x0A0F2D46};
+            for (int i = 0; i < 3; i++) {
+                float spread = shadowSpread[i];
                 haloRect.set(fillRect);
-                haloRect.inset(-dp(i * 1.2f), -dp(i * 1.2f));
-                haloRect.offset(0, dp(0.8f));
-                fillPaint.setColor(dark ? 0x0C000000 : 0x050F2D46);
-                canvas.drawRoundRect(haloRect, radius + dp(i), radius + dp(i), fillPaint);
+                haloRect.inset(-spread, -spread);
+                haloRect.offset(0, shadowOffsetY[i]);
+                fillPaint.setColor(shadowColors[i]);
+                canvas.drawRoundRect(haloRect, radius + spread, radius + spread, fillPaint);
             }
 
             // 2. Real spatially-aligned frosted wallpaper refraction (CLAMP-protected against offscreen RenderNode recording)
@@ -748,8 +798,11 @@ public final class NativeUi {
                 fillPaint.setShader(null);
             }
             canvas.drawRoundRect(fillRect, radius, radius, glowPaint);
+            if (grainPaint.getShader() != null) {
+                canvas.drawRoundRect(fillRect, radius, radius, grainPaint);
+            }
 
-            // 3. Diagonal refractive specular glass rim + top lens catchlight
+            // 3. Vertical specular edge rim + top lens catchlight
             float innerR = Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f);
             canvas.drawRoundRect(strokeRect, innerR, innerR, strokePaint);
             if (sheenPaint.getShader() != null) {
@@ -760,15 +813,18 @@ public final class NativeUi {
         }
 
         @Override public void setAlpha(int alpha) {
-            fillPaint.setAlpha(alpha);
-            glowPaint.setAlpha(alpha);
-            strokePaint.setAlpha(alpha);
-            sheenPaint.setAlpha(alpha);
+            drawableAlpha = Math.max(0, Math.min(255, alpha));
+            fillPaint.setAlpha(drawableAlpha);
+            glowPaint.setAlpha(drawableAlpha);
+            grainPaint.setAlpha((drawableAlpha * (dark ? 120 : 90)) / 255);
+            strokePaint.setAlpha(drawableAlpha);
+            sheenPaint.setAlpha(drawableAlpha);
         }
 
         @Override public void setColorFilter(ColorFilter colorFilter) {
             fillPaint.setColorFilter(colorFilter);
             glowPaint.setColorFilter(colorFilter);
+            grainPaint.setColorFilter(colorFilter);
             strokePaint.setColorFilter(colorFilter);
         }
 

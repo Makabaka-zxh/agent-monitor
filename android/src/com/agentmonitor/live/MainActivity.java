@@ -649,6 +649,10 @@ public final class MainActivity extends Activity {
         }
         if (integratedHeader) { title.setAlpha(0f); title.setTranslationY(ui.dp(6)); }
         connection = ui.text("", 13f, false); connection.setTextColor(ui.warning);
+        connection.setSingleLine(true);
+        connection.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        connection.setGravity(Gravity.CENTER_VERTICAL);
+        ui.applyControlSpacing(connection);
         int warningInset = ui.dp(12);
         // A healthy connection has no placeholder; warnings occupy their own readable pill.
         connection.setVisibility(View.GONE);
@@ -2888,8 +2892,8 @@ public final class MainActivity extends Activity {
             ui.tickHaptic(button);
             ui.liquidGlass = checked;
             NativeAppearancePreferences.setLiquidGlass(this, checked);
-            styleContainer.setVisibility(checked ? View.VISIBLE : View.GONE);
-            invalidateAllCards(root);
+            savePosition();
+            recreate();
         });
         toggleRow.addView(glassSwitch, new LinearLayout.LayoutParams(-2, -2));
 

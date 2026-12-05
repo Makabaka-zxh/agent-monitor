@@ -1,6 +1,14 @@
 package com.agentmonitor.live;
 
 import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.text.TextUtils;
@@ -92,7 +100,12 @@ public final class NativeAppearancePage {
             gradient.setCornerRadius(ui.dp(14));
             swatch.setBackground(gradient);
         } else {
-            swatch.setBackground(ui.bordered(NativeAppearancePolicy.background(mode, ui.dark), 14));
+            swatch.setBackground(new SplitSwatchDrawable(
+                    NativeAppearancePolicy.background(mode, false),
+                    NativeAppearancePolicy.background(mode, true),
+                    ui.line,
+                    ui.dp(14),
+                    Math.max(1f, ui.dp(1))));
         }
         swatch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ring.addView(swatch, new FrameLayout.LayoutParams(ui.dp(44), ui.dp(44), Gravity.CENTER));
@@ -133,4 +146,67 @@ public final class NativeAppearancePage {
     }
 
     private static LinearLayout.LayoutParams wrap() { return new LinearLayout.LayoutParams(-1, -2); }
+
+    private static final class SplitSwatchDrawable extends Drawable {
+        private final int lightColor, darkColor;
+        private final float radius, strokeWidth;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private final RectF strokeRect = new RectF();
+        private final Path clipPath = new Path();
+        private final Path darkTriangle = new Path();
+
+        SplitSwatchDrawable(int lightColor, int darkColor, int strokeColor, float radius, float strokeWidth) {
+            this.lightColor = lightColor;
+            this.darkColor = darkColor;
+            this.radius = radius;
+            this.strokeWidth = strokeWidth;
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(strokeWidth);
+            strokePaint.setColor(strokeColor);
+        }
+
+        @Override protected void onBoundsChange(Rect b) {
+            super.onBoundsChange(b);
+            rect.set(b.left, b.top, b.right, b.bottom);
+            float half = strokeWidth * 0.5f;
+            strokeRect.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
+            clipPath.reset();
+            clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
+            darkTriangle.reset();
+            darkTriangle.moveTo(rect.right, rect.top);
+            darkTriangle.lineTo(rect.right, rect.bottom);
+            darkTriangle.lineTo(rect.left, rect.bottom);
+            darkTriangle.close();
+        }
+
+        @Override public void draw(Canvas canvas) {
+            if (rect.isEmpty()) return;
+            int save = canvas.save();
+            canvas.clipPath(clipPath);
+            fillPaint.setColor(lightColor);
+            canvas.drawRect(rect, fillPaint);
+            fillPaint.setColor(darkColor);
+            canvas.drawPath(darkTriangle, fillPaint);
+            canvas.restoreToCount(save);
+            float innerR = Math.max(0f, radius - strokeWidth * 0.5f);
+            canvas.drawRoundRect(strokeRect, innerR, innerR, strokePaint);
+        }
+
+        @Override public void setAlpha(int alpha) {
+            fillPaint.setAlpha(alpha);
+            strokePaint.setAlpha(alpha);
+        }
+
+        @Override public void setColorFilter(ColorFilter colorFilter) {
+            fillPaint.setColorFilter(colorFilter);
+            strokePaint.setColorFilter(colorFilter);
+        }
+
+        @Override public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
 }

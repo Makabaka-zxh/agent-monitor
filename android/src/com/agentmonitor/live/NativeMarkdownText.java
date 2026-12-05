@@ -177,8 +177,6 @@ final class NativeMarkdownText {
                         int end = out.length();
                         out.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         out.setSpan(new RelativeSizeSpan(0.91f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        out.setSpan(new BackgroundColorSpan(NativeUi.withAlpha(ui.accent, ui.dark ? 24 : 13)),
-                                start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         out.setSpan(new ForegroundColorSpan(ui.accent), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                     i = close + 1;

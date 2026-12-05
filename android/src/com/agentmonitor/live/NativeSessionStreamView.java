@@ -784,7 +784,8 @@ public final class NativeSessionStreamView {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setMinimumHeight(ui.dp(34));
         header.setPaddingRelative(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
-        header.setBackground(ui.ripple(NativeUi.withAlpha(ui.soft, ui.dark ? 150 : 185), 12));
+        int thinkingBg = ui.liquidGlass ? ui.soft : NativeUi.withAlpha(ui.soft, ui.dark ? 150 : 185);
+        header.setBackground(ui.ripple(thinkingBg, 12));
         header.setClickable(true);
         header.setFocusable(true);
         header.setAccessibilityDelegate(NativeUi.buttonAccessibility());
