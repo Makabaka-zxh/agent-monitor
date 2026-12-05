@@ -223,10 +223,15 @@ public final class NativeGlassNavigation extends FrameLayout {
         bar.set(ui.dp(8), ui.dp(8), Math.max(ui.dp(8), width - ui.dp(8)), Math.max(ui.dp(8), height - ui.dp(8)));
         barClip.reset(); barClip.addRoundRect(bar, bar.height() / 2f, bar.height() / 2f, Path.Direction.CW);
         material = new LinearGradient(0, bar.top, 0, bar.bottom,
-                ui.dark ? 0xC1374655 : 0xBEFFFFFF, ui.dark ? 0xD1202C38 : 0xACF5F8FB, Shader.TileMode.CLAMP);
+                ui.dark ? 0x9A374655 : 0x9EFFFFFF, ui.dark ? 0xAE202C38 : 0x8CF5F8FB, Shader.TileMode.CLAMP);
         rim = new LinearGradient(0, bar.top, width, bar.bottom,
-                new int[]{ui.dark ? 0x667D93A8 : 0xF2FFFFFF, ui.dark ? 0x164F6274 : 0x4DFFFFFF, ui.dark ? 0x41687C8D : 0xA1D4DEE7},
-                new float[]{0, .55f, 1}, Shader.TileMode.CLAMP);
+                new int[]{
+                        ui.dark ? 0x8CFFFFFF : 0xFFFFFFFF,
+                        ui.dark ? 0x1AFFFFFF : 0x66FFFFFF,
+                        ui.dark ? 0x0DFFFFFF : 0x40FFFFFF,
+                        ui.dark ? 0x59FFFFFF : 0xCCFFFFFF
+                },
+                new float[]{0f, 0.35f, 0.65f, 1f}, Shader.TileMode.CLAMP);
         trayMaterial = new LinearGradient(0, bar.top, 0, bar.bottom,
                 ui.dark ? 0xE2587087 : 0xF2FFFFFF, ui.dark ? 0xC1405365 : 0xD7E1EAF2, Shader.TileMode.CLAMP);
         // Retain the previous sample until the next VSync capture replaces it in-place (prevents 1-frame flash).

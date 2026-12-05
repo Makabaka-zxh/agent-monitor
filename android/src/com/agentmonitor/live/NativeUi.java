@@ -69,7 +69,7 @@ public final class NativeUi {
         accent = color(dark ? "#A6C4E2" : "bing".equals(backgroundMode) ? "#2F4E68" : "#2D4B6B");
         boolean glassTokens = liquidGlass && !reducedTransparencyEnabled();
         line = glassTokens ? (dark ? 0x26FFFFFF : 0x1F0F2D46) : color(dark ? "#2A2F3A" : "#E7E9EF");
-        soft = glassTokens ? (dark ? 0x1FFFFFFF : 0x0F0F2D46) : color(dark ? "#262A34" : "#ECEDF2");
+        soft = glassTokens ? (dark ? 0x24FFFFFF : 0x120F2D46) : color(dark ? "#262A34" : "#ECEDF2");
         warning = color(dark ? "#F2BE68" : "bing".equals(backgroundMode) ? "#8A5812" : "#9A6416");
         danger = color(dark ? "#F28B8B" : "bing".equals(backgroundMode) ? "#A43636" : "#B43C3C");
         liveCyan = color(dark ? "#4CC9F0" : "#0284C7");
@@ -224,9 +224,9 @@ public final class NativeUi {
                 int g = (c >>> 8) & 255;
                 int b = c & 255;
                 float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                int nr = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * 1.35f)));
-                int ng = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * 1.35f)));
-                int nb = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * 1.35f)));
+                int nr = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * 1.45f)));
+                int ng = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * 1.45f)));
+                int nb = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * 1.45f)));
                 px[i] = 0xFF000000 | (nr << 16) | (ng << 8) | nb;
             }
             Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -640,9 +640,10 @@ public final class NativeUi {
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint grainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint innerGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF fillRect = new RectF();
+        private final RectF innerRect = new RectF();
         private final RectF strokeRect = new RectF();
         private final RectF haloRect = new RectF();
         private final Matrix wpMatrix = new Matrix();
@@ -659,17 +660,18 @@ public final class NativeUi {
             fillPaint.setStyle(Paint.Style.FILL);
             glowPaint.setStyle(Paint.Style.FILL);
             grainPaint.setStyle(Paint.Style.FILL);
-            grainPaint.setAlpha(dark ? 120 : 90);
+            grainPaint.setAlpha(dark ? 60 : 45);
+            innerGlowPaint.setStyle(Paint.Style.STROKE);
+            innerGlowPaint.setStrokeWidth(dp(6));
             strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(Math.max(1f, dp(0.9f)));
-            sheenPaint.setStyle(Paint.Style.STROKE);
-            sheenPaint.setStrokeWidth(Math.max(1f, dp(0.95f)));
-            sheenPaint.setStrokeCap(Paint.Cap.ROUND);
+            strokePaint.setStrokeWidth(Math.max(1f, dp(1f)));
         }
 
         @Override protected void onBoundsChange(Rect b) {
             super.onBoundsChange(b);
             fillRect.set(b.left, b.top, b.right, b.bottom);
+            float innerInset = dp(3);
+            innerRect.set(b.left + innerInset, b.top + innerInset, b.right - innerInset, b.bottom - innerInset);
             float sw = strokePaint.getStrokeWidth();
             strokeRect.set(b.left + sw * 0.5f, b.top + sw * 0.5f, b.right - sw * 0.5f, b.bottom - sw * 0.5f);
             clipPath.reset();
@@ -688,43 +690,39 @@ public final class NativeUi {
                 topGlass = dark ? (hasWp ? 0xCE283442 : 0xDC26313E) : (hasWp ? 0xDCFFFFFF : 0xEAFFFFFF);
                 botGlass = dark ? (hasWp ? 0xD81A222C : 0xE61B222B) : (hasWp ? 0xCFEEF3F8 : 0xE0F1F5FA);
             } else if ("clear".equals(glassStyle)) {
-                topGlass = dark ? (hasWp ? 0x7A2F3E4E : 0x9A2E3D4D) : (hasWp ? 0x88FFFFFF : 0xB0FFFFFF);
-                botGlass = dark ? (hasWp ? 0x8E1C2632 : 0xB01C2530) : (hasWp ? 0x76EBF2F9 : 0x9EEBF1F8);
+                topGlass = dark ? (hasWp ? 0x5C2C3A48 : 0x8A2B3946) : (hasWp ? 0x6EFFFFFF : 0x9EFFFFFF);
+                botGlass = dark ? (hasWp ? 0x6E1A2430 : 0xA01A232D) : (hasWp ? 0x5AF5F8FB : 0x8AF2F5F9);
             } else {
                 // "balanced": matches NativeGlassNavigation bottom Dock material
-                topGlass = dark ? (hasWp ? 0xA62C3846 : 0xBE2A3542) : (hasWp ? 0xB0FFFFFF : 0xCCFFFFFF);
-                botGlass = dark ? (hasWp ? 0xB81B232D : 0xCC1C242E) : (hasWp ? 0x9CF1F5FA : 0xB8F0F4F9);
+                topGlass = dark ? (hasWp ? 0x8A2C3846 : 0xB02A3542) : (hasWp ? 0x9AFFFFFF : 0xC0FFFFFF);
+                botGlass = dark ? (hasWp ? 0x9C1B232D : 0xC01C242E) : (hasWp ? 0x86F3F6FA : 0xAEF0F4F9);
             }
             glowPaint.setShader(new LinearGradient(
                     0, fillRect.top, 0, fillRect.bottom,
                     topGlass, botGlass, Shader.TileMode.CLAMP));
 
             grainPaint.setShader(ensureGrainShader());
-            grainPaint.setAlpha((drawableAlpha * (dark ? 120 : 90)) / 255);
+            grainPaint.setAlpha((drawableAlpha * (dark ? 60 : 45)) / 255);
 
-            strokePaint.setShader(new LinearGradient(
+            innerGlowPaint.setShader(new LinearGradient(
                     0, fillRect.top, 0, fillRect.bottom,
                     new int[]{
-                            dark ? 0x66FFFFFF : 0xF0FFFFFF,
+                            dark ? 0x14FFFFFF : 0x3DFFFFFF,
                             0x00FFFFFF,
                             0x00FFFFFF,
-                            dark ? 0x33000000 : 0x1A0F2D46
+                            dark ? 0x0AFFFFFF : 0x26FFFFFF
                     },
-                    new float[]{0f, 0.42f, 0.78f, 1f}, Shader.TileMode.CLAMP));
+                    new float[]{0f, 0.35f, 0.7f, 1f}, Shader.TileMode.CLAMP));
 
-            float inset = Math.min(fillRect.width() * 0.22f, radius * 0.82f);
-            float sx1 = fillRect.left + inset;
-            float sx2 = fillRect.right - inset;
-            if (sx2 > sx1) {
-                int peak = dark ? 0x3DE6F0FF : 0xE6FFFFFF;
-                sheenPaint.setShader(new LinearGradient(
-                        sx1, fillRect.top, sx2, fillRect.top,
-                        new int[]{0x00FFFFFF, peak, peak, 0x00FFFFFF},
-                        new float[]{0f, 0.25f, 0.75f, 1f},
-                        Shader.TileMode.CLAMP));
-            } else {
-                sheenPaint.setShader(null);
-            }
+            strokePaint.setShader(new LinearGradient(
+                    fillRect.left, fillRect.top, fillRect.right, fillRect.bottom,
+                    new int[]{
+                            dark ? 0x8CFFFFFF : 0xFFFFFFFF,
+                            dark ? 0x1AFFFFFF : 0x66FFFFFF,
+                            dark ? 0x0DFFFFFF : 0x40FFFFFF,
+                            dark ? 0x59FFFFFF : 0xCCFFFFFF
+                    },
+                    new float[]{0f, 0.35f, 0.65f, 1f}, Shader.TileMode.CLAMP));
         }
 
         private View findHostView() {
@@ -802,29 +800,32 @@ public final class NativeUi {
                 canvas.drawRoundRect(fillRect, radius, radius, grainPaint);
             }
 
-            // 3. Vertical specular edge rim + top lens catchlight
+            // 3. Thick-glass edge lensing inner glow + dual-corner diagonal specular rim
+            if (innerGlowPaint.getShader() != null && !innerRect.isEmpty()) {
+                float glowR = Math.max(0f, radius - dp(3));
+                canvas.save();
+                canvas.clipPath(clipPath);
+                canvas.drawRoundRect(innerRect, glowR, glowR, innerGlowPaint);
+                canvas.restore();
+            }
             float innerR = Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f);
             canvas.drawRoundRect(strokeRect, innerR, innerR, strokePaint);
-            if (sheenPaint.getShader() != null) {
-                float inset = Math.min(fillRect.width() * 0.22f, radius * 0.82f);
-                float y = strokeRect.top + dp(0.4f);
-                canvas.drawLine(fillRect.left + inset, y, fillRect.right - inset, y, sheenPaint);
-            }
         }
 
         @Override public void setAlpha(int alpha) {
             drawableAlpha = Math.max(0, Math.min(255, alpha));
             fillPaint.setAlpha(drawableAlpha);
             glowPaint.setAlpha(drawableAlpha);
-            grainPaint.setAlpha((drawableAlpha * (dark ? 120 : 90)) / 255);
+            grainPaint.setAlpha((drawableAlpha * (dark ? 60 : 45)) / 255);
+            innerGlowPaint.setAlpha(drawableAlpha);
             strokePaint.setAlpha(drawableAlpha);
-            sheenPaint.setAlpha(drawableAlpha);
         }
 
         @Override public void setColorFilter(ColorFilter colorFilter) {
             fillPaint.setColorFilter(colorFilter);
             glowPaint.setColorFilter(colorFilter);
             grainPaint.setColorFilter(colorFilter);
+            innerGlowPaint.setColorFilter(colorFilter);
             strokePaint.setColorFilter(colorFilter);
         }
 
