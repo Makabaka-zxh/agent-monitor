@@ -33,7 +33,7 @@ _ANTHROPIC_CN_RE = re.compile(r'(?:^|,\s*)CN="?Anthropic, PBC"?(?:,|$)')
 _MAX_MANAGED_SCAN = 64
 MIN_INTERVAL = 300
 MAX_BACKOFF = 3600
-TOTAL_TIMEOUT = 120
+TOTAL_TIMEOUT = 180
 MAX_OUTPUT = 1024 * 1024
 MAX_LINE = 256 * 1024
 MAX_LIMITS = 64
@@ -581,6 +581,7 @@ class ClaudeCliQuotaReader:
         self._next_attempt = 0.0
         self._failures = 0
         self._lock = threading.Lock()
+        self._verified_identity = None
         self.last_phase = "idle"
 
     def _pin(self, deadline):
@@ -595,6 +596,9 @@ class ClaudeCliQuotaReader:
             before = path.stat()
             if not stat.S_ISREG(before.st_mode):
                 return "invalid_pin", None
+            before_identity = _identity(before)
+            if self._verified_identity is not None and before_identity == self._verified_identity:
+                return "ok", self._verified_identity
             digest = hashlib.sha256()
             with path.open("rb") as source:
                 while chunk := source.read(1024 * 1024):
@@ -603,10 +607,14 @@ class ClaudeCliQuotaReader:
                     digest.update(chunk)
             after = path.stat()
         except OSError:
+            self._verified_identity = None
             return "executable_unavailable", None
-        if _identity(before) != _identity(after) or digest.hexdigest() != self.expected_sha256:
+        after_identity = _identity(after)
+        if before_identity != after_identity or digest.hexdigest() != self.expected_sha256:
+            self._verified_identity = None
             return "pin_mismatch", None
-        return "ok", _identity(after)
+        self._verified_identity = after_identity
+        return "ok", after_identity
 
     def _follow(self, deadline) -> bool:
         if self.executable is None:
@@ -644,6 +652,7 @@ class ClaudeCliQuotaReader:
         self.executable = candidate
         self.version = new_version
         self.expected_sha256 = hex_digest
+        self._verified_identity = None
         if self._on_repin is not None:
             try:
                 self._on_repin(candidate, new_version, hex_digest)

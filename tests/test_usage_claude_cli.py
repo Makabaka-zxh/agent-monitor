@@ -355,11 +355,11 @@ class ReaderTests(unittest.TestCase):
     def test_parent_deadline_covers_all_commands(self):
         def slow(args, timeout):
             answer = self.runner(args, timeout)
-            self.clock.t += 48
+            self.clock.t += 72
             return answer
         reader = self.reader(); reader._runner = slow
         self.assertEqual(reader.poll().status, "timeout")
-        self.assertEqual([timeout for _, timeout in self.calls], [120, 72, 24])
+        self.assertEqual([timeout for _, timeout in self.calls], [180, 108, 36])
         self.assertEqual(reader.last_phase, "usage")
 
     def test_slow_official_usage_can_finish_within_shared_budget(self):
@@ -369,7 +369,7 @@ class ReaderTests(unittest.TestCase):
             return answer
         reader = self.reader(); reader._runner = slow
         self.assertEqual(reader.poll().status, "ok")
-        self.assertEqual([timeout for _, timeout in self.calls], [120, 119, 118])
+        self.assertEqual([timeout for _, timeout in self.calls], [180, 179, 178])
         self.assertEqual(reader.last_phase, "complete")
 
     def test_auth_timeout_is_classified_without_starting_usage(self):
@@ -391,6 +391,16 @@ class ReaderTests(unittest.TestCase):
         reader = self.reader(); reader._runner = change
         self.assertEqual(reader.poll().status, "pin_mismatch")
         self.assertEqual(len(self.calls), 2)
+
+    def test_verified_identity_skips_rehash_until_file_changes(self):
+        reader = self.reader()
+        self.assertEqual(reader.poll().status, "ok")
+        self.clock.t += 300
+        with patch.object(Path, "open", side_effect=AssertionError("should not rehash unchanged file")):
+            self.assertEqual(reader.poll().status, "ok")
+        self.path.write_bytes(b"changed")
+        self.clock.t += 300
+        self.assertEqual(reader.poll().status, "pin_mismatch")
 
     def test_concurrent_poll_does_not_launch_twice(self):
         entered = threading.Event(); release = threading.Event()
