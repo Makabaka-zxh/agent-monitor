@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /** Device routing only: a brand never proves that an OEM notification surface is supported. */
 enum DeviceBrand {
-    XIAOMI("小米"), OPPO("OPPO"), ONEPLUS("一加"), REALME("realme"), SAMSUNG("三星"), GENERIC("");
+    XIAOMI("小米"), OPPO("OPPO"), ONEPLUS("一加"), REALME("realme"), SAMSUNG("三星"), GOOGLE("Pixel"), GENERIC("");
 
     final String label;
 
@@ -24,6 +24,7 @@ enum DeviceBrand {
             case "oneplus": return ONEPLUS;
             case "realme": return REALME;
             case "samsung": return SAMSUNG;
+            case "google": return GOOGLE;
             default: return GENERIC;
         }
     }
@@ -31,4 +32,12 @@ enum DeviceBrand {
     boolean isOppoFamily() { return this == OPPO || this == ONEPLUS || this == REALME; }
 
     String settingsTitle() { return this == GENERIC ? "实况通知" : label + "实况设置"; }
+
+    String helpMenuLabel() {
+        if (this == XIAOMI) return "澎湃焦点通知与适配指南";
+        if (isOppoFamily()) return "流体云与适配指南";
+        if (this == SAMSUNG) return "三星实况与适配指南";
+        if (this == GOOGLE) return "Pixel 实时更新与适配指南";
+        return "系统实况与适配指南";
+    }
 }

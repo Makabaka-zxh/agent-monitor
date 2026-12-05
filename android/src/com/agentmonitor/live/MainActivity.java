@@ -2766,15 +2766,16 @@ public final class MainActivity extends Activity {
                         modernMenuRow("shield", ui.text, "锁屏隐私保护", "控制锁屏界面是否隐藏任务具体内容", "", () -> showSettingsSheet("privacy"))), wrap());
                 column.addView(ui.space(20));
                 settingsSection(column, "通知通道与系统适配");
+                String liveHelpLabel = DeviceBrand.detect(Build.MANUFACTURER, Build.BRAND).helpMenuLabel();
                 if (Build.VERSION.SDK_INT >= 36) {
                     column.addView(menuGroup(
                             modernMenuRow("settings", ui.text, "通知渠道与开关", "", "", () -> showSettingsSheet("notifications")),
                             modernMenuRow("bolt", ui.text, "系统级实况权限", "", "", () -> liveSettings.openPromotionSettings()),
-                            modernMenuRow("devices", ui.text, "澎湃焦点通知与适配指南", "", "", () -> showSettingsSheet("system-help"))), wrap());
+                            modernMenuRow("devices", ui.text, liveHelpLabel, "", "", () -> showSettingsSheet("system-help"))), wrap());
                 } else {
                     column.addView(menuGroup(
                             modernMenuRow("settings", ui.text, "通知渠道与开关", "", "", () -> showSettingsSheet("notifications")),
-                            modernMenuRow("devices", ui.text, "澎湃焦点通知与适配指南", "", "", () -> showSettingsSheet("system-help"))), wrap());
+                            modernMenuRow("devices", ui.text, liveHelpLabel, "", "", () -> showSettingsSheet("system-help"))), wrap());
                 }
                 break;
             case "settings-notifications":

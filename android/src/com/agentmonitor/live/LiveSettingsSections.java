@@ -15,7 +15,7 @@ final class LiveSettingsSections {
         PRESENTATION("显示内容"), SYSTEM_LIVE("系统实况设置"),
         NOTIFICATION_PERMISSION("通知权限"), TRACKING_CHANNEL("任务跟踪通知"), BACKGROUND("后台运行"),
         XIAOMI_ISLAND("小米超级岛"), XIAOMI_BACK_SCREEN("妙享背屏"),
-        OPPO_LIVE("流体云"), SAMSUNG_LIVE("三星实况帮助"), CLEAR_ALL("清理时保留实况");
+        OPPO_LIVE("流体云"), SAMSUNG_LIVE("三星实况帮助"), PIXEL_LIVE("Pixel 实时更新"), CLEAR_ALL("清理时保留实况");
         final String label;
         Entry(String label) { this.label = label; }
     }
@@ -32,7 +32,7 @@ final class LiveSettingsSections {
             case NOTIFICATIONS:
                 result.add(Entry.NOTIFICATION_PERMISSION);
                 result.add(Entry.TRACKING_CHANNEL);
-                if (brand == DeviceBrand.XIAOMI || brand.isOppoFamily()) result.add(Entry.BACKGROUND);
+                if (brand == DeviceBrand.XIAOMI || brand.isOppoFamily() || brand == DeviceBrand.GOOGLE) result.add(Entry.BACKGROUND);
                 break;
             case SYSTEM_HELP:
                 if (brand == DeviceBrand.XIAOMI) {
@@ -42,6 +42,8 @@ final class LiveSettingsSections {
                     result.add(Entry.OPPO_LIVE);
                 } else if (brand == DeviceBrand.SAMSUNG && sdk >= 36) {
                     result.add(Entry.SAMSUNG_LIVE);
+                } else if (brand == DeviceBrand.GOOGLE && sdk >= 36) {
+                    result.add(Entry.PIXEL_LIVE);
                 }
                 result.add(Entry.CLEAR_ALL);
                 break;

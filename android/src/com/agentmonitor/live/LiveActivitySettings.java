@@ -58,6 +58,7 @@ final class LiveActivitySettings {
             case XIAOMI_BACK_SCREEN: return this::showXiaomiBackScreenHelp;
             case OPPO_LIVE: return this::showOppoHelp;
             case SAMSUNG_LIVE: return this::showSamsungHelp;
+            case PIXEL_LIVE: return this::showPixelHelp;
             case CLEAR_ALL: return this::showClearAllHelp;
             default: throw new IllegalArgumentException("Unknown settings entry");
         }
@@ -75,6 +76,8 @@ final class LiveActivitySettings {
                     : "这些选项用于任务跟踪通知，小米接入状态暂无法确认");
         } else if (deviceBrand.isOppoFamily()) {
             help += "\n\n流体云显示空间由系统决定，部分内容可能折叠\n这是通知内容预览，不代表厂商模板已经开通";
+        } else if (deviceBrand == DeviceBrand.GOOGLE) {
+            help += "\n\nPixel 上会以实时更新显示在状态栏胶囊、锁屏和息屏显示中；展开样式由系统决定";
         }
         LivePresentationEditor editor = new LivePresentationEditor(activity, help);
         current.pin(editor.preview); current.body(editor.controls);
@@ -100,6 +103,8 @@ final class LiveActivitySettings {
         LivePresentationSheet current = new LivePresentationSheet(activity, "后台运行");
         if (deviceBrand == DeviceBrand.OPPO) {
             current.note("实况需要允许 Monitor 在后台运行\n若更新时间停住，请打开 Monitor 设置 → 耗电管理，选择「完全允许后台行为」，再重新开始跟踪\n\n系统冻结应用时，锁屏可能保留旧的实况内容");
+        } else if (deviceBrand == DeviceBrand.GOOGLE) {
+            current.note("Pixel 默认会优化后台耗电，长时间跟踪可能被延迟\n请打开 Monitor 设置 → 电池用量 → 选择「不受限制」，再重新开始跟踪\n\n系统冻结应用时，锁屏可能保留旧的实况内容");
         } else {
             current.note("若任务状态长时间不更新，请打开 Monitor 的应用信息，检查通知权限和后台运行限制\n设置名称会随系统版本不同\n\n允许后台运行可能增加耗电；系统冻结应用时，锁屏可能保留旧的实况内容");
         }
@@ -197,6 +202,29 @@ final class LiveActivitySettings {
         sheet.action("打开开发者选项", this::openDevelopmentSettings);
         sheet.action("检查通知权限", this::openNotificationPermissions);
         showSheet(sheet);
+    }
+
+    private void showPixelHelp() {
+        LivePresentationSheet current = new LivePresentationSheet(activity, "Pixel 实时更新");
+        boolean supported = Build.VERSION.SDK_INT >= 37
+                || (Build.VERSION.SDK_INT == 36 && Build.VERSION.SDK_INT_FULL >= 3600001);
+        current.status("系统支持", supported ? "已支持" : "需 Android 16 QPR2 或更新");
+        String promoted = "未允许";
+        if (Build.VERSION.SDK_INT >= 36) {
+            try {
+                NotificationManager manager = activity.getSystemService(NotificationManager.class);
+                promoted = manager != null && manager.canPostPromotedNotifications() ? "已允许" : "未允许";
+            } catch (RuntimeException ignored) {
+                promoted = "暂无法确认";
+            }
+        }
+        current.status("实时更新授权", promoted);
+        current.note("任务执行中，Pixel 会把跟踪通知显示为实时更新：状态栏胶囊、锁屏和息屏显示都能看到进展\n卡片样式由系统模板决定；「显示内容」中可选择任务、用量和额度\n\n若胶囊不出现，请确认已允许实时更新，并在电池设置中将 Monitor 设为「不受限制」");
+        current.action("实时更新设置", this::openPromotionSettings);
+        current.action("显示内容", this::showPresentation);
+        current.action("通知权限", this::openNotificationPermissions);
+        current.action("后台运行", this::showBackgroundHelp);
+        showSheet(current);
     }
 
     private void showClearAllHelp() {
