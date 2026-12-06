@@ -2924,7 +2924,7 @@ public final class MainActivity extends Activity {
                 }
                 settingsSection(column, "实况展示与隐私");
                 column.addView(menuGroup(
-                        modernMenuRow("bell", ui.text, "实况内容与样式", "自定义通知栏与焦点实况展示信息", "", () -> showSettingsSheet("display")),
+                        modernMenuRow("bell", ui.text, "实况内容与样式", "自定义通知栏、状态栏与锁屏实况信息", "", () -> showSettingsSheet("display")),
                         modernMenuRow("shield", ui.text, "锁屏隐私保护", "控制锁屏界面是否隐藏任务具体内容", "", () -> showSettingsSheet("privacy"))), wrap());
                 column.addView(ui.space(20));
                 settingsSection(column, "通知通道与系统适配");

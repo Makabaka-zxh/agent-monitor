@@ -421,10 +421,10 @@ public final class NativeUi {
     }
     public void styleSwitch(Switch sw) {
         if (sw == null) return;
-        int checkedThumb = isMaterial ? (dark ? onAccent : Color.WHITE) : accent;
+        int checkedThumb = accent;
         int uncheckedThumb = muted;
-        int checkedTrack = isMaterial ? accent : withAlpha(accent, dark ? 90 : 65);
-        int uncheckedTrack = isMaterial ? withAlpha(line, dark ? 170 : 150) : line;
+        int checkedTrack = withAlpha(accent, isMaterial ? (dark ? 105 : 75) : (dark ? 90 : 65));
+        int uncheckedTrack = isMaterial ? withAlpha(line, dark ? 165 : 145) : line;
         sw.setThumbTintList(new ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                 new int[]{checkedThumb, uncheckedThumb}));
@@ -485,6 +485,8 @@ public final class NativeUi {
     public ImageView monitorBrand(int size) {
         ImageView result = new ImageView(activity); result.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
         result.setScaleType(ImageView.ScaleType.FIT_CENTER); result.setImageResource(R.drawable.monitor_brand);
+        result.setBackground(rounded(Color.WHITE, isMaterial ? size * 0.30f : size * 0.24f));
+        result.setClipToOutline(true);
         result.setContentDescription("Monitor"); return result;
     }
     public void bindBrand(ImageView view, String tool) {
