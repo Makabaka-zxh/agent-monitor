@@ -39,7 +39,7 @@ public final class NativeAppearancePage {
         }
         view.addView(swatches, wrap());
 
-        boolean isBing = "bing".equals(ui.backgroundMode);
+        boolean isBing = ui.usesWallpaper;
         status = ui.text(isBing ? "正在读取每日壁纸" : "", 12.5f);
         status.setTextColor(ui.muted);
         status.setSingleLine(true);
@@ -99,6 +99,13 @@ public final class NativeAppearancePage {
                     GradientDrawable.Orientation.TL_BR, new int[]{0xff94c3c2, 0xff7193ba, 0xffcfbda3});
             gradient.setCornerRadius(ui.dp(14));
             swatch.setBackground(gradient);
+        } else if (ui.isMaterial) {
+            swatch.setBackground(new SplitSwatchDrawable(
+                    NativeAppearancePolicy.materialSoft(mode, false),
+                    NativeAppearancePolicy.materialAccent(mode, false),
+                    ui.line,
+                    ui.dp(14),
+                    Math.max(1f, ui.dp(1))));
         } else {
             swatch.setBackground(new SplitSwatchDrawable(
                     NativeAppearancePolicy.background(mode, false),
@@ -130,7 +137,7 @@ public final class NativeAppearancePage {
     }
 
     public void show(NativeBingWallpaper.Result result) {
-        if (!"bing".equals(ui.backgroundMode) || result == null) return;
+        if (!ui.usesWallpaper || result == null) return;
         boolean picture = result.bitmap != null;
         switch (result.state) {
             case "updated": case "cached": status.setText("每日壁纸已启用 · 自动柔化，保持文字清晰"); break;

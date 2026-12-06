@@ -26,6 +26,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -37,6 +38,7 @@ import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
 /** Shared native colors, typography, geometry, symbols and bounded motion. */
@@ -45,6 +47,11 @@ public final class NativeUi {
     public static final float CONTROL_RADIUS = 16f;
     public final Activity activity;
     public final boolean dark;
+    public final String uiStyle;
+    public final boolean isMaterial;
+    public final boolean dynamicColor;
+    public final boolean monetActive;
+    public final boolean usesWallpaper;
     public final String backgroundMode;
     public boolean liquidGlass;
     public String glassStyle;
@@ -52,26 +59,98 @@ public final class NativeUi {
     private BitmapShader blurredWallpaperShader;
     private Bitmap grainBitmap;
     private BitmapShader grainShader;
-    public final int bg, surface, text, muted, accent, line, soft, warning, danger;
+    public final int bg, surface, navSurface, text, muted, accent, onAccent, line, soft, onSoft, tertiaryContainer, warning, danger;
     public final int liveCyan, gateAmber, okEmerald, errCoral, claudeTint, codexTint, agyTint;
     public final Typeface regular, medium, strong, mono, monoStrong;
 
     public NativeUi(Activity activity) {
         this.activity = activity;
         dark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        uiStyle = NativeAppearancePreferences.uiStyle(activity);
+        isMaterial = "material".equals(uiStyle);
+        dynamicColor = NativeAppearancePreferences.dynamicColor(activity);
+        monetActive = isMaterial && dynamicColor && Build.VERSION.SDK_INT >= 31;
         backgroundMode = NativeAppearancePreferences.mode(activity);
-        liquidGlass = NativeAppearancePreferences.liquidGlass(activity);
+        usesWallpaper = !monetActive && "bing".equals(backgroundMode);
+        liquidGlass = !isMaterial && NativeAppearancePreferences.liquidGlass(activity);
         glassStyle = NativeAppearancePreferences.glassStyle(activity);
-        bg = NativeAppearancePolicy.background(backgroundMode, dark);
-        surface = color(dark ? "#1E2128" : "#FFFFFF");
-        text = color(dark ? "#F2F5F8" : "#171A20");
-        muted = color(dark ? "#9AA4B2" : "bing".equals(backgroundMode) ? "#3E4C5B" : "#68707D");
-        accent = color(dark ? "#A6C4E2" : "bing".equals(backgroundMode) ? "#2F4E68" : "#2D4B6B");
-        boolean glassTokens = liquidGlass && !reducedTransparencyEnabled();
-        line = glassTokens ? (dark ? 0x26FFFFFF : 0x1F0F2D46) : color(dark ? "#2A2F3A" : "#E7E9EF");
-        soft = glassTokens ? (dark ? 0x24FFFFFF : 0x120F2D46) : color(dark ? "#262A34" : "#ECEDF2");
-        warning = color(dark ? "#F2BE68" : "bing".equals(backgroundMode) ? "#8A5812" : "#9A6416");
-        danger = color(dark ? "#F28B8B" : "bing".equals(backgroundMode) ? "#A43636" : "#B43C3C");
+        if (isMaterial) {
+            if (monetActive && Build.VERSION.SDK_INT >= 34) {
+                bg = sysColor(dark ? android.R.color.system_surface_dark : android.R.color.system_surface_container_light,
+                        NativeAppearancePolicy.materialBackground("cloud", dark));
+                surface = sysColor(dark ? android.R.color.system_surface_container_dark : android.R.color.system_surface_container_lowest_light,
+                        NativeAppearancePolicy.materialSurface("cloud", dark));
+                int rawNav = sysColor(dark ? android.R.color.system_surface_container_high_dark : android.R.color.system_surface_container_high_light,
+                        NativeAppearancePolicy.materialNavSurface("cloud", dark));
+                int secCont = sysColor(dark ? android.R.color.system_secondary_container_dark : android.R.color.system_secondary_container_light,
+                        NativeAppearancePolicy.materialSoft("cloud", dark));
+                navSurface = dark ? rawNav : blendColor(rawNav, secCont, 0.36f);
+                text = sysColor(dark ? android.R.color.system_on_surface_dark : android.R.color.system_on_surface_light,
+                        NativeAppearancePolicy.materialText(dark));
+                muted = sysColor(dark ? android.R.color.system_on_surface_variant_dark : android.R.color.system_on_surface_variant_light,
+                        NativeAppearancePolicy.materialMuted(dark));
+                accent = sysColor(dark ? android.R.color.system_primary_dark : android.R.color.system_primary_light,
+                        NativeAppearancePolicy.materialAccent("cloud", dark));
+                onAccent = sysColor(dark ? android.R.color.system_on_primary_dark : android.R.color.system_on_primary_light,
+                        NativeAppearancePolicy.materialOnAccent("cloud", dark));
+                soft = secCont;
+                onSoft = sysColor(dark ? android.R.color.system_on_secondary_container_dark : android.R.color.system_on_secondary_container_light,
+                        NativeAppearancePolicy.materialOnSoft("cloud", dark));
+                tertiaryContainer = sysColor(dark ? android.R.color.system_tertiary_container_dark : android.R.color.system_tertiary_container_light, soft);
+                line = sysColor(dark ? android.R.color.system_outline_variant_dark : android.R.color.system_outline_variant_light,
+                        NativeAppearancePolicy.materialLine("cloud", dark));
+            } else if (monetActive) {
+                int n50 = sysColor(android.R.color.system_neutral1_50, 0xFFF2F4F8);
+                int n800 = sysColor(android.R.color.system_neutral1_800, 0xFF1C2026);
+                int n900 = sysColor(android.R.color.system_neutral1_900, 0xFF101318);
+                int a50 = sysColor(android.R.color.system_accent1_50, 0xFFEFF3F9);
+                bg = dark ? n900 : blendColor(n50, a50, 0.35f);
+                surface = dark ? n800 : 0xFFFFFFFF;
+                soft = sysColor(dark ? android.R.color.system_accent2_700 : android.R.color.system_accent2_100,
+                        NativeAppearancePolicy.materialSoft("cloud", dark));
+                onSoft = sysColor(dark ? android.R.color.system_accent2_100 : android.R.color.system_accent2_900,
+                        NativeAppearancePolicy.materialOnSoft("cloud", dark));
+                navSurface = dark ? blendColor(n800, soft, 0.30f) : blendColor(0xFFFFFFFF, soft, 0.48f);
+                text = sysColor(dark ? android.R.color.system_neutral1_100 : android.R.color.system_neutral1_900,
+                        NativeAppearancePolicy.materialText(dark));
+                muted = sysColor(dark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700,
+                        NativeAppearancePolicy.materialMuted(dark));
+                accent = sysColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600,
+                        NativeAppearancePolicy.materialAccent("cloud", dark));
+                onAccent = sysColor(dark ? android.R.color.system_accent1_800 : android.R.color.system_accent1_0,
+                        NativeAppearancePolicy.materialOnAccent("cloud", dark));
+                tertiaryContainer = sysColor(dark ? android.R.color.system_accent3_700 : android.R.color.system_accent3_100, soft);
+                line = sysColor(dark ? android.R.color.system_neutral2_700 : android.R.color.system_neutral2_200,
+                        NativeAppearancePolicy.materialLine("cloud", dark));
+            } else {
+                bg = NativeAppearancePolicy.materialBackground(backgroundMode, dark);
+                surface = NativeAppearancePolicy.materialSurface(backgroundMode, dark);
+                navSurface = NativeAppearancePolicy.materialNavSurface(backgroundMode, dark);
+                text = NativeAppearancePolicy.materialText(dark);
+                muted = NativeAppearancePolicy.materialMuted(dark);
+                accent = NativeAppearancePolicy.materialAccent(backgroundMode, dark);
+                onAccent = NativeAppearancePolicy.materialOnAccent(backgroundMode, dark);
+                soft = NativeAppearancePolicy.materialSoft(backgroundMode, dark);
+                onSoft = NativeAppearancePolicy.materialOnSoft(backgroundMode, dark);
+                tertiaryContainer = blendColor(soft, accent, 0.18f);
+                line = NativeAppearancePolicy.materialLine(backgroundMode, dark);
+            }
+        } else {
+            bg = NativeAppearancePolicy.background(backgroundMode, dark);
+            surface = color(dark ? "#1E2128" : "#FFFFFF");
+            navSurface = surface;
+            text = color(dark ? "#F2F5F8" : "#171A20");
+            muted = color(dark ? "#9AA4B2" : usesWallpaper ? "#3E4C5B" : "#68707D");
+            accent = color(dark ? "#A6C4E2" : usesWallpaper ? "#2F4E68" : "#2D4B6B");
+            onAccent = dark ? bg : Color.WHITE;
+            boolean glassTokens = liquidGlass && !reducedTransparencyEnabled();
+            line = glassTokens ? (dark ? 0x26FFFFFF : 0x1F0F2D46) : color(dark ? "#2A2F3A" : "#E7E9EF");
+            soft = glassTokens ? (dark ? 0x24FFFFFF : 0x120F2D46) : color(dark ? "#262A34" : "#ECEDF2");
+            onSoft = accent;
+            tertiaryContainer = soft;
+        }
+        warning = color(dark ? "#F2BE68" : usesWallpaper ? "#8A5812" : "#9A6416");
+        danger = color(dark ? "#F28B8B" : usesWallpaper ? "#A43636" : "#B43C3C");
         liveCyan = color(dark ? "#4CC9F0" : "#0284C7");
         gateAmber = color(dark ? "#F59E0B" : "#B45309");
         okEmerald = color(dark ? "#34D399" : "#059669");
@@ -94,6 +173,10 @@ public final class NativeUi {
     public int dp(float value) { return Math.round(value * activity.getResources().getDisplayMetrics().density); }
     public float sp(float value) { return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, activity.getResources().getDisplayMetrics()); }
     private static int color(String value) { return Color.parseColor(value); }
+    private int sysColor(int resId, int fallback) {
+        try { return activity.getColor(resId) | 0xFF000000; }
+        catch (RuntimeException unavailable) { return fallback; }
+    }
     public LinearLayout column() { LinearLayout result = new LinearLayout(activity); result.setOrientation(LinearLayout.VERTICAL); return result; }
     public LinearLayout row() { LinearLayout result = new LinearLayout(activity); result.setOrientation(LinearLayout.HORIZONTAL); result.setGravity(Gravity.CENTER_VERTICAL); return result; }
     public TextView text(String value, float size, boolean bold) {
@@ -118,8 +201,9 @@ public final class NativeUi {
     }
     public FrameLayout tintedBadge(String iconName, int accentColor, int boxDp, int glyphDp) {
         FrameLayout badge = new FrameLayout(activity);
-        int fill = withAlpha(accentColor, dark ? 42 : 24);
-        badge.setBackground(rounded(fill, Math.max(10f, boxDp * 0.31f)));
+        int fill = withAlpha(accentColor, isMaterial ? (dark ? 56 : 34) : (dark ? 42 : 24));
+        float badgeRadius = isMaterial ? (boxDp * 0.5f) : Math.max(10f, boxDp * 0.31f);
+        badge.setBackground(rounded(fill, badgeRadius));
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         Icon glyph = new Icon(iconName, accentColor);
         glyph.glyphSize = glyphDp;
@@ -190,7 +274,7 @@ public final class NativeUi {
     public TextView heading(String value, float size) {
         TextView result = text(value, size, true);
         applyControlSpacing(result);
-        if ("bing".equals(backgroundMode)) {
+        if (usesWallpaper) {
             result.setShadowLayer(dp(5), 0, dp(1), dark ? 0x80000000 : 0x55FFFFFF);
         }
         if (android.os.Build.VERSION.SDK_INT >= 28) result.setAccessibilityHeading(true);
@@ -278,7 +362,7 @@ public final class NativeUi {
     /** A quiet light field behind navigation, fading into the solid reading surface. */
     public Drawable headerLight() {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{bg, "bing".equals(backgroundMode) ? (0xe6000000 | (bg & 0x00ffffff)) : bg});
+                new int[]{bg, usesWallpaper ? (0xe6000000 | (bg & 0x00ffffff)) : bg});
     }
     /** Seamless frosted-glass or feathered-canvas top/bottom bar material with zero boxy slab. */
     public Drawable compactHeaderMaterial() {
@@ -318,12 +402,35 @@ public final class NativeUi {
         TextView result = text(label, 15, true); result.setTypeface(medium); result.setGravity(Gravity.CENTER);
         applyControlSpacing(result);
         result.setPadding(dp(16), dp(12), dp(16), dp(12)); result.setMinHeight(dp(48));
-        result.setTextColor(primary ? (dark ? bg : Color.WHITE) : accent);
-        result.setBackground(ripple(primary ? accent : soft, CONTROL_RADIUS));
+        float btnRadius = isMaterial ? 28f : CONTROL_RADIUS;
+        if (isMaterial) {
+            result.setTextColor(primary ? onAccent : onSoft);
+            int rippleTint = withAlpha(primary ? onAccent : onSoft, 30);
+            result.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(rippleTint),
+                    rounded(primary ? accent : soft, btnRadius),
+                    rounded(Color.WHITE, btnRadius)));
+        } else {
+            result.setTextColor(primary ? (dark ? bg : Color.WHITE) : accent);
+            result.setBackground(ripple(primary ? accent : soft, btnRadius));
+        }
         result.setFocusable(true); result.setClickable(true); result.setOnClickListener(v -> { if (action != null) action.run(); });
         pressFeedback(result, .98f);
         result.setAccessibilityDelegate(buttonAccessibility());
         return result;
+    }
+    public void styleSwitch(Switch sw) {
+        if (sw == null) return;
+        int checkedThumb = isMaterial ? (dark ? onAccent : Color.WHITE) : accent;
+        int uncheckedThumb = muted;
+        int checkedTrack = isMaterial ? accent : withAlpha(accent, dark ? 90 : 65);
+        int uncheckedTrack = isMaterial ? withAlpha(line, dark ? 170 : 150) : line;
+        sw.setThumbTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{checkedThumb, uncheckedThumb}));
+        sw.setTrackTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{checkedTrack, uncheckedTrack}));
     }
     /** A secondary action keeps its touch target without competing with page content. */
     public TextView quietButton(String label, Runnable action) {
@@ -353,8 +460,14 @@ public final class NativeUi {
     /** Selection changes the same inset circular pill rather than a full-bleed bar. */
     public void setHeaderIconSelected(View action, boolean selected) {
         action.setSelected(selected);
+        if (isMaterial) {
+            if (action instanceof Icon) ((Icon) action).setInk(selected ? onAccent : onSoft);
+            int material = selected ? accent : (usesWallpaper ? (dark ? 0x38FFFFFF : 0x86FFFFFF) : soft);
+            action.setBackground(new InsetDrawable(ripple(material, 20), dp(4), dp(6), dp(4), dp(6)));
+            return;
+        }
         if (action instanceof Icon) ((Icon) action).setInk(selected ? accent : text);
-        int idlePill = ("bing".equals(backgroundMode) || liquidGlass)
+        int idlePill = (usesWallpaper || liquidGlass)
                 ? (dark ? 0x28FFFFFF : 0x76FFFFFF)
                 : withAlpha(soft, dark ? 155 : 195);
         int material = selected ? withAlpha(accent, dark ? 68 : 42) : idlePill;
@@ -680,7 +793,7 @@ public final class NativeUi {
         }
 
         private void updateGlassShaders() {
-            boolean hasWp = "bing".equals(backgroundMode) && blurredWallpaper != null && !blurredWallpaper.isRecycled();
+            boolean hasWp = usesWallpaper && blurredWallpaper != null && !blurredWallpaper.isRecycled();
             String key = glassStyle + "|" + (dark ? "1" : "0") + "|" + (hasWp ? "1" : "0") + "|" + Math.round(fillRect.width()) + "x" + Math.round(fillRect.height());
             if (key.equals(cachedGlassKey)) return;
             cachedGlassKey = key;
@@ -736,16 +849,41 @@ public final class NativeUi {
 
         @Override public void draw(Canvas canvas) {
             if (fillRect.isEmpty()) return;
+            if (isMaterial) {
+                strokePaint.setShader(null);
+                if (usesWallpaper && fillColor == surface) {
+                    fillPaint.setColor(withAlpha(surface, dark ? 236 : 242));
+                    canvas.drawRoundRect(fillRect, radius, radius, fillPaint);
+                    strokePaint.setColor(withAlpha(line, dark ? 140 : 130));
+                    float r = Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f);
+                    canvas.drawRoundRect(strokeRect, r, r, strokePaint);
+                    return;
+                }
+                int baseFill = (activeGlow && railColor != 0)
+                        ? blendColor(fillColor, railColor, dark ? 0.14f : 0.08f)
+                        : fillColor;
+                fillPaint.setColor(baseFill);
+                canvas.drawRoundRect(fillRect, radius, radius, fillPaint);
+                int borderColor = railColor != 0
+                        ? withAlpha(railColor, activeGlow ? (dark ? 125 : 95) : (dark ? 90 : 65))
+                        : (fillColor == surface ? withAlpha(line, dark ? 105 : 75) : 0);
+                if (borderColor != 0) {
+                    strokePaint.setColor(borderColor);
+                    float r = Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f);
+                    canvas.drawRoundRect(strokeRect, r, r, strokePaint);
+                }
+                return;
+            }
             boolean glass = liquidGlass && !reducedTransparencyEnabled();
             if (!glass) {
                 strokePaint.setShader(null);
-                if ("bing".equals(backgroundMode) && fillColor == surface) {
+                if (usesWallpaper && fillColor == surface) {
                     fillPaint.setColor(dark ? 0xE61B1F27 : 0xEBFFFFFF);
                 } else {
                     fillPaint.setColor(fillColor);
                 }
                 canvas.drawRoundRect(fillRect, radius, radius, fillPaint);
-                if ("bing".equals(backgroundMode)) {
+                if (usesWallpaper) {
                     strokePaint.setColor(dark ? 0x38FFFFFF : 0x66FFFFFF);
                     canvas.drawRoundRect(strokeRect, Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f),
                             Math.max(0f, radius - strokePaint.getStrokeWidth() * 0.5f), strokePaint);
@@ -773,7 +911,7 @@ public final class NativeUi {
             // 2. Real spatially-aligned frosted wallpaper refraction (CLAMP-protected against offscreen RenderNode recording)
             Bitmap blurred = blurredWallpaper;
             BitmapShader wpShader = blurredWallpaperShader;
-            if ("bing".equals(backgroundMode) && blurred != null && wpShader != null && !blurred.isRecycled()) {
+            if (usesWallpaper && blurred != null && wpShader != null && !blurred.isRecycled()) {
                 View host = findHostView();
                 View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
                 int dw = decor != null && decor.getWidth() > 0 ? decor.getWidth() : activity.getResources().getDisplayMetrics().widthPixels;
@@ -894,7 +1032,7 @@ public final class NativeUi {
                 return;
             }
 
-            boolean overWp = "bing".equals(backgroundMode);
+            boolean overWp = usesWallpaper;
             ensureWashShader(overWp);
             washPaint.setAlpha(barAlpha);
             canvas.drawRect(boundsRect, washPaint);

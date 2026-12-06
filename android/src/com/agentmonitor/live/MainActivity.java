@@ -224,7 +224,7 @@ public final class MainActivity extends Activity {
             claudeTaskTab = saved.getString("claude_task_tab", "stream");
         }
         root = ui.column();
-        if ("bing".equals(ui.backgroundMode) && cachedBingResult != null && cachedBingResult.bitmap != null && !cachedBingResult.bitmap.isRecycled()) {
+        if (ui.usesWallpaper && cachedBingResult != null && cachedBingResult.bitmap != null && !cachedBingResult.bitmap.isRecycled()) {
             wallpaperResult = cachedBingResult;
             ui.setWallpaperBitmap(cachedBingResult.bitmap);
             root.setBackground(new NativeAppBackground(ui.bg, ui.dark, cachedBingResult.bitmap));
@@ -1817,8 +1817,8 @@ public final class MainActivity extends Activity {
             if (!android.text.TextUtils.equals(pill.getText(), labels[i])) pill.setText(labels[i]);
             pill.setSelected(active);
             pill.setTypeface(active ? ui.medium : ui.regular);
-            pill.setTextColor(active ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
-            pill.setBackground(ui.ripple(active ? ui.text : Color.TRANSPARENT, 15));
+            pill.setTextColor(active ? (ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE)) : ui.muted);
+            pill.setBackground(ui.ripple(active ? (ui.isMaterial ? ui.accent : ui.text) : Color.TRANSPARENT, ui.isMaterial ? 20 : 15));
         }
     }
     private void syncClaudeTaskTabVisibility() {
@@ -2569,7 +2569,7 @@ public final class MainActivity extends Activity {
                 modernMenuRowWithValueView("cloud", ui.text, "结果同步", "", accountSyncValue, () -> navigate("sync", "")),
                 modernMenuRowWithValueView("shield", ui.text, "登录设备", "", accountSessionsValue, () -> navigate("sessions", ""))));
 
-        String appearanceSummary = NativeAppearancePolicy.shortLabel(ui.backgroundMode);
+        String appearanceSummary = NativeAppearancePolicy.summaryLabel(ui.uiStyle, ui.monetActive, ui.backgroundMode);
         String liveSummary = !TrackingService.trackedId.isEmpty() ? "追踪中" : "";
         addAccountSection(column, "应用设置", menuGroup(
                 modernMenuRow("palette", ui.text, "外观与显示", "", appearanceSummary, () -> navigate("settings-appearance", "")),
@@ -2606,7 +2606,7 @@ public final class MainActivity extends Activity {
         column.addView(group, wrap());
     }
     private void styleWallpaperCaption(TextView view) {
-        if ("bing".equals(ui.backgroundMode)) {
+        if (ui.usesWallpaper) {
             view.setTextColor(ui.dark ? 0xFFE6ECF4 : 0xFF1F2833);
             view.setShadowLayer(ui.dp(5), 0, ui.dp(1), ui.dark ? 0xCC000000 : 0xB0FFFFFF);
         } else {
@@ -2732,17 +2732,179 @@ public final class MainActivity extends Activity {
         nativeUsage.restoreState(usagePageState); nativeUsage.update(usageSummary, usageBusy, usageFailed); column.addView(nativeUsage.view, wrap());
     }
     private void buildAppearanceSettings(LinearLayout column) {
-        settingsSection(column, "背景");
-        appearancePage = new NativeAppearancePage(ui, mode -> {
-            if (!visible || !(page.equals("settings-appearance") || page.equals("settings-background")) || isFinishing() || isDestroyed()) return;
-            NativeAppearancePreferences.setMode(this, mode);
-            savePosition(); recreate();
-        });
-        column.addView(appearancePage.view, wrap());
-        if (wallpaperResult != null) appearancePage.show(wallpaperResult);
+        settingsSection(column, "界面风格");
+        column.addView(buildUiStyleCard(), wrap());
         column.addView(ui.space(20));
-        settingsSection(column, "卡片材质");
-        column.addView(buildLiquidGlassControlCard(), wrap());
+        if (ui.isMaterial) {
+            settingsSection(column, "主题色彩");
+            if (Build.VERSION.SDK_INT >= 31) {
+                column.addView(buildMaterialColorCard(), wrap());
+                if (!ui.monetActive) column.addView(ui.space(14));
+            }
+            if (!ui.monetActive) {
+                appearancePage = new NativeAppearancePage(ui, mode -> {
+                    if (!visible || !(page.equals("settings-appearance") || page.equals("settings-background")) || isFinishing() || isDestroyed()) return;
+                    NativeAppearancePreferences.setMode(this, mode);
+                    savePosition(); recreate();
+                });
+                column.addView(appearancePage.view, wrap());
+                if (wallpaperResult != null) appearancePage.show(wallpaperResult);
+            }
+        } else {
+            appearancePage = new NativeAppearancePage(ui, mode -> {
+                if (!visible || !(page.equals("settings-appearance") || page.equals("settings-background")) || isFinishing() || isDestroyed()) return;
+                NativeAppearancePreferences.setMode(this, mode);
+                savePosition(); recreate();
+            });
+            settingsSection(column, "背景");
+            column.addView(appearancePage.view, wrap());
+            if (wallpaperResult != null) appearancePage.show(wallpaperResult);
+            column.addView(ui.space(20));
+            settingsSection(column, "卡片材质");
+            column.addView(buildLiquidGlassControlCard(), wrap());
+        }
+    }
+    private View buildUiStyleCard() {
+        LinearLayout card = ui.column();
+        card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        card.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+        LinearLayout row = ui.row();
+        row.setGravity(Gravity.TOP);
+        String[] styles = NativeAppearancePolicy.uiStyles();
+        for (int i = 0; i < styles.length; i++) {
+            final String styleKey = styles[i];
+            final boolean selected = styleKey.equals(ui.uiStyle);
+            LinearLayout tile = ui.column();
+            tile.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+            android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+            shape.setCornerRadius(ui.dp(18));
+            if (selected) {
+                int activeFill = ui.isMaterial ? ui.soft : NativeUi.withAlpha(ui.accent, ui.dark ? 42 : 20);
+                shape.setColor(activeFill);
+                shape.setStroke(Math.max(2, ui.dp(1.5f)), ui.accent);
+            } else {
+                shape.setColor(NativeUi.withAlpha(ui.soft, ui.dark ? 90 : 120));
+            }
+            tile.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(NativeUi.withAlpha(ui.accent, 32)),
+                    shape,
+                    ui.rounded(Color.WHITE, 18)));
+            LinearLayout top = ui.row();
+            TextView title = ui.text(NativeAppearancePolicy.uiStyleLabel(styleKey), 14.5f, selected);
+            title.setTypeface(selected ? ui.strong : ui.medium);
+            title.setTextColor(selected && ui.isMaterial ? ui.onSoft : ui.text);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            ui.applyControlSpacing(title);
+            top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            if (selected) {
+                NativeUi.Icon check = (NativeUi.Icon) ui.icon("check", 16);
+                check.setInk(ui.accent);
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16));
+                cLp.setMarginStart(ui.dp(6));
+                top.addView(check, cLp);
+            }
+            tile.addView(top, wrap());
+            TextView sub = ui.text(NativeAppearancePolicy.uiStyleSubtitle(styleKey), 12f, false);
+            sub.setTextColor(selected && ui.isMaterial ? NativeUi.withAlpha(ui.onSoft, 200) : ui.muted);
+            sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            ui.applyControlSpacing(sub);
+            LinearLayout.LayoutParams subLp = wrap();
+            subLp.topMargin = ui.dp(4);
+            tile.addView(sub, subLp);
+            for (View child : new View[]{title, sub}) child.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tile.setSelected(selected);
+            tile.setFocusable(true);
+            tile.setClickable(true);
+            tile.setContentDescription(NativeAppearancePolicy.uiStyleLabel(styleKey) + "，"
+                    + NativeAppearancePolicy.uiStyleSubtitle(styleKey) + (selected ? "，已选择" : ""));
+            tile.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            tile.setOnClickListener(v -> {
+                ui.tickHaptic(v);
+                if (selected || !visible || isFinishing() || isDestroyed()) return;
+                NativeAppearancePreferences.setUiStyle(this, styleKey);
+                savePosition(); recreate();
+            });
+            ui.pressFeedback(tile, .98f);
+            LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) tileLp.setMarginStart(ui.dp(10));
+            row.addView(tile, tileLp);
+        }
+        card.addView(row, wrap());
+        return card;
+    }
+    private View buildMaterialColorCard() {
+        LinearLayout card = ui.column();
+        card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        card.setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(14));
+
+        LinearLayout toggleRow = ui.row();
+        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout words = ui.column();
+        TextView heading = ui.text("动态壁纸取色", 16f, true);
+        ui.applyControlSpacing(heading);
+        words.addView(heading, wrap());
+        TextView sub = ui.text("跟随系统壁纸自动生成 Material You 配色", 12.5f, false);
+        sub.setTextColor(ui.muted);
+        ui.applyControlSpacing(sub);
+        LinearLayout.LayoutParams subLp = wrap();
+        subLp.topMargin = ui.dp(3);
+        words.addView(sub, subLp);
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, -2, 1);
+        wLp.setMarginEnd(ui.dp(12));
+        toggleRow.addView(words, wLp);
+
+        Switch monetSwitch = new Switch(this);
+        monetSwitch.setShowText(false);
+        monetSwitch.setMinHeight(ui.dp(48));
+        monetSwitch.setContentDescription("动态壁纸取色");
+        monetSwitch.setChecked(ui.dynamicColor);
+        ui.styleSwitch(monetSwitch);
+        monetSwitch.setOnCheckedChangeListener((button, checked) -> {
+            ui.tickHaptic(button);
+            NativeAppearancePreferences.setDynamicColor(this, checked);
+            savePosition();
+            recreate();
+        });
+        toggleRow.addView(monetSwitch, new LinearLayout.LayoutParams(-2, -2));
+        card.addView(toggleRow, wrap());
+
+        if (ui.monetActive) {
+            LinearLayout paletteRow = ui.row();
+            LinearLayout.LayoutParams prLp = wrap();
+            prLp.topMargin = ui.dp(12);
+            int[] tones = {ui.accent, ui.soft, ui.tertiaryContainer, ui.navSurface};
+            String[] names = {"主色", "容器", "点缀", "导航"};
+            for (int i = 0; i < tones.length; i++) {
+                LinearLayout chip = ui.row();
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                bg.setCornerRadius(ui.dp(12));
+                bg.setColor(NativeUi.withAlpha(ui.soft, ui.dark ? 110 : 140));
+                chip.setBackground(bg);
+                View dot = new View(this);
+                android.graphics.drawable.GradientDrawable dotShape = new android.graphics.drawable.GradientDrawable();
+                dotShape.setCornerRadius(ui.dp(6));
+                dotShape.setColor(tones[i]);
+                dotShape.setStroke(Math.max(1, ui.dp(0.8f)), ui.line);
+                dot.setBackground(dotShape);
+                chip.addView(dot, new LinearLayout.LayoutParams(ui.dp(12), ui.dp(12)));
+                TextView tag = ui.text(names[i], 11.5f, false);
+                tag.setTextColor(ui.muted);
+                ui.applyControlSpacing(tag);
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(-2, -2);
+                tLp.setMarginStart(ui.dp(6));
+                chip.addView(tag, tLp);
+                chip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, -2, 1);
+                if (i > 0) cLp.setMarginStart(ui.dp(8));
+                paletteRow.addView(chip, cLp);
+            }
+            card.addView(paletteRow, prLp);
+        }
+        return card;
     }
     private void buildSettings() {
         LinearLayout column = content();
@@ -2805,7 +2967,7 @@ public final class MainActivity extends Activity {
             default:
                 settingsSection(column, "应用设置");
                 column.addView(menuGroup(
-                        modernMenuRow("palette", ui.text, "外观与显示", "", NativeAppearancePolicy.shortLabel(ui.backgroundMode), () -> navigate("settings-appearance", "")),
+                        modernMenuRow("palette", ui.text, "外观与显示", "", NativeAppearancePolicy.summaryLabel(ui.uiStyle, ui.monetActive, ui.backgroundMode), () -> navigate("settings-appearance", "")),
                         modernMenuRow("bell", ui.text, "实况通知", "", "", () -> navigate("settings-live", "")),
                         modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
                         modernMenuRow("link", ui.text, "服务与关于", "", installedVersionLabel(), () -> navigate("settings-support", ""))), wrap());
@@ -2860,8 +3022,8 @@ public final class MainActivity extends Activity {
                 TextView btn = styleButtons[i];
                 btn.setSelected(active);
                 btn.setTypeface(active ? ui.medium : ui.regular);
-                btn.setTextColor(active ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
-                btn.setBackground(ui.ripple(active ? ui.text : Color.TRANSPARENT, 10));
+                btn.setTextColor(active ? (ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE)) : ui.muted);
+                btn.setBackground(ui.ripple(active ? (ui.isMaterial ? ui.accent : ui.text) : Color.TRANSPARENT, ui.isMaterial ? 20 : 10));
             }
         };
         for (int i = 0; i < styles.length; i++) {
@@ -2917,10 +3079,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = wrap(); params.topMargin = ui.dp(14); params.leftMargin = ui.dp(4); params.rightMargin = ui.dp(4); column.addView(note, params);
     }
     private void refreshWallpaper() {
-        if (!"bing".equals(ui.backgroundMode) || !visible || isFinishing() || isDestroyed()) return;
+        if (!ui.usesWallpaper || !visible || isFinishing() || isDestroyed()) return;
         if (bingWallpaper == null) bingWallpaper = new NativeBingWallpaper(getApplicationContext());
         bingWallpaper.load(result -> {
-            if (!visible || isFinishing() || isDestroyed() || !"bing".equals(ui.backgroundMode)) return;
+            if (!visible || isFinishing() || isDestroyed() || !ui.usesWallpaper) return;
             cachedBingResult = result;
             wallpaperResult = result;
             ui.setWallpaperBitmap(result.bitmap);
@@ -3081,8 +3243,8 @@ public final class MainActivity extends Activity {
                 TextView btn = depthBtns[i];
                 btn.setSelected(active);
                 btn.setTypeface(active ? ui.medium : ui.regular);
-                btn.setTextColor(active ? (ui.dark ? ui.bg : Color.WHITE) : ui.muted);
-                btn.setBackground(ui.ripple(active ? ui.text : Color.TRANSPARENT, 10));
+                btn.setTextColor(active ? (ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE)) : ui.muted);
+                btn.setBackground(ui.ripple(active ? (ui.isMaterial ? ui.accent : ui.text) : Color.TRANSPARENT, ui.isMaterial ? 20 : 10));
             }
             depthHint.setText("full".equals(cur)
                     ? "默认同步更长命令输出（320 行）与代码查阅预览片段，适合在手机深度排查日志与源码"

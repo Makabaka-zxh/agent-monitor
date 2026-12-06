@@ -55,6 +55,35 @@ public final class NativeAppearancePolicyTest {
             check(style.equals(NativeAppearancePolicy.glassStyle(style)), "known glass style round-trips");
             check(!NativeAppearancePolicy.glassStyleLabel(style).isEmpty(), "glass style has label");
         }
+        check("ios".equals(NativeAppearancePolicy.uiStyle(null)), "null ui style defaults to ios");
+        check("ios".equals(NativeAppearancePolicy.uiStyle("unknown")), "invalid ui style defaults to ios");
+        for (String style : NativeAppearancePolicy.uiStyles()) {
+            check(style.equals(NativeAppearancePolicy.uiStyle(style)), "known ui style round-trips");
+            check(!NativeAppearancePolicy.uiStyleLabel(style).isEmpty(), "ui style has label");
+            check(!NativeAppearancePolicy.uiStyleSubtitle(style).isEmpty(), "ui style has subtitle");
+        }
+        check("Material 动态".equals(NativeAppearancePolicy.summaryLabel("material", true, "cloud")), "material dynamic summary label");
+        check("Material".equals(NativeAppearancePolicy.summaryLabel("material", false, "sand")), "material static summary label");
+        check("暖砂".equals(NativeAppearancePolicy.summaryLabel("ios", true, "sand")), "ios summary uses background short label");
+        for (String mode : NativeAppearancePolicy.modes()) {
+            for (boolean dark : new boolean[]{false, true}) {
+                int mBg = NativeAppearancePolicy.materialBackground(mode, dark);
+                int mSurf = NativeAppearancePolicy.materialSurface(mode, dark);
+                int mNav = NativeAppearancePolicy.materialNavSurface(mode, dark);
+                int mText = NativeAppearancePolicy.materialText(dark);
+                int mMuted = NativeAppearancePolicy.materialMuted(dark);
+                int mAcc = NativeAppearancePolicy.materialAccent(mode, dark);
+                int mOnAcc = NativeAppearancePolicy.materialOnAccent(mode, dark);
+                int mSoft = NativeAppearancePolicy.materialSoft(mode, dark);
+                int mOnSoft = NativeAppearancePolicy.materialOnSoft(mode, dark);
+                check((mBg >>> 24) == 255 && (mSurf >>> 24) == 255 && (mNav >>> 24) == 255, "material surfaces are opaque");
+                check(NativeSystemBarPolicy.darkIcons(mBg) != dark, "material system bar icon parity");
+                check(contrast(mBg, mText) >= 7.0 && contrast(mSurf, mText) >= 7.0, "material primary text AAA contrast");
+                check(contrast(mBg, mMuted) >= 4.5 && contrast(mSurf, mMuted) >= 4.5, "material secondary text AA contrast");
+                check(contrast(mAcc, mOnAcc) >= 4.5, "material primary button contrast");
+                check(contrast(mSoft, mOnSoft) >= 4.5, "material tonal container contrast");
+            }
+        }
         System.out.println("NativeAppearancePolicyTest: " + checks + " checks passed");
     }
 }

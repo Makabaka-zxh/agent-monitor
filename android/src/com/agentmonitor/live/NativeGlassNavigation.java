@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.function.Consumer;
 
 /**
@@ -44,7 +45,10 @@ public final class NativeGlassNavigation extends FrameLayout {
     private final NativeUi ui;
     private final View backdrop;
     private final View backgroundHost;
+    private final LinearLayout choices;
+    private final View[] slots = new View[3];
     private final NativeUi.Icon[] items = new NativeUi.Icon[3];
+    private final TextView[] labels = new TextView[3];
     private final Paint materialPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bar = new RectF();
@@ -64,7 +68,7 @@ public final class NativeGlassNavigation extends FrameLayout {
             if (!ui.motionEnabled() && selectionAnimator != null) {
                 selectionAnimator.cancel(); selectionAnimator = null; visualIndex = selectedIndex;
             }
-            for (NativeUi.Icon item : items) ui.pressFeedback(item, .94f);
+            for (View slot : slots) if (slot != null) ui.pressFeedback(slot, .94f);
             refreshBackdrop(); invalidate();
         }
     };
@@ -86,33 +90,67 @@ public final class NativeGlassNavigation extends FrameLayout {
         setWillNotDraw(false); setClipChildren(false); setClipToPadding(false);
         setMinimumWidth(ui.dp(168)); setMinimumHeight(ui.dp(72));
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout choices = ui.row(); choices.setGravity(Gravity.CENTER);
-        choices.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+        choices = ui.row(); choices.setGravity(Gravity.CENTER);
+        choices.setPadding(ui.dp(ui.isMaterial ? 10 : 12), ui.dp(ui.isMaterial ? 4 : 8), ui.dp(ui.isMaterial ? 10 : 12), ui.dp(ui.isMaterial ? 4 : 8));
         addView(choices, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         for (int index = 0; index < KEYS.length; index++) {
             final int position = index;
-            NativeUi.Icon item = (NativeUi.Icon) ui.icon(KEYS[index], 24);
-            item.setMinimumWidth(ui.dp(48)); item.setMinimumHeight(ui.dp(48));
-            item.setFocusable(true); item.setClickable(true);
-            item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            item.setContentDescription(LABELS[index]); item.setTooltipText(LABELS[index]);
-            item.setBackground(ui.ripple(Color.TRANSPARENT, 24));
-            item.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            View.AccessibilityDelegate delegate = new View.AccessibilityDelegate() {
                 @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
                     info.setClassName("android.widget.Button"); info.setSelected(host.isSelected());
                     info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(0, 1, position, 1, false, host.isSelected()));
                 }
-            });
-            item.setOnClickListener(view -> {
+            };
+            View.OnClickListener click = view -> {
                 ui.tickHaptic(view);
                 // The highlighted tab can still return from a detail/settings page to its root.
                 if (selectedIndex != position) setSelected(KEYS[position], true);
                 if (navigate != null) navigate.accept(KEYS[position]);
-            });
-            ui.pressFeedback(item, .94f);
-            choices.addView(item, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
-            items[index] = item;
+            };
+            if (ui.isMaterial) {
+                LinearLayout slot = ui.column();
+                slot.setGravity(Gravity.CENTER);
+                slot.setMinimumWidth(ui.dp(48)); slot.setMinimumHeight(ui.dp(48));
+                slot.setFocusable(true); slot.setClickable(true);
+                slot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                slot.setContentDescription(LABELS[index]); slot.setTooltipText(LABELS[index]);
+                slot.setBackground(ui.ripple(Color.TRANSPARENT, 26));
+                slot.setAccessibilityDelegate(delegate);
+                slot.setOnClickListener(click);
+                ui.pressFeedback(slot, .95f);
+
+                NativeUi.Icon item = (NativeUi.Icon) ui.icon(KEYS[index], 21);
+                item.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(56), ui.dp(28)));
+                slot.addView(item);
+
+                TextView label = ui.text(LABELS[index], 11.5f, false);
+                ui.applyControlSpacing(label);
+                label.setSingleLine(true);
+                label.setGravity(Gravity.CENTER);
+                label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+                labelLp.topMargin = ui.dp(2);
+                slot.addView(label, labelLp);
+
+                choices.addView(slot, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+                slots[index] = slot;
+                items[index] = item;
+                labels[index] = label;
+            } else {
+                NativeUi.Icon item = (NativeUi.Icon) ui.icon(KEYS[index], 24);
+                item.setMinimumWidth(ui.dp(48)); item.setMinimumHeight(ui.dp(48));
+                item.setFocusable(true); item.setClickable(true);
+                item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                item.setContentDescription(LABELS[index]); item.setTooltipText(LABELS[index]);
+                item.setBackground(ui.ripple(Color.TRANSPARENT, 24));
+                item.setAccessibilityDelegate(delegate);
+                item.setOnClickListener(click);
+                ui.pressFeedback(item, .94f);
+                choices.addView(item, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+                slots[index] = item;
+                items[index] = item;
+            }
         }
         readAccessibilityPreferences(); setSelected(selected, false);
     }
@@ -120,17 +158,14 @@ public final class NativeGlassNavigation extends FrameLayout {
     public void setSelected(String selected, boolean animate) {
         int next = indexOf(selected);
         selectedIndex = next;
-        for (int index = 0; index < items.length; index++) {
-            boolean active = index == next;
-            items[index].setSelected(active);
-            items[index].setInk(active || highContrast ? ui.text : ui.muted);
-            if (Build.VERSION.SDK_INT >= 30) items[index].setStateDescription(active ? "已选中" : null);
-        }
+        applySlotAppearance();
         if (selectionAnimator != null) { selectionAnimator.cancel(); selectionAnimator = null; }
         if (animate && ui.motionEnabled() && isAttachedToWindow() && Math.abs(visualIndex - next) > .001f) {
             selectionAnimator = ValueAnimator.ofFloat(visualIndex, next);
-            selectionAnimator.setDuration(320);
-            selectionAnimator.setInterpolator(new PathInterpolator(.2f, .85f, .2f, 1f));
+            selectionAnimator.setDuration(ui.isMaterial ? 290 : 320);
+            selectionAnimator.setInterpolator(ui.isMaterial
+                    ? new PathInterpolator(.2f, .9f, .2f, 1f)
+                    : new PathInterpolator(.2f, .85f, .2f, 1f));
             selectionAnimator.addUpdateListener(animation -> {
                 visualIndex = (float) animation.getAnimatedValue(); invalidate();
             });
@@ -141,15 +176,33 @@ public final class NativeGlassNavigation extends FrameLayout {
 
     /** VSync-coalesced, event-driven refresh: zero 120ms stutter during scroll, zero idle animation loop. */
     public void refreshBackdrop() {
-        if (ui == null || !isAttachedToWindow() || !isShown() || !hasWindowFocus() || captureQueued) return;
+        if (ui == null || ui.isMaterial || !isAttachedToWindow() || !isShown() || !hasWindowFocus() || captureQueued) return;
         captureQueued = true;
         postOnAnimation(capture);
     }
 
     private void readAccessibilityPreferences() {
         highContrast = ui.highContrastEnabled(); reduceTransparency = ui.reducedTransparencyEnabled();
-        for (int i = 0; i < items.length; i++) if (items[i] != null)
-            items[i].setInk(i == selectedIndex || highContrast ? ui.text : ui.muted);
+        applySlotAppearance();
+    }
+
+    private void applySlotAppearance() {
+        for (int i = 0; i < items.length; i++) {
+            boolean active = i == selectedIndex;
+            if (slots[i] != null) {
+                slots[i].setSelected(active);
+                if (Build.VERSION.SDK_INT >= 30) slots[i].setStateDescription(active ? "已选中" : null);
+            }
+            if (items[i] != null) {
+                items[i].setInk(ui.isMaterial
+                        ? (active ? (highContrast ? ui.text : ui.onSoft) : (highContrast ? ui.text : ui.muted))
+                        : (active || highContrast ? ui.text : ui.muted));
+            }
+            if (labels[i] != null) {
+                labels[i].setTextColor(active || highContrast ? ui.text : ui.muted);
+                labels[i].setTypeface(active ? ui.strong : ui.medium);
+            }
+        }
     }
 
     @Override protected void onAttachedToWindow() {
@@ -220,6 +273,11 @@ public final class NativeGlassNavigation extends FrameLayout {
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if (ui.isMaterial) {
+            bar.set(ui.dp(6), ui.dp(4), Math.max(ui.dp(6), width - ui.dp(6)), Math.max(ui.dp(4), height - ui.dp(4)));
+            barClip.reset(); barClip.addRoundRect(bar, bar.height() / 2f, bar.height() / 2f, Path.Direction.CW);
+            return;
+        }
         bar.set(ui.dp(8), ui.dp(8), Math.max(ui.dp(8), width - ui.dp(8)), Math.max(ui.dp(8), height - ui.dp(8)));
         barClip.reset(); barClip.addRoundRect(bar, bar.height() / 2f, bar.height() / 2f, Path.Direction.CW);
         material = new LinearGradient(0, bar.top, 0, bar.bottom,
@@ -241,6 +299,40 @@ public final class NativeGlassNavigation extends FrameLayout {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (bar.isEmpty()) return;
+        if (ui.isMaterial) {
+            float radius = bar.height() / 2f;
+            materialPaint.setShader(null); materialPaint.setStyle(Paint.Style.FILL);
+            for (int i = 3; i > 0; i--) {
+                scratchRect.set(bar); scratchRect.inset(-ui.dp(i), -ui.dp(i)); scratchRect.offset(0, ui.dp(1.5f));
+                materialPaint.setColor(ui.dark ? 0x10000000 : 0x060A192F);
+                canvas.drawRoundRect(scratchRect, radius + ui.dp(i), radius + ui.dp(i), materialPaint);
+            }
+            materialPaint.setColor(reduceTransparency ? ui.surface : ui.navSurface);
+            canvas.drawRoundRect(bar, radius, radius, materialPaint);
+            edgePaint.setShader(null); edgePaint.setStyle(Paint.Style.STROKE);
+            edgePaint.setStrokeWidth(highContrast ? ui.dp(1.5f) : Math.max(1f, ui.dp(1f)));
+            edgePaint.setColor(highContrast ? ui.muted : NativeUi.withAlpha(ui.line, ui.dark ? 145 : 120));
+            canvas.drawRoundRect(bar, radius, radius, edgePaint);
+
+            float innerW = choices.getWidth() > 0 ? (choices.getWidth() - choices.getPaddingLeft() - choices.getPaddingRight()) : (getWidth() - ui.dp(20));
+            float startX = choices.getWidth() > 0 ? (choices.getLeft() + choices.getPaddingLeft()) : ui.dp(10);
+            float slotW = innerW / 3f;
+            float cx = startX + slotW * (visualIndex + 0.5f);
+            float frac = Math.abs(visualIndex - Math.round(visualIndex));
+            float pillHalfW = ui.dp(28) + ui.dp(6) * (float) Math.sin(frac * Math.PI);
+            float iconTop = (slots[0] != null && items[0] != null && items[0].getHeight() > 0)
+                    ? (choices.getTop() + slots[0].getTop() + items[0].getTop())
+                    : (bar.top + ui.dp(8));
+            float iconH = (items[0] != null && items[0].getHeight() > 0) ? items[0].getHeight() : ui.dp(28);
+            tray.set(cx - pillHalfW, iconTop, cx + pillHalfW, iconTop + iconH);
+            materialPaint.setColor(NativeUi.blendColor(ui.soft, ui.accent, ui.dark ? 0.22f : 0.14f));
+            canvas.drawRoundRect(tray, tray.height() / 2f, tray.height() / 2f, materialPaint);
+            if (highContrast) {
+                edgePaint.setColor(ui.text);
+                canvas.drawRoundRect(tray, tray.height() / 2f, tray.height() / 2f, edgePaint);
+            }
+            return;
+        }
         float radius = bar.height() / 2f;
         materialPaint.setShader(null); materialPaint.setStyle(Paint.Style.FILL);
         // Small concentric shadows avoid a software-rendered full view layer.
@@ -277,7 +369,7 @@ public final class NativeGlassNavigation extends FrameLayout {
         captureQueued = false;
         if (!isAttachedToWindow() || !isShown() || !hasWindowFocus()) return;
         readAccessibilityPreferences();
-        if (reduceTransparency || samplingUnavailable || !safeBackdrop() || !safeBackgroundHost() || bar.isEmpty()
+        if (ui.isMaterial || reduceTransparency || samplingUnavailable || !safeBackdrop() || !safeBackgroundHost() || bar.isEmpty()
                 || !backdrop.isAttachedToWindow() || backdrop.getWidth() <= 0 || backdrop.getHeight() <= 0
                 || !backgroundHost.isAttachedToWindow() || backgroundHost.getWidth() <= 0 || backgroundHost.getHeight() <= 0) {
             releaseSample(); invalidate(); return;
