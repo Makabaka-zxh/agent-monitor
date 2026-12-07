@@ -1004,12 +1004,19 @@ def install_reply_routes(app, store, perform):
             if local:
                 try:
                     from .local_executor import inspect_reply_target
-                    inspection = (service.inspector or inspect_reply_target)(source_id)
+                    want_busy_stage = not result.get("available") and bool(result.get("can_stage"))
+                    if service.inspector is not None:
+                        inspection = service.inspector(source_id)
+                    else:
+                        inspection = inspect_reply_target(source_id, allow_busy=want_busy_stage)
                     # Recheck identity, expiry and task lifecycle after filesystem I/O.
                     result = perform(request, lambda reader: service.get(reader, task_id))
                     if not inspection.get("available"):
-                        result.pop("can_stage", None)
-                        result.update(available=False, reason=inspection.get("reason") or REASONS["unavailable"])
+                        if not result.get("available") and result.get("can_stage") and inspection.get("code") in {"busy", "changed"}:
+                            pass
+                        else:
+                            result.pop("can_stage", None)
+                            result.update(available=False, reason=inspection.get("reason") or REASONS["unavailable"])
                 except (OSError, ValueError):
                     result.pop("can_stage", None)
                     result.update(available=False, reason=REASONS["unavailable"])

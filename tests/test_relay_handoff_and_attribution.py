@@ -439,3 +439,77 @@ def test_cross_agent_handoff_advisor_and_project_token_attribution(tmp_path):
         app.state.task_replies.close()
         client.close()
         store.close()
+
+
+def test_local_running_session_preserves_can_stage_with_real_inspector(tmp_path, monkeypatch):
+    """Real unmocked inspect_reply_target must preserve can_stage=True on running local sessions."""
+    import json
+    from agent_monitor import local_executor
+
+    workspace = tmp_path / "live-repo"
+    workspace.mkdir()
+    codex_home = tmp_path / "codex_home"
+    sess_dir = codex_home / "sessions" / "2026" / "12" / "07"
+    sess_dir.mkdir(parents=True)
+    rollout = sess_dir / f"rollout-2026-12-07T20-00-00-{SESSION_B}.jsonl"
+    now_iso = iso()
+    lines = [
+        {"timestamp": now_iso, "type": "session_meta", "payload": {"id": SESSION_B, "cwd": str(workspace)}},
+        {
+            "timestamp": now_iso,
+            "type": "turn_context",
+            "payload": {
+                "cwd": str(workspace),
+                "model": "gpt-5",
+                "effort": "high",
+                "permission_profile": {"type": "disabled"},
+            },
+        },
+        {"timestamp": now_iso, "type": "event_msg", "payload": {"type": "task_started"}},
+        {"timestamp": now_iso, "type": "event_msg", "payload": {"type": "user_message", "message": "Implement feature"}},
+        {"timestamp": now_iso, "type": "event_msg", "payload": {"type": "agent_reasoning", "text": "Working..."}},
+    ]
+    rollout.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+
+    fake_exe = tmp_path / "codex.exe"
+    fake_exe.write_bytes(b"MZ")
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.setattr(local_executor, "find_executable", lambda tool: str(fake_exe) if tool == "codex" else None)
+
+    app = create_app(tmp_path / "hub_real", collect_local=True, public_url=ORIGIN, allowed_hosts=["relay.test"])
+    store = app.state.store
+    account = {"username": "live-owner", "password": "Synthetic-live-password-123"}
+    store.setup(**account)
+    client = TestClient(app, base_url=ORIGIN)
+    try:
+        login = client.post("/api/login", json=account).json()
+        csrf = {"Origin": ORIGIN, "X-CSRF-Token": login["csrf_token"]}
+        headers = _pair_native(client, csrf)
+
+        device = store.ensure_local("Live PC", "Windows")
+        source = "codex:" + SESSION_B
+        store.ingest(
+            device,
+            [{
+                "id": source,
+                "tool": "codex",
+                "title": "Implement feature",
+                "status": "running",
+                "updated_at": now_iso,
+                "output": "",
+                "preview": "",
+                "project": "live-repo",
+            }],
+            [],
+        )
+        task_id = device + ":" + source
+        # NOTE: app.state.task_replies.inspector is None (uses real inspect_reply_target)!
+        assert app.state.task_replies.inspector is None
+        cap = client.get("/api/native/tasks/reply", headers=headers, params={"task_id": task_id}).json()
+        assert cap["available"] is False
+        assert cap.get("can_stage") is True
+    finally:
+        app.state.workspace_actions.close()
+        app.state.task_replies.close()
+        client.close()
+        store.close()

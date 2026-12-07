@@ -1150,7 +1150,7 @@ public final class MainActivity extends Activity {
         pill.setSingleLine(true);
         pill.setMinHeight(ui.dp(34));
         pill.setGravity(Gravity.CENTER);
-        pill.setPaddingRelative(ui.dp(9.5f), ui.dp(6), ui.dp(9.5f), ui.dp(6));
+        pill.setPaddingRelative(ui.dp(8f), ui.dp(6), ui.dp(8f), ui.dp(6));
         pill.setFocusable(true);
         pill.setClickable(true);
         pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
@@ -1281,7 +1281,7 @@ public final class MainActivity extends Activity {
         final long requestedPage = pageEpoch;
         String[] keys = source ? TASK_SOURCES : TASK_SCOPES;
         int selected = filterIndex(keys, source ? tool : scope);
-        LivePresentationSheet dialog = new LivePresentationSheet(this, source ? "任务来源" : "任务状态", "关闭筛选");
+        LivePresentationSheet dialog = new LivePresentationSheet(this, source ? "任务来源" : "任务状态与视图", "关闭筛选");
         taskFilterSheet = dialog;
         for (int i = 0; i < keys.length; i++) {
             final String key = keys[i];
@@ -1298,6 +1298,32 @@ public final class MainActivity extends Activity {
                 updateWorkspace();
                 if (list != null) list.setSelection(0);
                 if (source) persistFilter();
+            });
+        }
+        if (!source) {
+            dialog.note("排列方式");
+            final boolean byProj = "projects".equals(viewMode);
+            dialog.choice("平铺会话列表", "", !byProj, () -> {
+                if (!visible || !samePage(requestedPage) || taskFilterSheet != dialog || !byProj) return;
+                viewMode = "sessions";
+                saveFilters();
+                updateTaskFilterLabels();
+                if (list != null && taskAdapter != null) {
+                    list.setAdapter(taskAdapter);
+                    list.setSelection(0);
+                }
+                updateWorkspace();
+            });
+            dialog.choice("按项目聚合母卡", "", byProj, () -> {
+                if (!visible || !samePage(requestedPage) || taskFilterSheet != dialog || byProj) return;
+                viewMode = "projects";
+                saveFilters();
+                updateTaskFilterLabels();
+                if (list != null && projectAdapter != null) {
+                    list.setAdapter(projectAdapter);
+                    list.setSelection(0);
+                }
+                updateWorkspace();
             });
         }
         dialog.setOnDismissListener(ignored -> { if (taskFilterSheet == dialog) taskFilterSheet = null; });

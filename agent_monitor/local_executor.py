@@ -651,7 +651,7 @@ def _resolve_target(source_id, resolver, *, project_resolver=resolve_local_proje
 
 
 def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=resolve_local_project,
-             status_reader=None, executable_finder=find_executable) -> _Target:
+             status_reader=None, executable_finder=find_executable, allow_busy: bool = False) -> _Target:
     resolved = _resolve_target(source_id, resolver, project_resolver=project_resolver)
     if NEW_SOURCE_RE.fullmatch(source_id):
         try:
@@ -673,7 +673,7 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
         before = _stamp(resolved.path)
         if resolved.tool == "antigravity":
             base_dir = _antigravity_base_dir(resolved.path)
-            if _antigravity_locked(base_dir, resolved.session_id, resolved.path):
+            if not allow_busy and _antigravity_locked(base_dir, resolved.session_id, resolved.path):
                 raise ExecutionIssue("busy")
         if status_reader:
             task = status_reader(resolved)
@@ -687,17 +687,19 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
             snapshot = collector.collect_snapshot(include_output=False)
             task = next(
                 (t for t in snapshot["tasks"]
-                 if t["id"] == source_id and (t.get("status_source") == "hook" or t.get("status") in INACTIVE)),
+                 if t["id"] == source_id and (allow_busy or t.get("status_source") == "hook" or t.get("status") in INACTIVE)),
                 None,
             )
         if not task or task.get("id") != source_id or task.get("tool") != resolved.tool:
             raise ExecutionIssue("unknown")
-        if task.get("status") not in INACTIVE:
+        allowed_statuses = INACTIVE | ({"running", "waiting"} if allow_busy else set())
+        if task.get("status") not in allowed_statuses:
             raise ExecutionIssue("busy" if task.get("status") in {"running", "waiting"} else "unknown")
         profile = model = effort = claude_mode = original_mode = None
         if resolved.tool == "codex":
-            _, rows, _ = collector._read_window(resolved.path, max_bytes=1024 * 1024)
-            contexts = [r["payload"] for r in rows if r.get("type") == "turn_context" and isinstance(r.get("payload"), dict)]
+            head, rows, gap = collector._read_window(resolved.path, max_bytes=1024 * 1024)
+            scan_rows = (head + rows) if gap else rows
+            contexts = [r["payload"] for r in scan_rows if r.get("type") == "turn_context" and isinstance(r.get("payload"), dict)]
             if not contexts or not isinstance(contexts[-1].get("cwd"), str) or not _same_path(contexts[-1]["cwd"], resolved.cwd):
                 raise ExecutionIssue("permissions")
             profile = _permission_profile(contexts[-1], resolved.cwd)
@@ -709,7 +711,7 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
                 raise ExecutionIssue("permissions")
         elif resolved.tool == "antigravity":
             model, effort = _catalog_observation(resolved)
-            if _antigravity_locked(_antigravity_base_dir(resolved.path), resolved.session_id, resolved.path):
+            if not allow_busy and _antigravity_locked(_antigravity_base_dir(resolved.path), resolved.session_id, resolved.path):
                 raise ExecutionIssue("busy")
         else:
             head, rows, gap = collector._read_window(resolved.path, max_bytes=1024 * 1024)
@@ -723,7 +725,7 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
                                if isinstance(r.get("message"), dict)]
             model = next((m for m in reversed(observed_models) if isinstance(m, str) and
                           re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}", m)), None)
-        if before != _stamp(resolved.path):
+        if not allow_busy and before != _stamp(resolved.path):
             raise ExecutionIssue("changed")
         executable = executable_finder(resolved.tool)
         if not executable:
@@ -735,12 +737,12 @@ def _inspect(source_id, *, resolver=resolve_local_session, project_resolver=reso
         raise ExecutionIssue("unavailable") from exc
 
 
-def inspect_reply_target(source_id: str) -> dict:
+def inspect_reply_target(source_id: str, *, allow_busy: bool = False) -> dict:
     try:
-        target = _inspect(source_id)
+        target = _inspect(source_id, allow_busy=allow_busy, executable_finder=find_executable)
         return {"available": True, "reason": "", "tool": target.tool, "session_id": target.session_id, "cwd": str(target.cwd)}
     except ExecutionIssue as exc:
-        return {"available": False, "reason": REASONS[exc.code]}
+        return {"available": False, "code": exc.code, "reason": REASONS[exc.code]}
 
 
 def _child_environment() -> dict:
