@@ -1533,6 +1533,70 @@ class UsageLedger:
             return {"day": day, "timezone": "Asia/Shanghai", "coverage": "partial", "providers": providers,
                     "scan": scan, "source": "local_logs", "semantics": "observed_tokens_including_cache"}
 
+    @staticmethod
+    def session_key_for(tool: str, source_id: str) -> str:
+        if tool not in {"codex", "claude", "antigravity"} or not isinstance(source_id, str):
+            raise ValueError("invalid task identity")
+        raw_id = source_id[len(tool) + 1:] if source_id.startswith(tool + ":") else source_id
+        return _hash(tool, raw_id)
+
+    def session_window_totals(self, *, days: int = 7, now=None, device_ids=None) -> dict[str, Any]:
+        """Return numeric-only 7-day and today token totals keyed by opaque (tool, session_key)."""
+        now = _now(now)
+        if type(days) is not int or not 1 <= days <= 90:
+            raise ValueError("invalid window days")
+        today = now.astimezone(SHANGHAI).date()
+        end_day = today.isoformat()
+        start_day = (today - timedelta(days=days - 1)).isoformat()
+        scope_sql, scope_args = "", []
+        if device_ids is not None:
+            if not isinstance(device_ids, (list, tuple, set)) or len(device_ids) > 1000 or any(not _id(item) for item in device_ids):
+                raise ValueError("invalid source devices")
+            scope_args = list(device_ids)
+            placeholders = ",".join("?" for _ in scope_args) or "NULL"
+            scope_sql = (" AND EXISTS (SELECT 1 FROM usage_sources s WHERE s.event_key=usage_events.event_key "
+                         f"AND s.device_id IN ({placeholders}))")
+        sessions: dict[tuple[str, str], dict[str, int]] = {}
+        total_window = 0
+        total_today = 0
+        with self.lock:
+            rows = self.db.execute(
+                """SELECT usage_events.tool AS tool,
+                          CASE WHEN usage_events.tool='codex'
+                               THEN COALESCE(us.owner_key, COALESCE(usage_events.counter_key, usage_events.session_key))
+                               ELSE usage_events.session_key END AS owner_session_key,
+                          SUM(usage_events.contribution) AS window_tokens,
+                          SUM(CASE WHEN usage_events.day=? THEN usage_events.contribution ELSE 0 END) AS today_tokens
+                   FROM usage_events
+                   LEFT JOIN usage_sessions us
+                     ON usage_events.tool='codex'
+                    AND us.session_key=COALESCE(usage_events.counter_key, usage_events.session_key)
+                   WHERE usage_events.day>=? AND usage_events.day<=? AND usage_events.occurred_at<=?
+                     AND usage_events.contribution IS NOT NULL"""
+                + scope_sql
+                + " GROUP BY usage_events.tool, owner_session_key",
+                (end_day, start_day, end_day, _iso(now), *scope_args),
+            ).fetchall()
+            for row in rows:
+                w_tok = int(row["window_tokens"] or 0)
+                t_tok = int(row["today_tokens"] or 0)
+                if w_tok <= 0 and t_tok <= 0:
+                    continue
+                total_window += w_tok
+                total_today += t_tok
+                sessions[(row["tool"], row["owner_session_key"])] = {
+                    "window_tokens": w_tok,
+                    "today_tokens": t_tok,
+                }
+        return {
+            "window_days": days,
+            "start_day": start_day,
+            "end_day": end_day,
+            "total_window_tokens": total_window,
+            "total_today_tokens": total_today,
+            "sessions": sessions,
+        }
+
     def task_usage(self, tool, source_id, now=None, device_id=None):
         _now(now)
         if tool not in {"codex", "claude", "antigravity"} or not isinstance(source_id, str):

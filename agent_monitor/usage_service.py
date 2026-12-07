@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,287 @@ from .antigravity_quota import read_antigravity_quota
 from .usage_claude_cli import MAX_LIMITS, ClaudeCliQuotaReader, supported_version
 from .usage_ledger import SHANGHAI, UsageLedger, read_claude_quota_file
 from .usage_statusline import atomic_write, decode, safe_path
+
+
+_TOOL_DISPLAY_NAMES = {
+    "codex": "Codex",
+    "claude": "Claude Code",
+    "antigravity": "Antigravity",
+}
+_TOOL_ORDER = ("codex", "claude", "antigravity")
+
+
+def _clean_project_label(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = "".join(ch for ch in raw.strip() if ord(ch) >= 32 and ch not in "\x7f\u202d\u202e")
+    if not cleaned:
+        return ""
+    norm = cleaned.replace("\\", "/").rstrip("/")
+    leaf = norm.rsplit("/", 1)[-1].strip() if "/" in norm else norm
+    if not leaf or leaf in {".", ".."} or re.fullmatch(r"[A-Za-z]:", leaf):
+        return ""
+    return leaf[:64]
+
+
+def build_project_attribution(snapshot: dict, window_totals: dict) -> dict:
+    """Join numeric 7-day session totals with sanitized project names from active Store snapshot."""
+    sessions_map: dict[tuple[str, str], dict[str, int]] = window_totals.get("sessions", {})
+    total_week = int(window_totals.get("total_window_tokens") or 0)
+    total_today = int(window_totals.get("total_today_tokens") or 0)
+    base = {
+        "window_days": int(window_totals.get("window_days") or 7),
+        "start_day": window_totals.get("start_day", ""),
+        "end_day": window_totals.get("end_day", ""),
+        "total_week_tokens": total_week,
+        "total_today_tokens": total_today,
+        "attributed_week_tokens": 0,
+        "projects": [],
+    }
+    if not sessions_map or not isinstance(snapshot, dict):
+        return base
+
+    device_projects: dict[tuple[str, str], str] = {}
+    for dev in snapshot.get("devices", []):
+        if not isinstance(dev, dict) or not isinstance(dev.get("id"), str):
+            continue
+        dev_id = dev["id"]
+        for proj in dev.get("projects") or []:
+            if isinstance(proj, dict) and isinstance(proj.get("id"), str):
+                label = _clean_project_label(proj.get("name", ""))
+                if label:
+                    device_projects[(dev_id, proj["id"])] = label
+
+    seen_session_keys: set[tuple[str, str]] = set()
+    by_project: dict[str, dict] = {}
+    for task in snapshot.get("tasks", []):
+        if not isinstance(task, dict):
+            continue
+        tool = task.get("tool", "")
+        if tool not in {"codex", "claude", "antigravity"}:
+            continue
+        dev_id = task.get("device_id", "")
+        source_id = task.get("source_id") or (
+            task["id"][len(dev_id) + 1:] if isinstance(task.get("id"), str) and task["id"].startswith(dev_id + ":") else ""
+        )
+        if not source_id:
+            continue
+        try:
+            skey = UsageLedger.session_key_for(tool, source_id)
+        except ValueError:
+            continue
+        pair = (tool, skey)
+        if pair in seen_session_keys:
+            continue
+        proj_label = _clean_project_label(task.get("project", ""))
+        if not proj_label and isinstance(task.get("project_id"), str):
+            proj_label = device_projects.get((dev_id, task["project_id"]), "")
+        if not proj_label:
+            continue
+        seen_session_keys.add(pair)
+        totals = sessions_map.get(pair)
+        if not totals:
+            continue
+        w_tok = int(totals.get("window_tokens") or 0)
+        t_tok = int(totals.get("today_tokens") or 0)
+        if w_tok <= 0 and t_tok <= 0:
+            continue
+        key_lower = proj_label.lower()
+        bucket = by_project.get(key_lower)
+        if bucket is None:
+            bucket = {
+                "project": proj_label,
+                "week_tokens": 0,
+                "today_tokens": 0,
+                "task_count": 0,
+                "tools": {},
+            }
+            by_project[key_lower] = bucket
+        bucket["week_tokens"] += w_tok
+        bucket["today_tokens"] += t_tok
+        bucket["task_count"] += 1
+        tool_entry = bucket["tools"].setdefault(tool, {"week_tokens": 0, "today_tokens": 0})
+        tool_entry["week_tokens"] += w_tok
+        tool_entry["today_tokens"] += t_tok
+
+    if not by_project:
+        return base
+
+    ranked = sorted(
+        by_project.values(),
+        key=lambda item: (-item["week_tokens"], -item["today_tokens"], item["project"].lower()),
+    )
+    attributed_week = sum(item["week_tokens"] for item in ranked)
+    denom = max(total_week, attributed_week, 1)
+    projects_out = []
+    for item in ranked[:12]:
+        by_tool = [
+            {
+                "tool": t,
+                "week_tokens": item["tools"][t]["week_tokens"],
+                "today_tokens": item["tools"][t]["today_tokens"],
+            }
+            for t in _TOOL_ORDER
+            if t in item["tools"] and item["tools"][t]["week_tokens"] > 0
+        ]
+        by_tool.sort(key=lambda x: (-x["week_tokens"], _TOOL_ORDER.index(x["tool"])))
+        share = round(min(100.0, max(0.0, item["week_tokens"] * 100.0 / denom)), 1)
+        projects_out.append({
+            "project": item["project"],
+            "week_tokens": item["week_tokens"],
+            "today_tokens": item["today_tokens"],
+            "share_percent": share,
+            "task_count": item["task_count"],
+            "by_tool": by_tool,
+        })
+
+    base["attributed_week_tokens"] = attributed_week
+    base["projects"] = projects_out
+    return base
+
+
+def compute_tool_advisor(
+    usage_summary: dict | None,
+    device_id: str,
+    supported_tools: list[str] | tuple[str, ...],
+    *,
+    project_tools: list[str] | tuple[str, ...] = (),
+    exclude_tool: str = "",
+    now_ts: float | None = None,
+) -> dict:
+    """Evaluate real-time quota headroom and pace for each supported tool on a device."""
+    now = time.time() if now_ts is None else float(now_ts)
+    ordered_tools = [t for t in _TOOL_ORDER if t in set(supported_tools or ())]
+    if not ordered_tools:
+        return {"recommended_tool": "", "advisor_summary": "", "tools": []}
+
+    providers_by_tool: dict[str, dict] = {}
+    if isinstance(usage_summary, dict):
+        for p in usage_summary.get("providers") or []:
+            if isinstance(p, dict) and isinstance(p.get("tool"), str):
+                providers_by_tool[p["tool"]] = p
+
+    proj_set = set(project_tools or ())
+    evaluations: list[dict] = []
+    scores: dict[str, float] = {}
+
+    for idx, tool in enumerate(ordered_tools):
+        prov = providers_by_tool.get(tool)
+        quotas = prov.get("quotas") if isinstance(prov, dict) and isinstance(prov.get("quotas"), list) else []
+        tightest = None
+        tightest_overpace = False
+        for q in quotas:
+            if not isinstance(q, dict):
+                continue
+            src = str(q.get("source_device_id") or "")
+            if src != device_id:
+                continue
+            if q.get("stale") is True or q.get("availability") == "expired":
+                continue
+            resets_at = q.get("resets_at")
+            if isinstance(resets_at, (int, float)) and not isinstance(resets_at, bool) and resets_at <= now:
+                continue
+            rem = q.get("remaining_percent")
+            used = q.get("used_percent")
+            if not isinstance(rem, (int, float)) or isinstance(rem, bool):
+                if isinstance(used, (int, float)) and not isinstance(used, bool):
+                    rem = max(0, min(100, 100 - used))
+                else:
+                    continue
+            rem_int = int(round(max(0.0, min(100.0, float(rem)))))
+            used_num = float(used) if isinstance(used, (int, float)) and not isinstance(used, bool) else float(100 - rem_int)
+            win_mins = q.get("window_minutes")
+            overpace = rem_int <= 15
+            if (
+                not overpace
+                and isinstance(win_mins, int)
+                and win_mins > 0
+                and isinstance(resets_at, (int, float))
+                and not isinstance(resets_at, bool)
+            ):
+                win_sec = win_mins * 60.0
+                left_sec = max(0.0, float(resets_at) - now)
+                if left_sec <= win_sec:
+                    elapsed_pct = max(0.0, min(100.0, 100.0 * (1.0 - left_sec / win_sec)))
+                    if used_num >= 50.0 and (used_num - elapsed_pct) >= 18.0:
+                        overpace = True
+            rank_key = (0 if rem_int <= 2 else 1 if overpace else 2, rem_int)
+            if tightest is None or rank_key < tightest[0]:
+                tightest = (rank_key, rem_int, q.get("label") or "", overpace)
+                tightest_overpace = overpace
+
+        if tightest is None:
+            state = "unobserved"
+            rem_val = None
+            badge = "就绪"
+            score = 240.0
+            window_label = ""
+        else:
+            _, rem_val, window_label, _ = tightest
+            if rem_val <= 2:
+                state = "exhausted"
+                badge = "额度耗尽"
+                score = 0.0
+            elif tightest_overpace:
+                state = "overpace"
+                badge = f"超速 · 余 {rem_val}%"
+                score = 100.0 + rem_val
+            else:
+                state = "healthy"
+                badge = f"余 {rem_val}%"
+                score = 300.0 + rem_val
+
+        if tool in proj_set:
+            score += 4.0
+        score -= idx * 0.1
+        scores[tool] = score
+        evaluations.append({
+            "tool": tool,
+            "state": state,
+            "remaining_percent": rem_val,
+            "window_label": window_label,
+            "badge": badge,
+        })
+
+    candidates = [e for e in evaluations if e["tool"] != exclude_tool]
+    if not candidates:
+        candidates = list(evaluations)
+
+    best = max(candidates, key=lambda e: scores[e["tool"]])
+    rec_tool = best["tool"]
+    rec_name = _TOOL_DISPLAY_NAMES.get(rec_tool, rec_tool)
+
+    warned = [
+        e for e in evaluations
+        if e["state"] in {"exhausted", "overpace"} and e["tool"] != rec_tool
+    ]
+    if best["state"] == "healthy":
+        win_prefix = f"{best['window_label']}" if best["window_label"] else "额度"
+        if warned:
+            w0 = warned[0]
+            w_name = _TOOL_DISPLAY_NAMES.get(w0["tool"], w0["tool"])
+            w_reason = "额度已耗尽" if w0["state"] == "exhausted" else f"消耗超速（余 {w0['remaining_percent']}%）"
+            summary = f"{w_name} {w_reason}，推荐优先调度 {rec_name}（{win_prefix}余 {best['remaining_percent']}%）"
+        else:
+            summary = f"推荐 {rec_name}（{win_prefix}余 {best['remaining_percent']}% · 配速充裕）"
+    elif best["state"] == "unobserved":
+        if warned:
+            w0 = warned[0]
+            w_name = _TOOL_DISPLAY_NAMES.get(w0["tool"], w0["tool"])
+            w_reason = "额度已耗尽" if w0["state"] == "exhausted" else f"消耗超速（余 {w0['remaining_percent']}%）"
+            summary = f"{w_name} {w_reason}，建议改用 {rec_name}"
+        else:
+            summary = f"推荐 {rec_name}（当前电脑在线就绪）"
+    elif best["state"] == "overpace":
+        summary = f"可用工具额度偏紧，{rec_name} 当前余 {best['remaining_percent']}%"
+    else:
+        summary = "当前电脑各工具额度均已接近上限，建议等待窗口重置"
+
+    return {
+        "recommended_tool": rec_tool,
+        "advisor_summary": summary,
+        "tools": evaluations,
+    }
 
 
 _CLAUDE_QUOTA_STATUSES = frozenset({
@@ -107,6 +389,15 @@ class UsageService:
                        "semantics": "observed_tokens_including_cache", "loading": True,
                        "history_included": False}
         self.tasks = {}
+        self._project_attribution = {
+            "window_days": 7,
+            "start_day": "",
+            "end_day": "",
+            "total_week_tokens": 0,
+            "total_today_tokens": 0,
+            "attributed_week_tokens": 0,
+            "projects": [],
+        }
         # Public check metadata is independent of both numeric observations and
         # the private diagnostic file. Bind it only to a published local source.
         self._quota_source = None
@@ -145,6 +436,8 @@ class UsageService:
                 self._quota_source_identity = identity
                 self._quota_source_seen = self._quota_source_seen or local_device is not None
         summary = self.ledger.summary(device_ids=[*names, "local"])
+        window_totals = self.ledger.session_window_totals(days=7, device_ids=[*names, "local"])
+        project_attribution = build_project_attribution(snapshot, window_totals)
         for provider in summary.get("providers", []):
             for quota in provider.get("quotas", []):
                 source = quota.get("source_device_id")
@@ -164,6 +457,7 @@ class UsageService:
             if revision == self._refresh_revision:
                 summary.update(loading=False, history_included=True)
                 self.cached, self.tasks = summary, tasks
+                self._project_attribution = project_attribution
                 self._quota_source = check_source
 
     def _refresh_safely(self):
@@ -308,6 +602,7 @@ class UsageService:
         """Full-authority usage screen only; no private diagnostic-file reads."""
         with self.lock:
             result = copy.deepcopy(self.cached)
+            result["project_attribution"] = copy.deepcopy(self._project_attribution)
             result["quota_checks"] = []
             if self.enabled and self.claude_quota_reader is not None and self._quota_source is not None:
                 check = self._claude_check or {"state": "waiting", "last_attempt_at": None,

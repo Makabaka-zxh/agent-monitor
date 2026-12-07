@@ -71,6 +71,15 @@ public final class NativeTaskResults {
             this.prompt = prompt == null ? "" : prompt;
         }
     }
+    private static final class StagedItem {
+        final String id, preview;
+        final boolean hasImages;
+        StagedItem(String id, String preview, boolean hasImages) {
+            this.id = id;
+            this.preview = preview;
+            this.hasImages = hasImages;
+        }
+    }
     public final LinearLayout view;
     /** Mount once near the task heading; this is not a child of the result/reply body. */
     public final LinearLayout attentionView;
@@ -79,9 +88,9 @@ public final class NativeTaskResults {
     /** Sticky bottom Liquid Glass composer dock with Quick-Action Chips (#5) & Model Capsule. */
     public final LinearLayout composerView;
     private final boolean interactive;
-    private final LinearLayout resultCard, outputActions, fileRows, replyCard, readonlyReplyBar, suggestionRow, attachmentRow, resultPod, modelCapsuleBox, imageButton, micButton;
+    private final LinearLayout resultCard, outputActions, fileRows, replyCard, stagedQueueBox, readonlyReplyBar, suggestionRow, attachmentRow, resultPod, modelCapsuleBox, imageButton, micButton;
     private final HorizontalScrollView suggestionScroll, attachmentScroll;
-    private final TextView resultTitleText, resultText, resultNote, expand, collapseAtEnd, txtButton, copyButton, replyShortBadge, replyNoticeLine, readonlyReplyText, sendButton, replyToggle, modelCapsule, imageCountBadge;
+    private final TextView resultTitleText, resultText, resultNote, expand, collapseAtEnd, txtButton, copyButton, replyShortBadge, replyNoticeLine, readonlyReplyText, readonlyHandoffButton, sendButton, replyToggle, modelCapsule, imageCountBadge;
     private final NativeUi.Icon modelCapsuleIcon, imageButtonIcon, micButtonIcon;
     private final EditText replyInput;
     private final View resultHeading, refreshButton;
@@ -89,10 +98,12 @@ public final class NativeTaskResults {
     private final NativeSessionControls controls;
     private final NativeDiffCard diffCard;
     private final List<NativeImageAttachment.Item> attachments = new ArrayList<>();
+    private final List<StagedItem> stagedItems = new ArrayList<>();
     private List<QuickChip> devPreviewChips = new ArrayList<>();
     private JSONObject result;
-    private String resultSignature = "", snapshotMarker = "", fullText = "", requestId = "", submittedText = "", commandState = "", commandReason = "", capabilityReason = "", chipsSignature = "", lastTaskStatus = "";
-    private boolean syncEnabled, replyBusy, sendBusy, downloadBusy, imageBusy, expanded, replyAvailable, knownReply, loadingDraft, filesPending, commandDelivered, lastHasError;
+    private String resultSignature = "", snapshotMarker = "", fullText = "", requestId = "", submittedText = "", commandState = "", commandReason = "", capabilityReason = "", chipsSignature = "", lastTaskStatus = "", stagedSignature = "", cancellingStageId = "";
+    private boolean syncEnabled, replyBusy, sendBusy, downloadBusy, imageBusy, expanded, replyAvailable, canStage, knownReply, loadingDraft, filesPending, commandDelivered, lastHasError;
+    private Runnable onHandoffRequested;
     private boolean replyExpanded;
     private boolean streamMode;
     private ViewTreeObserver replyRevealTree, resultRevealTree;
@@ -215,12 +226,33 @@ public final class NativeTaskResults {
         readonlyReplyText.setMaxLines(2);
         readonlyReplyText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         readonlyReplyBar.addView(readonlyReplyText, new LinearLayout.LayoutParams(0, -2, 1));
+        readonlyHandoffButton = ui.text("⇄ 跨工具转交", 12f, true);
+        readonlyHandoffButton.setSingleLine(true);
+        readonlyHandoffButton.setTextColor(ui.accent);
+        readonlyHandoffButton.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+        readonlyHandoffButton.setBackground(ui.borderedRipple(ui.soft, 11));
+        readonlyHandoffButton.setClickable(true);
+        readonlyHandoffButton.setFocusable(true);
+        readonlyHandoffButton.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        readonlyHandoffButton.setVisibility(View.GONE);
+        readonlyHandoffButton.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            if (onHandoffRequested != null) onHandoffRequested.run();
+        });
+        LinearLayout.LayoutParams roHandLp = new LinearLayout.LayoutParams(-2, -2);
+        roHandLp.setMarginStart(ui.dp(8));
+        readonlyReplyBar.addView(readonlyHandoffButton, roHandLp);
         composerView.addView(readonlyReplyBar, wrap());
 
         replyCard = ui.column();
         replyCard.setBackground(ui.specularCard(ui.surface, 22, 0, false));
         replyCard.setClipToOutline(true);
         replyCard.setPadding(0, ui.dp(9), 0, ui.dp(9));
+
+        stagedQueueBox = ui.column();
+        stagedQueueBox.setPaddingRelative(ui.dp(12), 0, ui.dp(12), ui.dp(7));
+        stagedQueueBox.setVisibility(View.GONE);
+        replyCard.addView(stagedQueueBox, wrap());
 
         suggestionScroll = new HorizontalScrollView(activity);
         suggestionScroll.setHorizontalScrollBarEnabled(false);
@@ -510,6 +542,17 @@ public final class NativeTaskResults {
         this.onFilesChanged = callback;
     }
 
+    public void setOnHandoffRequested(Runnable callback) {
+        boolean changed = (this.onHandoffRequested == null) != (callback == null);
+        this.onHandoffRequested = callback;
+        readonlyHandoffButton.setVisibility(callback != null ? View.VISIBLE : View.GONE);
+        if (changed) {
+            chipsSignature = "";
+            refreshSuggestions();
+            updateSend();
+        }
+    }
+
     public void setExternalDiffCount(int count) {
         int clamped = Math.max(0, count);
         if (this.externalDiffCount != clamped) {
@@ -522,7 +565,7 @@ public final class NativeTaskResults {
         if (!interactive) return;
         boolean hasDraft = !replyInput.getText().toString().trim().isEmpty() || !attachments.isEmpty();
         boolean canOffer = suggestionRow.getChildCount() > 0 && !hasDraft && !sendBusy && !unresolved()
-                && (!knownReply || replyAvailable);
+                && (!knownReply || replyAvailable || canStage);
         suggestionScroll.setVisibility(canOffer ? View.VISIBLE : View.GONE);
     }
 
@@ -547,6 +590,7 @@ public final class NativeTaskResults {
                         lastTaskStatus, lastHasError, effectiveDiffFiles, wasPlanTurn, loopbackPort, loopbackPrompt);
 
         StringBuilder sig = new StringBuilder();
+        if (onHandoffRequested != null) sig.append("__handoff__\0");
         for (NativeReplyPresentationPolicy.Suggestion c : contextual) {
             if (c != null && !c.label.isEmpty() && !c.prompt.isEmpty()) {
                 sig.append(c.label).append('\n').append(c.prompt).append('\0');
@@ -559,9 +603,23 @@ public final class NativeTaskResults {
         }
         chipsSignature = nextSig;
         suggestionRow.removeAllViews();
-        if (contextual.isEmpty() || nextSig.isEmpty()) {
+        if (nextSig.isEmpty()) {
             suggestionScroll.setVisibility(View.GONE);
             return;
+        }
+        if (onHandoffRequested != null) {
+            TextView handoffPill = ui.text("⇄ 转交其他工具", 12, true);
+            handoffPill.setSingleLine(true);
+            handoffPill.setTextColor(lastHasError ? ui.warning : ui.accent);
+            handoffPill.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+            handoffPill.setBackground(ui.borderedRipple(ui.soft, 12));
+            handoffPill.setContentDescription("跨工具接力转交此任务");
+            handoffPill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            handoffPill.setOnClickListener(v -> {
+                ui.tickHaptic(v);
+                if (onHandoffRequested != null) onHandoffRequested.run();
+            });
+            suggestionRow.addView(handoffPill, new LinearLayout.LayoutParams(-2, -2));
         }
         for (int i = 0; i < contextual.size(); i++) {
             final NativeReplyPresentationPolicy.Suggestion item = contextual.get(i);
@@ -1000,17 +1058,131 @@ public final class NativeTaskResults {
     private void fetchReply(boolean force) {
         if (!interactive) return;
         if (!current() || !host.visible() || replyBusy || sendBusy || !force && SystemClock.elapsedRealtime() < replyRefreshAt) return;
-        replyBusy = true; replyRefreshAt = SystemClock.elapsedRealtime() + (unresolved() ? 3000 : 10000);
+        replyBusy = true;
+        long pollInterval = unresolved() ? 3000 : (!stagedItems.isEmpty() || canStage ? 4000 : 10000);
+        replyRefreshAt = SystemClock.elapsedRealtime() + pollInterval;
         String requested = unresolved() ? requestId : "";
         String path = requested.isEmpty() ? NativeApi.taskPath("reply", taskId) : NativeApi.taskPath("reply", taskId, "request_id", requested);
         request("GET", path, null, (value, failure) -> {
             replyBusy = false; if (!requested.isEmpty() && !requested.equals(requestId)) return;
-            if (failure != null) { replyAvailable = false; knownReply = false; capabilityReason = "暂时无法确认，请稍后重试"; replyRefreshAt = SystemClock.elapsedRealtime() + Math.max(5000, failure.retryAfterMs); updateSend(); return; }
-            knownReply = true; if (value.has("available")) replyAvailable = value.optBoolean("available"); capabilityReason = value.optString("reason");
+            if (failure != null) { replyAvailable = false; canStage = false; knownReply = false; capabilityReason = "暂时无法确认，请稍后重试"; replyRefreshAt = SystemClock.elapsedRealtime() + Math.max(5000, failure.retryAfterMs); updateSend(); return; }
+            knownReply = true;
+            if (value.has("available")) {
+                replyAvailable = value.optBoolean("available");
+                canStage = value.optBoolean("can_stage", false);
+                capabilityReason = value.optString("reason");
+                parseStagedQueue(value.optJSONArray("staged_queue"));
+            }
             JSONObject latest = value.optJSONObject("latest");
             if (latest == null && value.has("state")) latest = value;
             if (latest != null && (requestId.isEmpty() || requestId.equals(latest.optString("request_id", latest.optString("id", requested))))) consumeCommand(latest);
             updateSend();
+        });
+    }
+
+    private void parseStagedQueue(JSONArray arr) {
+        stagedItems.clear();
+        StringBuilder sig = new StringBuilder();
+        for (int i = 0; arr != null && i < Math.min(arr.length(), 4); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id", "").trim();
+            if (id.isEmpty()) continue;
+            String preview = LivePresentation.clean(item.optString("preview", ""), 80);
+            boolean hasImg = item.optBoolean("has_images", false);
+            stagedItems.add(new StagedItem(id, preview.isEmpty() ? "（接力指令）" : preview, hasImg));
+            sig.append(id).append('|').append(preview).append('|').append(hasImg).append(';');
+        }
+        sig.append("cancel=").append(cancellingStageId);
+        String nextSig = sig.toString();
+        if (!nextSig.equals(stagedSignature)) {
+            stagedSignature = nextSig;
+            renderStagedQueue();
+        }
+    }
+
+    private void renderStagedQueue() {
+        stagedQueueBox.removeAllViews();
+        if (stagedItems.isEmpty()) {
+            stagedQueueBox.setVisibility(View.GONE);
+            return;
+        }
+        LinearLayout container = ui.column();
+        container.setBackground(ui.rounded(ui.soft, 14));
+        container.setPaddingRelative(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
+
+        LinearLayout header = ui.row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = ui.text("接力队列 (" + stagedItems.size() + "/2)", 11.5f, true);
+        title.setTextColor(ui.accent);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView hint = ui.text("当前完成后自动接续 · 出错自动熔断", 10.5f, false);
+        hint.setTextColor(ui.muted);
+        header.addView(hint, new LinearLayout.LayoutParams(-2, -2));
+        container.addView(header, wrap());
+
+        for (int i = 0; i < stagedItems.size(); i++) {
+            final StagedItem item = stagedItems.get(i);
+            LinearLayout row = ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rLp = wrap();
+            rLp.topMargin = ui.dp(6);
+
+            String prefix = "#" + (i + 1) + "  ";
+            String labelText = prefix + item.preview + (item.hasImages ? " [含图]" : "");
+            TextView previewText = ui.text(labelText, 12.5f, false);
+            previewText.setTextColor(ui.text);
+            previewText.setSingleLine(true);
+            previewText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, -2, 1);
+            pLp.setMarginEnd(ui.dp(8));
+            row.addView(previewText, pLp);
+
+            boolean busyCancel = item.id.equals(cancellingStageId);
+            TextView cancelBtn = ui.text(busyCancel ? "撤回中…" : "撤回", 11.5f, true);
+            cancelBtn.setSingleLine(true);
+            cancelBtn.setTextColor(busyCancel ? ui.muted : ui.warning);
+            cancelBtn.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+            cancelBtn.setBackground(ui.borderedRipple(ui.surface, 9));
+            cancelBtn.setEnabled(!busyCancel);
+            cancelBtn.setClickable(!busyCancel);
+            cancelBtn.setFocusable(!busyCancel);
+            cancelBtn.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            cancelBtn.setOnClickListener(v -> {
+                ui.tickHaptic(v);
+                cancelStagedItem(item.id);
+            });
+            row.addView(cancelBtn, new LinearLayout.LayoutParams(-2, -2));
+            container.addView(row, rLp);
+        }
+        stagedQueueBox.addView(container, wrap());
+        stagedQueueBox.setVisibility(View.VISIBLE);
+    }
+
+    private void cancelStagedItem(String stageId) {
+        if (!interactive || !current() || stageId == null || stageId.isEmpty() || !cancellingStageId.isEmpty()) return;
+        cancellingStageId = stageId;
+        stagedSignature = "";
+        renderStagedQueue();
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("task_id", taskId).put("request_id", stageId);
+        } catch (Exception invalid) {
+            cancellingStageId = "";
+            renderStagedQueue();
+            return;
+        }
+        request("POST", "/api/native/tasks/reply/cancel", payload, (value, failure) -> {
+            cancellingStageId = "";
+            if (failure != null) {
+                host.notice(failure.getMessage());
+                stagedSignature = "";
+                renderStagedQueue();
+                return;
+            }
+            host.notice("已撤回该条接力指令");
+            replyRefreshAt = 0;
+            fetchReply(true);
         });
     }
     private boolean unresolved() { return !requestId.isEmpty() && !commandState.equals("succeeded") && !commandState.equals("failed") && !commandState.equals("blocked"); }
@@ -1073,10 +1245,12 @@ public final class NativeTaskResults {
     private void updateSend() {
         if (!interactive) return;
         boolean pending = unresolved();
+        boolean stagingMode = knownReply && !replyAvailable && canStage && !pending;
         controls.setReplyLocked(sendBusy || pending);
         controls.setLastAppliedSummary(settingsReceiptText.startsWith("本轮实际使用：") ? settingsReceiptText : "");
-        boolean inputInteractive = !sendBusy && !pending && !imageBusy && (!knownReply || replyAvailable);
+        boolean inputInteractive = !sendBusy && !pending && !imageBusy && (!knownReply || replyAvailable || canStage);
         replyInput.setEnabled(inputInteractive); replyInput.setAlpha(inputInteractive ? 1f : .72f);
+        replyInput.setHint(stagingMode ? "运行中 · 提前排入下一条接力指令…" : "发消息继续此会话…");
         imageButton.setEnabled(inputInteractive); imageButton.setAlpha(inputInteractive ? 1f : .5f);
         micButton.setEnabled(inputInteractive); micButton.setAlpha(inputInteractive ? 1f : .5f);
         boolean retry = pending && canRetryOriginal();
@@ -1090,7 +1264,8 @@ public final class NativeTaskResults {
         String baseStatus = NativeReplyPresentationPolicy.commandStatus(sendBusy, pending, commandState, retry, commandReason);
         String availability = NativeReplyPresentationPolicy.capabilityStatus(sendBusy, pending, knownReply, replyAvailable, selectionReady, capabilityReason);
         boolean hasContent = !replyInput.getText().toString().trim().isEmpty() || !attachments.isEmpty();
-        boolean needsComposerAttention = sendBusy || pending || "failed".equals(commandState) || "blocked".equals(commandState) || hasContent;
+        boolean needsComposerAttention = sendBusy || pending || canStage || !stagedItems.isEmpty()
+                || "failed".equals(commandState) || "blocked".equals(commandState) || hasContent;
 
         if (knownReply && !replyAvailable && !needsComposerAttention) {
             replyCard.setVisibility(View.GONE);
@@ -1106,11 +1281,19 @@ public final class NativeTaskResults {
         int badgeColor;
         boolean badgeBold = false;
         if (sendBusy) {
-            badgeText = "发送中…"; badgeColor = ui.accent; badgeBold = true;
+            badgeText = stagingMode ? "排入中…" : "发送中…"; badgeColor = ui.accent; badgeBold = true;
         } else if ("queued".equals(commandState) || "dispatching".equals(commandState)) {
             badgeText = commandDelivered ? "电脑已收" : "待接收"; badgeColor = ui.accent; badgeBold = true;
         } else if ("running".equals(commandState)) {
             badgeText = "执行中"; badgeColor = ui.liveCyan; badgeBold = true;
+        } else if (stagingMode) {
+            badgeText = !stagedItems.isEmpty() ? "可再接力 (" + stagedItems.size() + "/2)" : "运行中 · 可接力";
+            badgeColor = ui.liveCyan;
+            badgeBold = true;
+        } else if (!stagedItems.isEmpty() && !replyAvailable) {
+            badgeText = "接力队列已满 (2/2)";
+            badgeColor = ui.accent;
+            badgeBold = true;
         } else if ("succeeded".equals(commandState)) {
             badgeText = "已送达"; badgeColor = ui.okEmerald; badgeBold = true;
         } else if ("failed".equals(commandState)) {
@@ -1142,12 +1325,15 @@ public final class NativeTaskResults {
             noticeText = !baseStatus.isEmpty() ? baseStatus : receiptTrail;
             noticeColor = ("queued".equals(commandState) || "dispatching".equals(commandState) || "running".equals(commandState)) ? ui.accent : ui.warning;
         } else if (sendBusy) {
-            noticeText = receiptTrail;
+            noticeText = stagingMode ? "正在排入接力队列…" : receiptTrail;
             noticeColor = ui.accent;
-        } else if (!settingsReceiptText.isEmpty()) {
+        } else if (!settingsReceiptText.isEmpty() && replyAvailable) {
             noticeText = settingsReceiptText;
             noticeColor = ui.accent;
-        } else if (knownReply && (!replyAvailable || !selectionReady) && !availability.isEmpty()) {
+        } else if (stagingMode && stagedItems.isEmpty()) {
+            noticeText = "当前步骤正常完成后将自动接续执行；若中途出错会自动熔断暂停";
+            noticeColor = ui.muted;
+        } else if (knownReply && (!replyAvailable || !selectionReady) && !availability.isEmpty() && stagedItems.isEmpty()) {
             noticeText = availability;
             noticeColor = !selectionReady ? ui.warning : ui.muted;
         }
@@ -1155,8 +1341,8 @@ public final class NativeTaskResults {
         replyNoticeLine.setTextColor(noticeColor);
         replyNoticeLine.setVisibility(noticeText.isEmpty() ? View.GONE : View.VISIBLE);
 
-        setText(sendButton, imageBusy ? "处理中" : pending ? (retry ? "重试" : "查询") : "发送");
-        boolean enabled = !sendBusy && !imageBusy && (pending ? !replyBusy : selectionReady && knownReply && replyAvailable && hasContent);
+        setText(sendButton, imageBusy ? "处理中" : pending ? (retry ? "重试" : "查询") : stagingMode ? "排入接力" : "发送");
+        boolean enabled = !sendBusy && !imageBusy && (pending ? !replyBusy : selectionReady && knownReply && (replyAvailable || canStage) && hasContent);
         sendButton.setEnabled(enabled); sendButton.setAlpha(enabled ? 1f : .5f);
     }
     private void send() {
@@ -1164,6 +1350,10 @@ public final class NativeTaskResults {
         if (!current() || !host.visible() || sendBusy || imageBusy) return;
         boolean retry = unresolved() && canRetryOriginal();
         if (unresolved() && !retry) { fetchReply(true); updateSend(); return; }
+        if (!retry && knownReply && !replyAvailable && canStage) {
+            stageReply();
+            return;
+        }
         String draft = replyInput.getText().toString();
         String text = retry ? submittedText : draft.trim();
         if ((text.isEmpty() && (retry || attachments.isEmpty())) || !retry && (!knownReply || !replyAvailable)) return;
@@ -1206,6 +1396,64 @@ public final class NativeTaskResults {
                 renderAttachments();
             }
             replyRefreshAt = 0; updateSend(); fetchReply(true);
+        });
+    }
+    private void stageReply() {
+        String text = replyInput.getText().toString().trim();
+        if (text.isEmpty() && attachments.isEmpty()) return;
+        JSONObject selected;
+        try {
+            selected = controls.selectionForSend();
+        } catch (IllegalStateException stale) {
+            host.notice("模型选项已变化，请重新选择或继承电脑设置");
+            return;
+        }
+        final String stageReqId = UUID.randomUUID().toString();
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("task_id", taskId)
+                    .put("text", text)
+                    .put("request_id", stageReqId)
+                    .put("queue_when_busy", true);
+            if (selected != null) payload.put("selection", selected);
+            if (!attachments.isEmpty()) payload.put("images", NativeImageAttachment.toJsonArray(attachments));
+        } catch (Exception invalid) {
+            host.notice("接力指令格式无效");
+            return;
+        }
+        sendBusy = true;
+        renderAttachments();
+        updateSend();
+        request("POST", "/api/native/tasks/reply", payload, (value, failure) -> {
+            sendBusy = false;
+            if (failure != null || value == null) {
+                host.notice(failure != null ? failure.getMessage() : "排入接力队列失败，请稍后重试");
+                renderAttachments();
+                replyRefreshAt = 0;
+                updateSend();
+                fetchReply(true);
+                return;
+            }
+            JSONObject command = value.optJSONObject("command");
+            JSONObject effective = command == null ? value : command;
+            String state = effective.optString("state", "");
+            clearAttachments();
+            main.removeCallbacks(saveDraft);
+            loadingDraft = true;
+            replyInput.setText("");
+            loadingDraft = false;
+            preferences.edit().remove(preferencesKey + ":draft").apply();
+            if ("staged".equals(state)) {
+                host.notice("已排入接力队列，当前步骤正常完成后自动执行");
+            } else {
+                requestId = stageReqId;
+                submittedText = text;
+                submittedAt = System.currentTimeMillis();
+                consumeCommand(effective);
+            }
+            replyRefreshAt = 0;
+            updateSend();
+            fetchReply(true);
         });
     }
     private static String safeName(String value, String fallback) {

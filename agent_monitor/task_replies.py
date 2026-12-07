@@ -21,7 +21,11 @@ NEW_SOURCE_PATTERN = re.compile(r"^(codex|claude|antigravity):new_([0-9a-f]{24})
 CREATED_SOURCE_PATTERN = re.compile(r"^(codex|claude|antigravity):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 LIVE = ("queued", "dispatching", "running")
 FINAL = ("succeeded", "failed", "blocked", "uncertain")
+MAX_STAGED_PER_TASK = 2
+STAGED_TTL_SECONDS = 86400
+_TOOL_LABELS = {"codex": "Codex", "claude": "Claude Code", "antigravity": "Antigravity"}
 REASONS = {
+    "staged": "已排入接力队列，当前步骤正常完成后自动接续",
     "queued": "等待电脑接收", "running": "正在回复", "succeeded": "回复完成",
     "dispatching": "等待电脑确认",
     "failed": "回复未完成，请查看任务结果", "blocked": "需要在电脑端确认后继续",
@@ -34,6 +38,9 @@ REASONS = {
     "antigravity_missing": "电脑连接器未找到 Antigravity 命令程序，请在电脑上安装或配置后重试",
     "unavailable": "此会话暂时不能续接", "expired": "发送已过期，请确认任务后重新发送",
     "revoked": "账号连接已失效，本次回复已停止", "restarted": "服务曾中断，请核对任务后再发送",
+    "upstream_error": "上一轮执行出错或未完成，接力指令已自动熔断暂停",
+    "cancelled": "已取消该条接力指令",
+    "queue_full": "当前会话最多可排入 2 条接力指令",
     # Local continuation reports only these fixed diagnostics; never pass through
     # the executor's free-text reason or a provider's raw exception.
     "permissions": "无法保留这个会话的权限设置，请在电脑上继续",
@@ -56,6 +63,7 @@ class ReplyInput(BaseModel):
     text: str = Field(default="", max_length=8000)
     selection: ModelSelection | None = None
     images: list[ImageAttachment] = Field(default_factory=list, max_length=MAX_REPLY_IMAGES)
+    queue_when_busy: bool = False
 
     @model_validator(mode="after")
     def valid_text_and_images(self):
@@ -66,6 +74,12 @@ class ReplyInput(BaseModel):
                 raise ValueError("回复内容无效")
             object.__setattr__(self, "text", DEFAULT_IMAGE_PROMPT)
         return self
+
+
+class CancelReplyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str = Field(min_length=1, max_length=500)
+    request_id: str = Field(pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
 class TaskStartInput(BaseModel):
@@ -187,7 +201,7 @@ class TaskReplies:
                 store.db.execute("ALTER TABLE task_replies ADD COLUMN images TEXT NOT NULL DEFAULT ''")
             # Never replay a command after a hub restart; the tool may have received it.
             store.db.execute("UPDATE task_replies SET state='uncertain',reason_code='restarted',"
-                             "prompt='',images='',spawn_title='',finished_at=? WHERE state IN ('queued','dispatching','running')", (time.time(),))
+                             "prompt='',images='',spawn_title='',finished_at=? WHERE state IN ('staged','queued','dispatching','running')", (time.time(),))
         from .task_interactions import TaskInteractions
         self.controls = TaskInteractions(store, self)
 
@@ -240,6 +254,8 @@ class TaskReplies:
             value["delivery_ms"] = max(0, round((row["started_at"] - row["queued_at"]) * 1000))
         if "created_task_id" in keys and row["created_task_id"]:
             value["created_task_id"] = row["created_task_id"]
+        if row["state"] == "staged" and "spawn_title" in keys and row["spawn_title"]:
+            value["preview"] = row["spawn_title"]
         if "selection" in keys and row["selection"]:
             try:
                 parsed_sel = sanitize_applied_settings(json.loads(row["selection"]))
@@ -359,6 +375,37 @@ class TaskReplies:
                           "antigravity": "antigravity_missing"}.get(task.get("tool"), "unsupported")
         return device_id, source_id, row, task, reason
 
+    def _can_stage_busy_target(self, device_id: str, source_id: str, device_row, task: dict, reason: str) -> str:
+        if reason != "busy":
+            return reason or "unavailable"
+        if NEW_SOURCE_PATTERN.fullmatch(source_id):
+            return "busy"
+        if task.get("status") not in {"running", "waiting", "completed", "idle"}:
+            return "busy"
+        _, _, _, _, cat_reason = self._base_capability(f"{device_id}:{source_id}", for_catalog=True)
+        if cat_reason:
+            return cat_reason
+        if device_row["local"] and task.get("tool") not in self._local_supported_tools():
+            return {"codex": "codex_missing", "claude": "claude_missing",
+                    "antigravity": "antigravity_missing"}.get(task.get("tool"), "unsupported")
+        return ""
+
+    def _staged_queue_public(self, reader_id: str, task_id: str) -> list[dict]:
+        rows = self.store.db.execute(
+            "SELECT id,spawn_title,queued_at,images FROM task_replies "
+            "WHERE reader_id=? AND task_id=? AND state='staged' ORDER BY queued_at ASC",
+            (reader_id, task_id),
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "preview": r["spawn_title"] or "（图片接力指令）",
+                "queued_at": iso(r["queued_at"]),
+                "has_images": bool(r["images"]),
+            }
+            for r in rows
+        ]
+
     def get(self, reader, task_id, request_id=None):
         if request_id:
             if not UUID_PATTERN.fullmatch(request_id):
@@ -368,11 +415,26 @@ class TaskReplies:
             if not row:
                 return {"found": False, "state": "not_found"}
             return self._public(row)
-        _, _, _, _, reason = self._base_capability(task_id)
-        latest = self.store.db.execute("SELECT * FROM task_replies WHERE reader_id=? AND task_id=? ORDER BY queued_at DESC LIMIT 1",
-                                       (reader["id"], task_id)).fetchone()
-        return {"available": not reason, "reason": REASONS.get(reason, ""),
-                "latest": self._public(latest) if latest else None}
+        device_id, source_id, device_row, task, reason = self._base_capability(task_id)
+        latest = self.store.db.execute(
+            "SELECT * FROM task_replies WHERE reader_id=? AND task_id=? AND state!='staged' ORDER BY queued_at DESC LIMIT 1",
+            (reader["id"], task_id),
+        ).fetchone()
+        staged_queue = self._staged_queue_public(reader["id"], task_id)
+        can_stage = (
+            len(staged_queue) < MAX_STAGED_PER_TASK
+            and self._can_stage_busy_target(device_id, source_id, device_row, task, reason) == ""
+        )
+        payload = {
+            "available": not reason,
+            "reason": REASONS.get(reason, ""),
+            "latest": self._public(latest) if latest else None,
+        }
+        if can_stage:
+            payload["can_stage"] = True
+        if staged_queue:
+            payload["staged_queue"] = staged_queue
+        return payload
 
     def enqueue(self, reader, data):
         prompt_hash = reply_fingerprint(data.text, data.selection, data.images)
@@ -384,8 +446,21 @@ class TaskReplies:
                 raise HTTPException(409, "发送编号已使用，请先查询原回复")
             return self._public(row)
         device_id, source_id, device, task, reason = self._base_capability(data.task_id)
+        staging = False
         if reason:
-            raise HTTPException(409, REASONS[reason])
+            if data.queue_when_busy and reason == "busy":
+                stage_err = self._can_stage_busy_target(device_id, source_id, device, task, reason)
+                if stage_err:
+                    raise HTTPException(409, REASONS[stage_err])
+                staged_count = self.store.db.execute(
+                    "SELECT COUNT(*) FROM task_replies WHERE reader_id=? AND task_id=? AND state='staged'",
+                    (reader["id"], data.task_id),
+                ).fetchone()[0]
+                if staged_count >= MAX_STAGED_PER_TASK:
+                    raise HTTPException(409, REASONS["queue_full"])
+                staging = True
+            else:
+                raise HTTPException(409, REASONS[reason])
         if data.selection is not None:
             self.controls.validate_selection(device_id, source_id, data.selection)
         # Keep request IDs as durable tombstones: an old mobile retry must never
@@ -393,14 +468,239 @@ class TaskReplies:
         if self.store.db.execute("SELECT COUNT(*) FROM task_replies").fetchone()[0] >= 50000:
             raise HTTPException(429, "发送记录较多，请稍后再试")
         now = time.time()
-        spawn_title = " ".join(data.text.split())[:72] if NEW_SOURCE_PATTERN.fullmatch(source_id) else ""
+        if staging:
+            from .session_stream import redact_secrets
+            spawn_title = " ".join(redact_secrets(data.text, max_input_chars=400).split())[:80]
+            target_state = "staged"
+            expires_at = now + STAGED_TTL_SECONDS
+        else:
+            spawn_title = " ".join(data.text.split())[:72] if NEW_SOURCE_PATTERN.fullmatch(source_id) else ""
+            target_state = "queued"
+            expires_at = now + 120
         images_json = json.dumps([img.model_dump() for img in data.images], separators=(",", ":")) if data.images else ""
         self.store.db.execute("""INSERT INTO task_replies
             (id,reader_id,device_id,source_id,task_id,tool,prompt,prompt_hash,state,queued_at,expires_at,selection,request_schema,spawn_title,images)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)""", (data.request_id, reader["id"], device_id, source_id,
-            data.task_id, task["tool"], data.text, prompt_hash, "queued", now, now + 120,
+            data.task_id, task["tool"], data.text, prompt_hash, target_state, now, expires_at,
             data.selection.model_dump_json() if data.selection is not None else '', spawn_title, images_json))
         return self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (data.request_id,)).fetchone())
+
+    def cancel_staged(self, reader, data: CancelReplyInput):
+        row = self.store.db.execute(
+            "SELECT * FROM task_replies WHERE id=? AND reader_id=? AND task_id=?",
+            (data.request_id, reader["id"], data.task_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "接力指令不存在")
+        if row["state"] != "staged":
+            if row["state"] in LIVE:
+                raise HTTPException(409, "该接力指令已开始发送，无法撤回")
+            return self._public(row)
+        self.store.db.execute(
+            "UPDATE task_replies SET state='blocked',reason_code='cancelled',prompt='',images='',spawn_title='',finished_at=? "
+            "WHERE id=? AND state='staged'",
+            (time.time(), data.request_id),
+        )
+        return self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (data.request_id,)).fetchone())
+
+    def handoff_base(self, task_id: str) -> dict:
+        device_id, source_id, device_row, task = self._task(task_id)
+        if NEW_SOURCE_PATTERN.fullmatch(source_id):
+            raise HTTPException(400, "新建任务尚未开始，无需跨工具转交")
+        now = time.time()
+        if now - device_row["last_seen"] >= ONLINE_SECONDS:
+            raise HTTPException(409, REASONS["offline"])
+        dev_full = self.store.db.execute(
+            "SELECT id,name,platform,local,projects FROM devices WHERE id=?",
+            (device_id,),
+        ).fetchone()
+        if not dev_full:
+            raise HTTPException(404, "电脑不存在或已断开")
+        raw_projects = json.loads(dev_full["projects"]) if "projects" in dev_full.keys() and dev_full["projects"] else []
+        valid_projects = [p for p in raw_projects if isinstance(p, dict) and isinstance(p.get("id"), str) and isinstance(p.get("name"), str)]
+        if not valid_projects:
+            raise HTTPException(409, "这台电脑尚未同步可用的项目目录")
+
+        order = ("codex", "claude", "antigravity")
+        if dev_full["local"]:
+            local_tools = self._local_supported_tools()
+            supported = [t for t in order if self.local_enabled and t in local_tools]
+        else:
+            rem_tools, stamp = self._capabilities.get(device_id, ([], 0))
+            supported = [t for t in order if (now - stamp < ONLINE_SECONDS) and t in rem_tools]
+        if not supported:
+            raise HTTPException(409, REASONS["unsupported"])
+
+        matched = None
+        wanted_pid = task.get("project_id", "")
+        if wanted_pid:
+            matched = next((p for p in valid_projects if p.get("id") == wanted_pid), None)
+        wanted_name = (task.get("project") or "").strip()
+        if matched is None and wanted_name:
+            matched = next((p for p in valid_projects if p.get("name") == wanted_name), None)
+        if matched is None and wanted_name:
+            wanted_leaf = wanted_name.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+            matched = next(
+                (p for p in valid_projects if p.get("name", "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower() == wanted_leaf),
+                None,
+            )
+        project_exact = matched is not None
+        if matched is None:
+            matched = valid_projects[0]
+
+        sync_output = bool(self.store.preferences().get("sync_output"))
+        remote_final = None
+        remote_stream = None
+        if sync_output and not dev_full["local"]:
+            f_row = self.store.db.execute(
+                "SELECT payload FROM final_results WHERE device_id=? AND source_id=?",
+                (device_id, source_id),
+            ).fetchone()
+            if f_row and f_row["payload"]:
+                try:
+                    remote_final = json.loads(f_row["payload"])
+                except (ValueError, TypeError):
+                    remote_final = None
+            s_row = self.store.db.execute(
+                "SELECT payload FROM session_streams WHERE device_id=? AND source_id=?",
+                (device_id, source_id),
+            ).fetchone()
+            if s_row and s_row["payload"]:
+                try:
+                    remote_stream = json.loads(s_row["payload"])
+                except (ValueError, TypeError):
+                    remote_stream = None
+
+        return {
+            "task_id": task_id,
+            "device_id": device_id,
+            "device_name": dev_full["name"],
+            "local": bool(dev_full["local"]),
+            "source_id": source_id,
+            "source_tool": task.get("tool", ""),
+            "status": task.get("status", ""),
+            "title": task.get("title", ""),
+            "error_analysis": task.get("error_analysis"),
+            "failure_code": task.get("failure_code", ""),
+            "project_id": matched["id"],
+            "project_name": matched["name"],
+            "project_tools": [t for t in (matched.get("tools") or []) if isinstance(t, str)],
+            "project_exact": project_exact,
+            "supported_tools": supported,
+            "sync_output": sync_output,
+            "remote_final": remote_final,
+            "remote_stream": remote_stream,
+        }
+
+    @staticmethod
+    def assemble_handoff_payload(base: dict, *, usage_summary: dict | None = None, local_final: dict | None = None, local_stream: dict | None = None) -> dict:
+        from .session_stream import redact_secrets
+        from .usage_service import compute_tool_advisor
+
+        source_tool = base["source_tool"]
+        source_label = _TOOL_LABELS.get(source_tool, source_tool or "原代理工具")
+        supported = base["supported_tools"]
+        target_tools = [t for t in supported if t != source_tool] or list(supported)
+        advisor = compute_tool_advisor(
+            usage_summary,
+            base["device_id"],
+            supported,
+            project_tools=base["project_tools"],
+            exclude_tool=source_tool if len(supported) > 1 else "",
+        )
+        rec_tool = advisor["recommended_tool"] or target_tools[0]
+        if rec_tool not in target_tools:
+            rec_tool = target_tools[0]
+
+        clean_title = " ".join(redact_secrets(str(base.get("title") or ""), max_input_chars=500).split())[:240] or "继续当前项目开发任务"
+        status_map = {
+            "error": "执行遇到错误中断",
+            "waiting": "等待确认或交互阻塞",
+            "running": "正在运行中提前切换接力",
+            "completed": "上一阶段已完成，继续后续步骤",
+            "idle": "会话空闲，切换工具继续",
+        }
+        status_desc = status_map.get(base.get("status", ""), "跨工具接力继续")
+        err_obj = base.get("error_analysis")
+        err_summary = ""
+        if isinstance(err_obj, dict):
+            raw_err = str(err_obj.get("summary") or err_obj.get("title") or "").strip()
+            if raw_err:
+                err_summary = " ".join(redact_secrets(raw_err, max_input_chars=400).split())[:200]
+        elif base.get("failure_code") and base["failure_code"] in REASONS:
+            err_summary = REASONS[base["failure_code"]]
+
+        excerpt = ""
+        diff_obj = None
+        if base.get("sync_output"):
+            final_doc = local_final if base["local"] else base.get("remote_final")
+            stream_doc = local_stream if base["local"] else base.get("remote_stream")
+            if isinstance(final_doc, dict):
+                raw_txt = str(final_doc.get("text") or "").strip()
+                if raw_txt:
+                    excerpt = redact_secrets(raw_txt, max_input_chars=1200).strip()[:700]
+                if isinstance(final_doc.get("diff"), dict):
+                    diff_obj = final_doc["diff"]
+            if isinstance(stream_doc, dict):
+                if diff_obj is None and isinstance(stream_doc.get("session_diff"), dict):
+                    diff_obj = stream_doc["session_diff"]
+                if not excerpt and isinstance(stream_doc.get("items"), list):
+                    for item in reversed(stream_doc["items"]):
+                        if isinstance(item, dict) and item.get("kind") == "assistant_text":
+                            cand = str(item.get("text") or "").strip()
+                            if cand:
+                                excerpt = redact_secrets(cand, max_input_chars=1200).strip()[:700]
+                                break
+
+        lines = [
+            f"请接手继续当前工作区的开发任务（由 {source_label} 转交）：",
+            "",
+            "【原任务目标】",
+            clean_title,
+            "",
+            "【前序状态与上下文】",
+            f"- 转交前状态：{status_desc}" + (f"（{err_summary}）" if err_summary else ""),
+        ]
+        if excerpt:
+            lines.append(f"- 最近进展摘要：\n{excerpt}")
+
+        if isinstance(diff_obj, dict) and isinstance(diff_obj.get("files"), list) and diff_obj["files"]:
+            file_lines = []
+            for f in diff_obj["files"][:12]:
+                if not isinstance(f, dict) or not isinstance(f.get("path"), str):
+                    continue
+                p = redact_secrets(f["path"], max_input_chars=180).strip()
+                if not p:
+                    continue
+                add_n = int(f.get("additions") or 0)
+                del_n = int(f.get("deletions") or 0)
+                file_lines.append(f"  - {p} (+{add_n}/-{del_n})")
+            if file_lines:
+                lines.append("")
+                lines.append("【工作区已变更文件】")
+                lines.extend(file_lines)
+
+        lines.extend([
+            "",
+            "请先检查当前工作区现有代码与未提交变更，不要盲目覆盖已完成的部分，在此基础上无缝接续完成任务并验证结果。",
+        ])
+        handoff_prompt = "\n".join(lines)[:3200]
+
+        return {
+            "task_id": base["task_id"],
+            "source_tool": source_tool,
+            "device_id": base["device_id"],
+            "device_name": base["device_name"],
+            "project_id": base["project_id"],
+            "project_name": base["project_name"],
+            "project_exact": base["project_exact"],
+            "supported_tools": supported,
+            "target_tools": target_tools,
+            "recommended_tool": rec_tool,
+            "advisor_summary": advisor["advisor_summary"],
+            "tool_advice": advisor["tools"],
+            "handoff_prompt": handoff_prompt,
+        }
 
     def _record_created_session(self, row, created_source_id: str) -> None:
         if not created_source_id or not CREATED_SOURCE_PATTERN.fullmatch(created_source_id):
@@ -546,16 +846,69 @@ class TaskReplies:
             return
         with self.store.lock, self.store.db:
             self.controls.expire_invalid()
-            if not self.store.db.execute("SELECT 1 FROM task_replies WHERE state IN ('queued','dispatching','running') LIMIT 1").fetchone():
+            if not self.store.db.execute("SELECT 1 FROM task_replies WHERE state IN ('staged','queued','dispatching','running') LIMIT 1").fetchone():
                 return
             now = time.time()
-            self.store.db.execute("UPDATE task_replies SET state='blocked',reason_code='expired',prompt='',images='',finished_at=? WHERE state='queued' AND expires_at < ?", (now, now))
+            self.store.db.execute("UPDATE task_replies SET state='blocked',reason_code='expired',prompt='',images='',spawn_title='',finished_at=? WHERE state IN ('staged','queued') AND expires_at < ?", (now, now))
             self.store.db.execute("UPDATE task_replies SET state='uncertain',prompt='',images='',finished_at=? WHERE state='running' AND started_at < ?", (now, now - 3600))
             self.store.db.execute("UPDATE task_replies SET state='uncertain',prompt='',images='',finished_at=? WHERE state='dispatching' AND claimed_at < ?", (now, now - 30))
             running = self.store.db.execute("SELECT * FROM task_replies WHERE state IN ('dispatching','running')").fetchall()
             canceled = [r["id"] for r in running if not self._valid_reader(r["reader_id"])]
             for command_id in canceled:
                 self.store.db.execute("UPDATE task_replies SET state='blocked',reason_code='revoked',prompt='',images='',finished_at=? WHERE id=?", (now, command_id))
+            staged_rows = self.store.db.execute("SELECT * FROM task_replies WHERE state='staged' ORDER BY queued_at ASC").fetchall()
+            if staged_rows:
+                busy_devices = {
+                    r["device_id"]
+                    for r in self.store.db.execute(
+                        "SELECT DISTINCT device_id FROM task_replies WHERE state IN ('queued','dispatching','running')"
+                    ).fetchall()
+                }
+                for srow in staged_rows:
+                    if not self._valid_reader(srow["reader_id"]):
+                        self.store.db.execute(
+                            "UPDATE task_replies SET state='blocked',reason_code='revoked',prompt='',images='',spawn_title='',finished_at=? WHERE id=?",
+                            (now, srow["id"]),
+                        )
+                        continue
+                    try:
+                        dev_id, _, dev_row, stask = self._task(srow["task_id"])
+                    except HTTPException:
+                        self.store.db.execute(
+                            "UPDATE task_replies SET state='blocked',reason_code='unavailable',prompt='',images='',spawn_title='',finished_at=? WHERE id=?",
+                            (now, srow["id"]),
+                        )
+                        continue
+                    if dev_row["archived"]:
+                        self.store.db.execute(
+                            "UPDATE task_replies SET state='blocked',reason_code='archived',prompt='',images='',spawn_title='',finished_at=? WHERE id=?",
+                            (now, srow["id"]),
+                        )
+                        continue
+                    upstream_failed = stask.get("status") == "error" or bool(
+                        self.store.db.execute(
+                            "SELECT 1 FROM task_replies WHERE task_id=? AND id!=? "
+                            "AND state IN ('failed','blocked','uncertain') AND reason_code!='cancelled' "
+                            "AND finished_at IS NOT NULL AND finished_at>=? LIMIT 1",
+                            (srow["task_id"], srow["id"], srow["queued_at"]),
+                        ).fetchone()
+                    )
+                    if upstream_failed:
+                        self.store.db.execute(
+                            "UPDATE task_replies SET state='blocked',reason_code='upstream_error',prompt='',images='',spawn_title='',finished_at=? WHERE id=?",
+                            (now, srow["id"]),
+                        )
+                        continue
+                    if (
+                        dev_id not in busy_devices
+                        and now - dev_row["last_seen"] < ONLINE_SECONDS
+                        and stask.get("status") in {"completed", "idle"}
+                    ):
+                        self.store.db.execute(
+                            "UPDATE task_replies SET state='queued',spawn_title='',expires_at=? WHERE id=? AND state='staged'",
+                            (now + 120, srow["id"]),
+                        )
+                        busy_devices.add(dev_id)
             self.controls.expire_invalid()
             locals_ = [r["id"] for r in self.store.db.execute("SELECT id FROM devices WHERE local=1").fetchall()] if self.local_enabled else []
         if self.executor:
@@ -630,7 +983,7 @@ def install_reply_routes(app, store, perform):
     @app.get("/api/native/tasks/reply")
     def get_reply(request: Request, task_id: str, request_id: str | None = None):
         result = perform(request, lambda reader: service.get(reader, task_id, request_id))
-        if not request_id and result.get("available"):
+        if not request_id and (result.get("available") or result.get("can_stage")):
             with store.lock:
                 _, source_id, task, _ = service._task(task_id)
                 local = task["local"]
@@ -641,14 +994,46 @@ def install_reply_routes(app, store, perform):
                     # Recheck identity, expiry and task lifecycle after filesystem I/O.
                     result = perform(request, lambda reader: service.get(reader, task_id))
                     if not inspection.get("available"):
+                        result.pop("can_stage", None)
                         result.update(available=False, reason=inspection.get("reason") or REASONS["unavailable"])
                 except (OSError, ValueError):
+                    result.pop("can_stage", None)
                     result.update(available=False, reason=REASONS["unavailable"])
         return result
 
     @app.post("/api/native/tasks/reply")
     def send_reply(data: ReplyInput, request: Request):
         return perform(request, lambda reader: service.enqueue(reader, data), write=True)
+
+    @app.post("/api/native/tasks/reply/cancel")
+    def cancel_staged_reply(data: CancelReplyInput, request: Request):
+        return perform(request, lambda reader: service.cancel_staged(reader, data), write=True)
+
+    @app.get("/api/native/tasks/handoff")
+    def get_handoff(request: Request, task_id: str):
+        base = perform(request, lambda reader: service.handoff_base(task_id))
+        local_final = None
+        local_stream = None
+        results_svc = getattr(app.state, "task_results", None)
+        if base["local"] and base["sync_output"] and results_svc is not None:
+            try:
+                local_final = results_svc.local.read(base["source_id"])
+            except Exception:
+                local_final = None
+            try:
+                stream_state = results_svc.streams.read_full_state(base["source_id"], depth="light")
+                if stream_state is not None:
+                    local_stream = stream_state[0]
+            except Exception:
+                local_stream = None
+        usage_svc = getattr(app.state, "usage", None)
+        usage_summary = usage_svc.summary() if usage_svc is not None else None
+        return service.assemble_handoff_payload(
+            base,
+            usage_summary=usage_summary,
+            local_final=local_final,
+            local_stream=local_stream,
+        )
 
     @app.post("/api/native/tasks/start")
     def start_task(data: TaskStartInput, request: Request):

@@ -160,6 +160,10 @@ public final class NativeNewTaskSheet {
     private final String token;
     private final Host host;
     private final List<DeviceOption> devices;
+    private final JSONObject usageSnapshot;
+    private final boolean handoffMode;
+    private final String handoffSourceTool;
+    private String initialAdvisorOverride;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final LivePresentationSheet sheet;
@@ -167,8 +171,8 @@ public final class NativeNewTaskSheet {
     private DeviceOption selectedDevice;
     private ProjectOption selectedProject;
     private String selectedTool = "";
-    private final TextView deviceValue, projectValue, statusView, submitButton, imageBadge;
-    private final LinearLayout toolRow, attachmentRow, imageBtn, micBtn;
+    private final TextView deviceValue, projectValue, advisorText, statusView, submitButton, imageBadge;
+    private final LinearLayout toolRow, advisorBox, attachmentRow, imageBtn, micBtn;
     private final HorizontalScrollView attachmentScroll;
     private final EditText promptInput;
     private final List<NativeImageAttachment.Item> attachments = new ArrayList<>();
@@ -182,12 +186,37 @@ public final class NativeNewTaskSheet {
 
     public NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
                               String preferredDeviceId, String token, Host host) {
+        this(activity, ui, devices, preferredDeviceId, null, null, token, host);
+    }
+
+    public NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
+                              String preferredDeviceId, JSONObject usageSnapshot, String token, Host host) {
+        this(activity, ui, devices, preferredDeviceId, usageSnapshot, null, token, host);
+    }
+
+    public static NativeNewTaskSheet forHandoff(Activity activity, NativeUi ui, List<DeviceOption> devices,
+                                                JSONObject usageSnapshot, JSONObject handoffPayload,
+                                                String token, Host host) {
+        String devId = handoffPayload == null ? "" : handoffPayload.optString("device_id", "");
+        return new NativeNewTaskSheet(activity, ui, devices, devId, usageSnapshot, handoffPayload, token, host);
+    }
+
+    private NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
+                               String preferredDeviceId, JSONObject usageSnapshot, JSONObject handoffPayload,
+                               String token, Host host) {
         this.activity = activity;
         this.ui = ui;
         this.devices = devices;
+        this.usageSnapshot = usageSnapshot;
+        this.handoffMode = handoffPayload != null;
+        this.handoffSourceTool = handoffPayload == null ? "" : handoffPayload.optString("source_tool", "");
+        this.initialAdvisorOverride = handoffPayload == null ? "" : handoffPayload.optString("advisor_summary", "").trim();
         this.token = token;
         this.host = host;
-        this.sheet = new LivePresentationSheet(activity, "新建远程任务", "关闭新建任务");
+        this.sheet = new LivePresentationSheet(
+                activity,
+                handoffMode ? "跨工具接力转交" : "新建远程任务",
+                handoffMode ? "关闭跨工具转交" : "关闭新建任务");
 
         selectedDevice = devices.get(0);
         if (preferredDeviceId != null && !preferredDeviceId.isEmpty()) {
@@ -199,10 +228,28 @@ public final class NativeNewTaskSheet {
             }
         }
         selectedProject = selectedDevice.projects.get(0);
-        selectedTool = defaultToolFor(selectedDevice.supportedTools, selectedProject.tools);
+        if (handoffPayload != null) {
+            String wantedProjId = handoffPayload.optString("project_id", "");
+            for (ProjectOption p : selectedDevice.projects) {
+                if (p.id.equals(wantedProjId)) {
+                    selectedProject = p;
+                    break;
+                }
+            }
+        }
+        String recFromHandoff = handoffPayload == null ? "" : handoffPayload.optString("recommended_tool", "");
+        if (!recFromHandoff.isEmpty() && selectedDevice.supportedTools.contains(recFromHandoff)) {
+            selectedTool = recFromHandoff;
+        } else {
+            selectedTool = chooseRecommendedTool(selectedDevice, selectedProject);
+        }
 
         LinearLayout form = ui.column();
-        TextView intro = ui.text("选择在线电脑与历史活跃项目目录，直接远程拉起新对话", 13);
+        TextView intro = ui.text(
+                handoffMode
+                        ? "已自动提取原会话目标、中断原因与未提交变更，切换另一代理工具在同一项目目录无缝接续"
+                        : "选择在线电脑与历史活跃项目目录，结合实时额度余量调度合适工具",
+                13);
         intro.setTextColor(ui.muted);
         form.addView(intro, wrap());
         form.addView(ui.space(14));
@@ -217,17 +264,30 @@ public final class NativeNewTaskSheet {
         form.addView(projectCard, wrap());
         form.addView(ui.space(14));
 
-        TextView toolHeading = ui.text("代理工具", 13);
+        TextView toolHeading = ui.text(handoffMode ? "接手代理工具（含实时余量）" : "代理工具（含实时余量）", 13);
         toolHeading.setTextColor(ui.muted);
         form.addView(toolHeading, wrap());
         form.addView(ui.space(8));
         toolRow = ui.row();
         form.addView(toolRow, wrap());
+
+        advisorBox = ui.row();
+        advisorBox.setGravity(Gravity.CENTER_VERTICAL);
+        advisorBox.setBackground(ui.rounded(ui.soft, 12));
+        advisorBox.setPaddingRelative(ui.dp(11), ui.dp(8), ui.dp(11), ui.dp(8));
+        advisorBox.setVisibility(View.GONE);
+        advisorText = ui.text("", 12, false);
+        advisorText.setTextColor(ui.text);
+        advisorText.setLineSpacing(ui.dp(2f), 1.05f);
+        advisorBox.addView(advisorText, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams advLp = wrap();
+        advLp.topMargin = ui.dp(8);
+        form.addView(advisorBox, advLp);
         form.addView(ui.space(14));
 
         LinearLayout promptHeader = ui.row();
         promptHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView promptHeading = ui.text("首条任务指令", 13);
+        TextView promptHeading = ui.text(handoffMode ? "接力上下文指令（可按需微调）" : "首条任务指令", 13);
         promptHeading.setTextColor(ui.muted);
         promptHeader.addView(promptHeading, new LinearLayout.LayoutParams(0, -2, 1));
 
@@ -311,12 +371,34 @@ public final class NativeNewTaskSheet {
         form.addView(statusView, wrap());
         form.addView(ui.space(16));
 
-        submitButton = ui.button("发起新任务", true, this::submit);
+        submitButton = ui.button(handoffMode ? "立即转交启动" : "发起新任务", true, this::submit);
         form.addView(submitButton, wrap());
+
+        if (handoffPayload != null) {
+            String prefill = handoffPayload.optString("handoff_prompt", "").trim();
+            if (!prefill.isEmpty()) {
+                promptInput.setText(prefill);
+                promptInput.setSelection(promptInput.length());
+            }
+        }
 
         sheet.body(form);
         sheet.setOnDismissListener(ignored -> dispose());
         refreshSelectionUi();
+    }
+
+    private String chooseRecommendedTool(DeviceOption dev, ProjectOption proj) {
+        NativeUsageAdvisorPolicy.Advice advice = NativeUsageAdvisorPolicy.evaluate(
+                usageSnapshot,
+                dev.id,
+                dev.supportedTools,
+                proj == null ? Collections.<String>emptyList() : proj.tools,
+                handoffMode && dev.supportedTools.size() > 1 ? handoffSourceTool : "",
+                System.currentTimeMillis());
+        if (!advice.recommendedTool.isEmpty() && dev.supportedTools.contains(advice.recommendedTool)) {
+            return advice.recommendedTool;
+        }
+        return defaultToolFor(dev.supportedTools, proj == null ? null : proj.tools);
     }
 
     public void show() {
@@ -359,34 +441,71 @@ public final class NativeNewTaskSheet {
     private void refreshSelectionUi() {
         deviceValue.setText(selectedDevice.name + " · " + selectedDevice.platform);
         projectValue.setText(selectedProject.name + (selectedDevice.projects.size() > 1 ? "（共 " + selectedDevice.projects.size() + " 个项目）" : ""));
+        NativeUsageAdvisorPolicy.Advice advice = NativeUsageAdvisorPolicy.evaluate(
+                usageSnapshot,
+                selectedDevice.id,
+                selectedDevice.supportedTools,
+                selectedProject == null ? Collections.<String>emptyList() : selectedProject.tools,
+                handoffMode && selectedDevice.supportedTools.size() > 1 ? handoffSourceTool : "",
+                System.currentTimeMillis());
         toolRow.removeAllViews();
         for (int i = 0; i < selectedDevice.supportedTools.size(); i++) {
             final String tool = selectedDevice.supportedTools.get(i);
             boolean active = tool.equals(selectedTool);
-            LinearLayout chip = ui.row();
+            NativeUsageAdvisorPolicy.ToolAdvice ta = advice.byTool.get(tool);
+
+            LinearLayout chip = ui.column();
             chip.setGravity(Gravity.CENTER);
-            chip.setMinimumHeight(ui.dp(44));
-            chip.setPadding(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8));
-            chip.setBackground(ui.ripple(active ? ui.soft : ui.surface, 14));
-            chip.addView(ui.brand(tool, 15));
+            chip.setMinimumHeight(ui.dp(54));
+            chip.setPadding(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(7));
+            chip.setBackground(active ? ui.borderedRipple(ui.soft, 14) : ui.ripple(ui.surface, 14));
+
+            LinearLayout topLine = ui.row();
+            topLine.setGravity(Gravity.CENTER);
+            topLine.addView(ui.brand(tool, 15));
             String shortTool = "claude".equals(tool) ? "Claude" : NativeListPresentation.toolLabel(tool);
             TextView label = ui.text(shortTool, 12f, active);
             label.setTextColor(active ? ui.text : ui.muted);
             label.setSingleLine(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMarginStart(ui.dp(5));
-            chip.addView(label, lp);
+            topLine.addView(label, lp);
+            chip.addView(topLine, new LinearLayout.LayoutParams(-2, -2));
+
+            if (ta != null && !ta.badge.isEmpty()) {
+                String badgeStr = handoffMode && tool.equals(handoffSourceTool) ? "原会话 · " + ta.badge : ta.badge;
+                TextView quotaTag = ui.text(badgeStr, 10.5f, tool.equals(advice.recommendedTool));
+                quotaTag.setSingleLine(true);
+                quotaTag.setEllipsize(TextUtils.TruncateAt.END);
+                int tagColor = NativeUsageAdvisorPolicy.STATE_EXHAUSTED.equals(ta.state) ? ui.errCoral
+                        : NativeUsageAdvisorPolicy.STATE_OVERPACE.equals(ta.state) ? ui.gateAmber
+                        : NativeUsageAdvisorPolicy.STATE_HEALTHY.equals(ta.state) ? ui.okEmerald : ui.muted;
+                quotaTag.setTextColor(tagColor);
+                LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(-2, -2);
+                qLp.topMargin = ui.dp(3);
+                chip.addView(quotaTag, qLp);
+            }
+
             chip.setClickable(true);
             chip.setFocusable(true);
             chip.setAccessibilityDelegate(NativeUi.buttonAccessibility());
             chip.setOnClickListener(v -> {
                 if (submitting || tool.equals(selectedTool)) return;
+                initialAdvisorOverride = "";
                 selectedTool = tool;
                 refreshSelectionUi();
             });
             LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             if (i > 0) chipParams.setMarginStart(ui.dp(8));
             toolRow.addView(chip, chipParams);
+        }
+
+        String bannerMsg = !initialAdvisorOverride.isEmpty() ? initialAdvisorOverride : advice.summary;
+        if (bannerMsg != null && !bannerMsg.isEmpty()) {
+            advisorText.setText(bannerMsg);
+            advisorBox.setVisibility(View.VISIBLE);
+        } else {
+            advisorBox.setVisibility(View.GONE);
         }
         updateControls();
     }
@@ -401,7 +520,9 @@ public final class NativeNewTaskSheet {
         boolean canSubmit = !submitting && !imageBusy && hasPrompt && !selectedTool.isEmpty() && selectedProject != null;
         submitButton.setEnabled(canSubmit);
         submitButton.setAlpha(canSubmit ? 1f : 0.5f);
-        submitButton.setText(imageBusy ? "正在读取图片…" : submitting ? "正在创建会话…" : "发起新任务");
+        submitButton.setText(imageBusy ? "正在读取图片…"
+                : submitting ? (handoffMode ? "正在拉起接力会话…" : "正在创建会话…")
+                : (handoffMode ? "立即转交启动" : "发起新任务"));
         promptInput.setEnabled(!submitting && !imageBusy);
         imageBtn.setEnabled(!submitting && !imageBusy);
         imageBtn.setAlpha(!submitting && !imageBusy ? 1f : 0.5f);
@@ -557,9 +678,10 @@ public final class NativeNewTaskSheet {
         for (DeviceOption dev : devices) {
             boolean active = dev.id.equals(selectedDevice.id);
             picker.choice(dev.name + " · " + dev.platform, dev.projects.size() + " 个项目", active, () -> {
+                initialAdvisorOverride = "";
                 selectedDevice = dev;
                 selectedProject = dev.projects.get(0);
-                selectedTool = defaultToolFor(dev.supportedTools, selectedProject.tools);
+                selectedTool = chooseRecommendedTool(dev, selectedProject);
                 refreshSelectionUi();
             });
         }
@@ -581,8 +703,9 @@ public final class NativeNewTaskSheet {
                 hint.append(NativeListPresentation.toolLabel(proj.tools.get(i)));
             }
             picker.choice(proj.name, hint.toString(), active, () -> {
+                initialAdvisorOverride = "";
                 selectedProject = proj;
-                selectedTool = defaultToolFor(selectedDevice.supportedTools, proj.tools);
+                selectedTool = chooseRecommendedTool(selectedDevice, proj);
                 refreshSelectionUi();
             });
         }

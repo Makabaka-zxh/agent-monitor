@@ -1320,6 +1320,10 @@ public final class MainActivity extends Activity {
             String depthLabel = "full".equals(streamDepth()) ? "完整原始" : "轻量精选";
             dialog.action("会话流深度（当前：" + depthLabel + "）", this::showStreamDepthSheet);
         }
+        if (canHandoffTask(task, device)) {
+            final String handoffTaskId = selectedId;
+            dialog.action("跨工具接力转交…", () -> openHandoffSheet(handoffTaskId));
+        }
         if (taskResults != null || taskStreamView != null) {
             dialog.action(taskStreamView != null ? "刷新会话流与状态" : "刷新最终结果与状态", () -> {
                 if (taskStreamView != null) taskStreamView.refreshNow();
@@ -1345,6 +1349,90 @@ public final class MainActivity extends Activity {
         newTaskSheet = null;
         dialog.dismiss();
     }
+    private boolean canHandoffTask(JSONObject task, JSONObject computer) {
+        if (stale() || task == null || computer == null || !computer.optBoolean("online")) return false;
+        java.util.List<String> tools = NativeNewTaskSheet.parseTools(computer.optJSONArray("supported_tools"));
+        java.util.List<NativeNewTaskSheet.ProjectOption> projects = NativeNewTaskSheet.parseProjects(computer.optJSONArray("projects"));
+        if (tools.isEmpty() || projects.isEmpty()) return false;
+        String currentTool = task.optString("tool", "");
+        for (String candidate : tools) {
+            if (!candidate.equals(currentTool)) return true;
+        }
+        return false;
+    }
+    private void bindTaskHandoffAction(JSONObject task, JSONObject computer) {
+        if (taskResults == null) return;
+        if (canHandoffTask(task, computer)) {
+            final String tid = task.optString("id", selectedId);
+            taskResults.setOnHandoffRequested(() -> openHandoffSheet(tid));
+        } else {
+            taskResults.setOnHandoffRequested(null);
+        }
+    }
+    private boolean handoffLoading;
+    private void openHandoffSheet(String taskId) {
+        if (!visible || isFinishing() || isDestroyed() || loadedToken.isEmpty() || handoffLoading || taskId == null || taskId.isEmpty()) return;
+        java.util.List<NativeNewTaskSheet.DeviceOption> eligible = NativeNewTaskSheet.eligibleDevices(snapshot, stale());
+        if (eligible.isEmpty()) {
+            notice(NativeNewTaskSheet.emptyEligibilityHint(snapshot, stale()));
+            return;
+        }
+        final String path = NativeApi.taskPath("handoff", taskId);
+        if (path.isEmpty()) {
+            notice("任务标识无效，无法发起转交");
+            return;
+        }
+        handoffLoading = true;
+        notice("正在提取会话上下文与实时额度建议…");
+        final String token = loadedToken;
+        final long epoch = sessionEpoch;
+        worker.execute(() -> {
+            JSONObject handoff = null;
+            NativeApi.Failure err = null;
+            try {
+                handoff = NativeApi.call("GET", path, null, token);
+            } catch (NativeApi.Failure failure) {
+                err = failure;
+            }
+            final JSONObject payload = handoff;
+            final NativeApi.Failure failure = err;
+            handler.post(() -> {
+                handoffLoading = false;
+                if (!valid(token, epoch) || !visible || isFinishing() || isDestroyed()) return;
+                if (failure != null || payload == null) {
+                    if (failure != null && (failure.status == 401 || failure.status == 403)) {
+                        invalidate(token);
+                        return;
+                    }
+                    notice(failure != null ? failure.getMessage() : "暂时无法生成跨工具转交上下文");
+                    return;
+                }
+                java.util.List<NativeNewTaskSheet.DeviceOption> currentEligible = NativeNewTaskSheet.eligibleDevices(snapshot, stale());
+                if (currentEligible.isEmpty()) {
+                    notice(NativeNewTaskSheet.emptyEligibilityHint(snapshot, stale()));
+                    return;
+                }
+                dismissNewTaskSheet();
+                JSONObject usageObj = snapshot == null ? null : snapshot.optJSONObject("usage");
+                NativeNewTaskSheet dialog = NativeNewTaskSheet.forHandoff(
+                        this, ui, currentEligible, usageObj, payload, token, new NativeNewTaskSheet.Host() {
+                            @Override public boolean connected() { return valid(token, epoch) && visible; }
+                            @Override public void refreshNow() { nextSnapshot = 0; fetchSnapshot(); }
+                            @Override public void openCreatedTask(String createdId) {
+                                newTaskSheet = null;
+                                if (createdId != null && !createdId.isEmpty() && valid(token, epoch)) {
+                                    focusPendingOnOpen = true;
+                                    navigate("task", createdId);
+                                }
+                            }
+                            @Override public void notice(String message) { if (visible) MainActivity.this.notice(message); }
+                        });
+                newTaskSheet = dialog;
+                try { dialog.show(); }
+                catch (RuntimeException e) { dismissNewTaskSheet(); notice("暂时无法打开跨工具转交面板，请重试"); }
+            });
+        });
+    }
     private void showNewTaskSheet(String preferredDeviceId) {
         if (!visible || isFinishing() || isDestroyed() || loadedToken.isEmpty()) return;
         java.util.List<NativeNewTaskSheet.DeviceOption> eligible = NativeNewTaskSheet.eligibleDevices(snapshot, stale());
@@ -1355,7 +1443,8 @@ public final class MainActivity extends Activity {
         dismissNewTaskSheet();
         final String token = loadedToken;
         final long epoch = sessionEpoch;
-        NativeNewTaskSheet dialog = new NativeNewTaskSheet(this, ui, eligible, preferredDeviceId, token, new NativeNewTaskSheet.Host() {
+        JSONObject usageObj = snapshot == null ? null : snapshot.optJSONObject("usage");
+        NativeNewTaskSheet dialog = new NativeNewTaskSheet(this, ui, eligible, preferredDeviceId, usageObj, token, new NativeNewTaskSheet.Host() {
             @Override public boolean connected() { return valid(token, epoch) && visible; }
             @Override public void refreshNow() { nextSnapshot = 0; fetchSnapshot(); }
             @Override public void openCreatedTask(String taskId) {
@@ -2034,6 +2123,7 @@ public final class MainActivity extends Activity {
         boolean sync = syncOutput();
         taskDetail.update(task, device, stale(), sync);
         taskStreamView.updateTaskContext(task, device, stale(), sync, streamDepth());
+        bindTaskHandoffAction(task, device);
         results.update(task, sync);
         if (hasPendingDocumentResult) {
             hasPendingDocumentResult = false;
@@ -2277,6 +2367,7 @@ public final class MainActivity extends Activity {
         accordionCard.addView(taskInfoBody, wrap());
         column.addView(accordionCard, wrap());
         updateTaskInfoAccordionSummary(task);
+        bindTaskHandoffAction(task, device);
 
         // Sticky Bottom Liquid Glass Composer Dock (Zone 4)
         if (interactive) {
@@ -2370,6 +2461,7 @@ public final class MainActivity extends Activity {
                 bindDevPreviewSection(taskPreviewSection, true, task, computer);
                 if (taskUsage != null) taskUsage.update(task);
                 if (taskStreamView != null) taskStreamView.updateTaskContext(task, computer, stale(), sync, streamDepth());
+                bindTaskHandoffAction(task, computer);
                 if (taskResults != null) taskResults.update(task, sync);
                 if (archiveButton != null) archiveButton.setText(task.optBoolean("archived") ? "恢复任务" : "归档任务");
                 updateTaskInfoAccordionSummary(task);

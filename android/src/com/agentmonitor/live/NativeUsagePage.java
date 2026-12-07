@@ -29,7 +29,7 @@ public final class NativeUsagePage {
     private final List<QuotaRow> quotas = new ArrayList<>();
     private String signature = "";
     private TextView status, refresh;
-    private LinearLayout officialSection, localSection;
+    private LinearLayout officialSection, projectSection, localSection;
     private JSONObject summary;
     private boolean busy, failed;
     private static final class Selection {
@@ -101,6 +101,11 @@ public final class NativeUsagePage {
         officialTitle.setContentDescription("官方额度 · 服务方实际读数，各窗口独立已用百分比");
         officialSection.addView(officialTitle, wrap());
         view.addView(officialSection, wrap());
+
+        projectSection = ui.column();
+        renderProjectAttribution();
+        view.addView(projectSection, wrap());
+
         localSection = ui.column(); TextView localTitle = ui.heading("本地 Token", 20);
         localTitle.setContentDescription("本地使用 · 已记录 Token，与官方额度分别统计，可能有历史缺口");
         localSection.addView(localTitle, wrap());
@@ -127,18 +132,192 @@ public final class NativeUsagePage {
             official |= card.quotaView.getVisibility() == View.VISIBLE;
             local |= card.view.getVisibility() == View.VISIBLE;
         }
+        boolean hasProjects = projectSection != null && projectSection.getChildCount() > 0;
         officialSection.setVisibility(official ? View.VISIBLE : View.GONE);
+        if (projectSection != null) {
+            projectSection.setVisibility(hasProjects ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) projectSection.getLayoutParams();
+            int pGap = hasProjects && official ? ui.dp(36) : 0;
+            if (pLp.topMargin != pGap) { pLp.topMargin = pGap; projectSection.setLayoutParams(pLp); }
+        }
         localSection.setVisibility(local ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams spacing = (LinearLayout.LayoutParams) localSection.getLayoutParams();
-        int gap = official ? ui.dp(36) : 0;
+        int gap = (official || hasProjects) ? ui.dp(36) : 0;
         if (spacing.topMargin != gap) { spacing.topMargin = gap; localSection.setLayoutParams(spacing); }
     }
     private void updateStatus() {
+        boolean anyVisible = officialSection.getVisibility() == View.VISIBLE
+                || (projectSection != null && projectSection.getVisibility() == View.VISIBLE)
+                || localSection.getVisibility() == View.VISIBLE;
         String text = failed ? summary == null ? "暂时无法读取用量" : "连接暂不可用，显示上次记录"
                 : busy ? "正在读取用量" : summary == null ? "等待用量记录"
-                : officialSection.getVisibility() != View.VISIBLE && localSection.getVisibility() != View.VISIBLE ? "暂无可用用量记录" : "";
+                : !anyVisible ? "暂无可用用量记录" : "";
         setText(status, text); status.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE); status.setTextColor(failed ? ui.warning : ui.muted);
         refresh.setEnabled(!busy); refresh.setAlpha(busy ? .55f : 1f); setText(refresh, busy ? "正在更新" : "刷新用量");
+    }
+
+    private void renderProjectAttribution() {
+        projectSection.removeAllViews();
+        JSONObject attr = summary == null ? null : summary.optJSONObject("project_attribution");
+        JSONArray projects = attr == null ? null : attr.optJSONArray("projects");
+        if (projects == null || projects.length() == 0) {
+            projectSection.setVisibility(View.GONE);
+            return;
+        }
+        LinearLayout headerRow = ui.row();
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = ui.heading("项目消耗归因", 20);
+        headerRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView helpBtn = ui.quietButton("说明", () -> help.show(
+                "项目消耗归因",
+                "按北京时间统计最近 7 天及今日各项目已采集对话的 Token 消耗排行与工具构成\n\n"
+                        + "占比分母为最近 7 天全部已采集 Token 总量（含已不在活跃任务列表中的历史对话），因此各项目占比之和可能小于 100%\n\n"
+                        + "隐私边界：用量账本仅存储去标识化的单向会话哈希与数值，不落盘任何目录路径；项目名称仅在展示时与当前工作台任务摘要做内存关联"));
+        helpBtn.setTextSize(13f);
+        helpBtn.setTypeface(ui.regular);
+        helpBtn.setMinHeight(ui.dp(32));
+        helpBtn.setPaddingRelative(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        headerRow.addView(helpBtn);
+        projectSection.addView(headerRow, wrap());
+
+        LinearLayout card = ui.card();
+        card.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18));
+        card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        LinearLayout.LayoutParams cardLp = wrap();
+        cardLp.topMargin = ui.dp(16);
+
+        Long totalWeek = number(attr, "total_week_tokens");
+        Long totalToday = number(attr, "total_today_tokens");
+        TextView subHeader = ui.text(
+                "近 7 天总计 " + NativeUsageFormat.compact(totalWeek) + " Token"
+                        + (totalToday != null && totalToday > 0 ? " · 今日 " + NativeUsageFormat.compact(totalToday) : ""),
+                12.5f);
+        ui.applyTabular(subHeader);
+        subHeader.setTextColor(ui.muted);
+        card.addView(subHeader, wrap());
+
+        int limit = Math.min(projects.length(), 8);
+        for (int i = 0; i < limit; i++) {
+            JSONObject item = projects.optJSONObject(i);
+            if (item == null) continue;
+            String projName = LivePresentation.clean(item.optString("project", ""), 64);
+            if (projName.isEmpty()) continue;
+            long weekTok = item.optLong("week_tokens", 0L);
+            long todayTok = item.optLong("today_tokens", 0L);
+            double sharePct = item.optDouble("share_percent", 0.0);
+            int taskCount = item.optInt("task_count", 0);
+
+            card.addView(ui.space(i == 0 ? 16 : 18));
+
+            LinearLayout topLine = ui.row();
+            topLine.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameView = ui.text(projName, 14.5f, true);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, -2, 1);
+            nameLp.setMarginEnd(ui.dp(10));
+            topLine.addView(nameView, nameLp);
+
+            TextView shareView = ui.tabular(NativeUsageFormat.percentage(Double.valueOf(sharePct)), 15, true);
+            shareView.setGravity(Gravity.END);
+            topLine.addView(shareView);
+            card.addView(topLine, wrap());
+
+            JSONArray byTool = item.optJSONArray("by_tool");
+            card.addView(ui.space(7));
+            ProjectToolBar bar = new ProjectToolBar(byTool, sharePct);
+            card.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(7)));
+
+            card.addView(ui.space(6));
+            StringBuilder meta = new StringBuilder();
+            meta.append("近 7 天 ").append(NativeUsageFormat.compact(Long.valueOf(weekTok)));
+            if (todayTok > 0) meta.append(" · 今日 ").append(NativeUsageFormat.compact(Long.valueOf(todayTok)));
+            if (taskCount > 0) meta.append(" · ").append(taskCount).append(" 个对话");
+            if (byTool != null && byTool.length() > 0) {
+                meta.append("  (");
+                int shownTools = 0;
+                for (int tIdx = 0; tIdx < Math.min(byTool.length(), 3); tIdx++) {
+                    JSONObject tb = byTool.optJSONObject(tIdx);
+                    if (tb == null) continue;
+                    String tName = tb.optString("tool", "");
+                    long tWeek = tb.optLong("week_tokens", 0L);
+                    if (tWeek <= 0) continue;
+                    if (shownTools > 0) meta.append(" / ");
+                    String shortLabel = "codex".equals(tName) ? "Codex" : "antigravity".equals(tName) ? "AGY" : "Claude";
+                    meta.append(shortLabel).append(' ').append(NativeUsageFormat.compact(Long.valueOf(tWeek)));
+                    shownTools++;
+                }
+                meta.append(')');
+            }
+            TextView metaView = ui.text(meta.toString(), 12f);
+            ui.applyTabular(metaView);
+            metaView.setTextColor(ui.muted);
+            card.addView(metaView, wrap());
+        }
+        projectSection.addView(card, cardLp);
+    }
+
+    private final class ProjectToolBar extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private final int[] colors;
+        private final float[] weights;
+        private final float fillFraction;
+
+        ProjectToolBar(JSONArray byTool, double sharePercent) {
+            super(ui.activity);
+            this.fillFraction = (float) Math.max(0.04, Math.min(1.0, sharePercent / 100.0));
+            int n = byTool == null ? 0 : Math.min(byTool.length(), 4);
+            List<Integer> cList = new ArrayList<>();
+            List<Float> wList = new ArrayList<>();
+            float sum = 0f;
+            for (int i = 0; i < n; i++) {
+                JSONObject tb = byTool.optJSONObject(i);
+                if (tb == null) continue;
+                long tok = tb.optLong("week_tokens", 0L);
+                if (tok <= 0) continue;
+                cList.add(Integer.valueOf(ui.toolAccent(tb.optString("tool", "claude"))));
+                wList.add(Float.valueOf((float) tok));
+                sum += (float) tok;
+            }
+            if (cList.isEmpty() || sum <= 0f) {
+                colors = new int[]{ui.accent};
+                weights = new float[]{1f};
+            } else {
+                colors = new int[cList.size()];
+                weights = new float[wList.size()];
+                for (int i = 0; i < cList.size(); i++) {
+                    colors[i] = cList.get(i).intValue();
+                    weights[i] = wList.get(i).floatValue() / sum;
+                }
+            }
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float r = h / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ui.soft);
+            rect.set(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, r, r, paint);
+
+            float activeW = Math.max(h, w * fillFraction);
+            float gap = colors.length > 1 ? Math.max(1.5f, ui.dp(1.5f)) : 0f;
+            float avail = Math.max(2f, activeW - gap * (colors.length - 1));
+            float x = 0f;
+            for (int i = 0; i < colors.length; i++) {
+                float segW = avail * weights[i];
+                paint.setColor(colors[i]);
+                rect.set(x, 0f, Math.min(activeW, x + segW), h);
+                canvas.drawRoundRect(rect, r, r, paint);
+                x += segW + gap;
+            }
+        }
     }
     private final class ProviderCard {
         final String tool;
