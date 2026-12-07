@@ -839,7 +839,13 @@ class TaskReplies:
             if running:
                 return {"command": None, "cancel_ids": cancel_ids, 'catalog_requests': self.controls.take_catalog_requests(device_id)}
             command = self._claim(device_id)
-            return {"command": command, "cancel_ids": cancel_ids, 'catalog_requests': self.controls.take_catalog_requests(device_id)}
+            resp = {"command": command, "cancel_ids": cancel_ids, 'catalog_requests': self.controls.take_catalog_requests(device_id)}
+            ws_svc = getattr(self, "workspace_actions", None)
+            if command is None and ws_svc is not None:
+                ws_action = ws_svc.claim_for_agent(device_id)
+                if ws_action is not None:
+                    resp["workspace_action"] = ws_action
+            return resp
 
     def _tick(self):
         if self.stopping.is_set():

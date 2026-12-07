@@ -31,6 +31,11 @@ public final class NativeApiRequestTest {
         check(!NativeApi.allowedRequest("POST", NativeApi.taskPath("handoff", task)), "handoff context query does not mutate");
         check(!NativeApi.allowedRequest("GET", "/api/native/tasks/handoff"), "handoff requires explicit task_id");
         check(!NativeApi.allowedDownload(NativeApi.taskPath("handoff", task)), "handoff JSON is not a file download");
+        check(NativeApi.allowedRequest("GET", NativeApi.taskPath("actions", task)), "workspace actions capability query admitted");
+        check(NativeApi.allowedRequest("GET", NativeApi.taskPath("actions", task, "request_id", uuid)), "workspace action status query admitted");
+        check(NativeApi.allowedRequest("POST", "/api/native/tasks/actions"), "allowlisted workspace action POST admitted");
+        check(!NativeApi.allowedRequest("GET", "/api/native/tasks/actions"), "workspace actions require explicit task_id");
+        check(!NativeApi.allowedDownload(NativeApi.taskPath("actions", task)), "workspace actions JSON is not a file download");
         check(NativeApi.allowedRequest("GET", NativeApi.taskPath("controls", task)), "controls bound to one task");
         check(NativeApi.allowedRequest("POST", "/api/native/tasks/controls/decision"), "explicit native decision admitted");
         check(!NativeApi.allowedRequest("GET", "/api/native/tasks/controls/decision"), "GET cannot approve");

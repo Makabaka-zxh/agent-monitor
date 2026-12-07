@@ -149,6 +149,7 @@ public final class MainActivity extends Activity {
     private NativePages.TaskDetail taskDetail;
     private NativeTaskResults taskResults;
     private NativeSessionStreamView taskStreamView;
+    private NativeWorkspaceActionsCard workspaceActionsCard;
     private ScrollView claudeChangesScroll, claudeFilesScroll;
     private NativeDiffCard claudeSessionDiffCard;
     private View claudeChangesEmpty;
@@ -607,6 +608,7 @@ public final class MainActivity extends Activity {
         dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet();
         if (taskResults != null) { taskResults.dispose(); taskResults = null; }
         if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; }
+        if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; }
         claudeChangesScroll = null; claudeFilesScroll = null; claudeSessionDiffCard = null; claudeChangesEmpty = null; claudeTopTabPills = null; claudeSessionDiffFiles = 0;
         taskHeadingTitle = null; taskHeadingTool = null;
         taskPreviewSection = null; devicePreviewSection = null; deviceNewTaskButton = null;
@@ -1324,6 +1326,12 @@ public final class MainActivity extends Activity {
             final String handoffTaskId = selectedId;
             dialog.action("跨工具接力转交…", () -> openHandoffSheet(handoffTaskId));
         }
+        if (workspaceActionsCard != null && claudeChangesScroll != null) {
+            dialog.action("一键跑测与 Git 检查点…", () -> {
+                claudeTaskTab = "changes";
+                syncClaudeTaskTabVisibility();
+            });
+        }
         if (taskResults != null || taskStreamView != null) {
             dialog.action(taskStreamView != null ? "刷新会话流与状态" : "刷新最终结果与状态", () -> {
                 if (taskStreamView != null) taskStreamView.refreshNow();
@@ -1955,7 +1963,7 @@ public final class MainActivity extends Activity {
         taskResults.setOnFilesChanged(this::updateClaudeTaskTopTabs);
         final NativeTaskResults results = taskResults;
 
-        // Tab 2: Session Code Changes View ("变更")
+        // Tab 2: Session Code Changes View ("变更") + Mobile Test Runner & Safe Git Checkpoint
         claudeChangesScroll = new ScrollView(this);
         claudeChangesScroll.setFillViewport(false);
         claudeChangesScroll.setClipToPadding(false);
@@ -1964,6 +1972,22 @@ public final class MainActivity extends Activity {
         claudeChangesScroll.setFadingEdgeLength(ui.dp(20));
         LinearLayout changesCol = ui.column();
         changesCol.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(20));
+        if (interactive) {
+            workspaceActionsCard = new NativeWorkspaceActionsCard(ui, resultTaskId, resultToken, new NativeWorkspaceActionsCard.Host() {
+                @Override public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
+                @Override public boolean visible() { return MainActivity.this.visible; }
+                @Override public void failure(NativeApi.Failure failure) { if (failure.status == 401 || failure.status == 403) invalidate(resultToken); }
+                @Override public void notice(String message) { if (MainActivity.this.visible) MainActivity.this.notice(message); }
+                @Override public void prefillFixInChat(String prompt) {
+                    claudeTaskTab = "stream";
+                    syncClaudeTaskTabVisibility();
+                    if (taskResults != null) taskResults.prefillReply(prompt);
+                }
+            });
+            LinearLayout.LayoutParams waLp = wrap();
+            waLp.bottomMargin = ui.dp(12);
+            changesCol.addView(workspaceActionsCard.view, waLp);
+        }
         LinearLayout diffContainer = ui.column();
         claudeSessionDiffCard = new NativeDiffCard(ui, diffContainer);
         changesCol.addView(diffContainer, wrap());
@@ -2123,6 +2147,7 @@ public final class MainActivity extends Activity {
         boolean sync = syncOutput();
         taskDetail.update(task, device, stale(), sync);
         taskStreamView.updateTaskContext(task, device, stale(), sync, streamDepth());
+        if (workspaceActionsCard != null) workspaceActionsCard.updateTaskContext(task, device, stale());
         bindTaskHandoffAction(task, device);
         results.update(task, sync);
         if (hasPendingDocumentResult) {
@@ -2461,6 +2486,7 @@ public final class MainActivity extends Activity {
                 bindDevPreviewSection(taskPreviewSection, true, task, computer);
                 if (taskUsage != null) taskUsage.update(task);
                 if (taskStreamView != null) taskStreamView.updateTaskContext(task, computer, stale(), sync, streamDepth());
+                if (workspaceActionsCard != null) workspaceActionsCard.updateTaskContext(task, computer, stale());
                 bindTaskHandoffAction(task, computer);
                 if (taskResults != null) taskResults.update(task, sync);
                 if (archiveButton != null) archiveButton.setText(task.optBoolean("archived") ? "恢复任务" : "归档任务");
@@ -3964,6 +3990,7 @@ public final class MainActivity extends Activity {
         mutations.clear(); listPositions.clear(); scrollPositions.clear(); workbenchHeaderScroll = 0; clearNotificationRequest();
         if (taskResults != null) { taskResults.dispose(); taskResults = null; }
         if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; }
+        if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; }
         // Wait for the cookie store's durable clear before ending this process and its old workers.
         WebSessionCookies.clear(() -> ServerSettings.closeForRestart(this));
     }
@@ -4118,7 +4145,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() { pendingSettingsSheet = showingSettingsSheet(); visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); if (newTaskSheet != null && !newTaskSheet.isAwaitingExternalPicker()) dismissNewTaskSheet(); if (bingWallpaper != null) bingWallpaper.cancel(); if (taskResults != null) taskResults.pause(); if (taskStreamView != null) taskStreamView.pause(); captureDraft(); savePosition(); dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); handler.removeCallbacks(heartbeat); handler.removeCallbacks(refreshWorkspace); super.onPause(); }
     @Override protected void onDestroy() {
         if (bingWallpaper != null) bingWallpaper.close();
-        visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet(); cancelSearchAnimation(); if (taskResults != null) { taskResults.dispose(); taskResults = null; } if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; } sessionEpoch++; pageEpoch++; actionRevision++; dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); clearNotificationRequest(); handler.removeCallbacksAndMessages(null); workbenchReader.shutdown(); worker.shutdown();
+        visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet(); cancelSearchAnimation(); if (taskResults != null) { taskResults.dispose(); taskResults = null; } if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; } if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; } sessionEpoch++; pageEpoch++; actionRevision++; dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); clearNotificationRequest(); handler.removeCallbacksAndMessages(null); workbenchReader.shutdown(); worker.shutdown();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); super.onDestroy();
     }
     private static String tokenFingerprint(String token) {

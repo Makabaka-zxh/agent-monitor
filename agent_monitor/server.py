@@ -324,8 +324,11 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
     store = Store(state_dir / "monitor.sqlite3")
     from .task_replies import TaskReplies
     from .task_results import TaskResults
+    from .workspace_actions import WorkspaceActions
     replies = TaskReplies(store, local_enabled=collect_local)
     results = TaskResults(store)
+    workspace_actions = WorkspaceActions(store, replies=replies, local_enabled=collect_local)
+    replies.workspace_actions = workspace_actions
     from .usage_service import UsageService
     usage = UsageService(state_dir, store, collect_local)
     attempts = Attempts()
@@ -442,6 +445,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
                         await collector
                     except asyncio.CancelledError:
                         pass
+                workspace_actions.close()
                 usage.close()
                 store.close()
             finally:
@@ -451,6 +455,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
     app.state.store = store
     app.state.task_replies = replies
     app.state.task_results = results
+    app.state.workspace_actions = workspace_actions
     app.state.usage = usage
     app.state.request_timings = request_timings
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or ["localhost", "127.0.0.1", "[::1]", "testserver"])

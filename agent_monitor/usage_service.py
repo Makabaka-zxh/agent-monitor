@@ -602,7 +602,8 @@ class UsageService:
         """Full-authority usage screen only; no private diagnostic-file reads."""
         with self.lock:
             result = copy.deepcopy(self.cached)
-            result["project_attribution"] = copy.deepcopy(self._project_attribution)
+            if self._project_attribution.get("projects"):
+                result["project_attribution"] = copy.deepcopy(self._project_attribution)
             result["quota_checks"] = []
             if self.enabled and self.claude_quota_reader is not None and self._quota_source is not None:
                 check = self._claude_check or {"state": "waiting", "last_attempt_at": None,

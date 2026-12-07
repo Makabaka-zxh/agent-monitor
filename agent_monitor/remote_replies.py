@@ -213,9 +213,66 @@ class RemoteReplyWorker:
         command = result.get('command')
         if isinstance(command, dict):
             self._receive(command, canceled)
+        ws_action = result.get('workspace_action')
+        if isinstance(ws_action, dict):
+            self._receive_workspace_action(ws_action)
         self._request_catalogs(result.get('catalog_requests', []))
         if not self.stop.is_set():
             self._flush_one()
+
+    def _receive_workspace_action(self, action_cmd: dict):
+        action_id = action_cmd.get('id', '')
+        source_id = action_cmd.get('source_id', '')
+        action = action_cmd.get('action', '')
+        label = action_cmd.get('label', '')
+        if (
+            not isinstance(action_id, str)
+            or not ID.fullmatch(action_id)
+            or not isinstance(source_id, str)
+            or action not in {'git_status', 'run_tests', 'git_checkpoint', 'git_stash'}
+            or not isinstance(label, str)
+            or self.stop.is_set()
+        ):
+            return
+
+        def _run_action():
+            try:
+                from .workspace_actions import execute_workspace_action
+                outcome = execute_workspace_action(source_id, action, label)
+            except Exception:
+                outcome = {
+                    'state': 'failed',
+                    'passed': False,
+                    'exit_code': -1,
+                    'runner_label': '',
+                    'summary': '电脑端执行工作区操作失败',
+                    'output': '',
+                }
+            if self.stop.is_set():
+                return
+            try:
+                self._post(
+                    '/api/agent/actions/update',
+                    {
+                        'id': action_id,
+                        'state': outcome.get('state', 'failed'),
+                        'passed': bool(outcome.get('passed')),
+                        'exit_code': outcome.get('exit_code'),
+                        'runner_label': str(outcome.get('runner_label') or '')[:80],
+                        'summary': str(outcome.get('summary') or '')[:320],
+                        'output': str(outcome.get('output') or '')[:3600],
+                    },
+                )
+            except Exception:
+                pass
+            finally:
+                with self.lock:
+                    self.catalog_threads.discard(threading.current_thread())
+
+        thread = threading.Thread(target=_run_action, name='monitor-remote-action', daemon=True)
+        with self.lock:
+            self.catalog_threads.add(thread)
+        thread.start()
 
     def _receive(self, command, canceled):
         command_id = command.get('id', '')
