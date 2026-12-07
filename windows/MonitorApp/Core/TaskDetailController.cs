@@ -11,7 +11,7 @@ public sealed class PersistedPendingReply
     public string State { get; set; } = "";
     public SessionModelSelectionDto? SubmittedSelection { get; set; }
 
-    public bool Unresolved => State is not ("succeeded" or "failed" or "blocked");
+    public bool Unresolved => State is not ("succeeded" or "failed" or "blocked" or "staged" or "cancelled");
     public bool MayRetry =>
         State == "not_found"
         && !string.IsNullOrEmpty(Text)
@@ -102,6 +102,8 @@ public sealed class TaskDetailController : IDisposable
     public Dictionary<string, StoredDecisionEntry> Decisions { get; private set; } = new();
 
     public bool ReplyAvailable { get; private set; }
+    public bool CanStageReply { get; private set; }
+    public List<StagedReplyItemDto> StagedQueue { get; private set; } = [];
     public bool ReplySending { get; private set; }
     public bool ReplyDelivered { get; private set; }
     public string ReplyReceiptTrail { get; private set; } = "";
@@ -109,6 +111,10 @@ public sealed class TaskDetailController : IDisposable
     public string ReplyMessage { get; private set; } = "";
     public string DraftText { get; set; } = "";
     public List<ImageAttachmentDto> DraftImages { get; } = [];
+
+    public WorkspaceActionStateDto? WorkspaceActions { get; private set; }
+    public bool WorkspaceActionBusy { get; private set; }
+    public string WorkspaceActionFeedback { get; private set; } = "";
 
     public bool AddDraftImage(ImageAttachmentDto item)
     {
@@ -154,6 +160,24 @@ public sealed class TaskDetailController : IDisposable
             ModelOverrides = DpapiVault.Read<PersistedModelOverrides>(hub.Origin, _modelVaultKey) ?? new PersistedModelOverrides();
             Decisions = DpapiVault.Read<Dictionary<string, StoredDecisionEntry>>(hub.Origin, _decisionVaultKey) ?? new();
         }
+        _hub.RealtimeEventReceived += OnRealtimeEvent;
+    }
+
+    private void OnRealtimeEvent(string evt, string data)
+    {
+        if (!IsActive) return;
+        if (!string.IsNullOrEmpty(data) && data.Contains("\"task_id\":\"", StringComparison.Ordinal)
+            && !data.Contains($"\"{TaskId}\"", StringComparison.Ordinal))
+            return;
+        _ = LoadResultAsync();
+        if (SupportsReply)
+        {
+            _ = RefreshReplyStateAsync();
+            if (evt == "interaction" || data.Contains("\"interaction\"", StringComparison.Ordinal))
+                _ = RefreshControlsAsync();
+            if (evt == "action" || data.Contains("\"action\"", StringComparison.Ordinal))
+                _ = RefreshWorkspaceActionsAsync();
+        }
     }
 
     private bool IsActive => !_cts.IsCancellationRequested && _hub.ActiveToken == _token && !string.IsNullOrEmpty(_token);
@@ -194,13 +218,17 @@ public sealed class TaskDetailController : IDisposable
                 {
                     await RefreshReplyStateAsync();
                     await RefreshControlsAsync();
+                    await RefreshWorkspaceActionsAsync();
                 }
                 var hasOpenPending = Controls?.Pending?.Any(p => p.State is "pending" or "submitted") == true;
                 var fastPoll = SupportsReply && (Controls?.CatalogStatus == "pending"
                                                  || PendingReply?.Unresolved == true
+                                                 || StagedQueue.Count > 0
+                                                 || WorkspaceActions?.Latest?.State is "queued" or "dispatching" or "running"
                                                  || hasOpenPending
                                                  || !string.IsNullOrEmpty(_observedPendingKind));
-                await Task.Delay(fastPoll ? 2000 : 5000, _cts.Token);
+                var idleDelay = _hub.EventStreamConnected ? 10000 : 5000;
+                await Task.Delay(fastPoll ? 2000 : idleDelay, _cts.Token);
             }
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
@@ -464,7 +492,12 @@ public sealed class TaskDetailController : IDisposable
                 _hub.Origin, "/api/native/tasks/reply", HttpMethod.Get,
                 token: _token, query: query, ct: _cts.Token);
             if (!IsActive) return;
-            ReplyAvailable = state.Available ?? false;
+            if (PendingReply is not { Unresolved: true })
+            {
+                ReplyAvailable = state.Available ?? false;
+                CanStageReply = state.CanStage ?? false;
+                StagedQueue = state.StagedQueue ?? [];
+            }
 
             if (PendingReply is { Unresolved: true } cur)
             {
@@ -479,6 +512,15 @@ public sealed class TaskDetailController : IDisposable
                     var receiptSettings = SessionControlPolicy.FormatSettingsReceipt(state.Applied, state.RequestedSelection ?? cur.SubmittedSelection);
                     if (!string.IsNullOrEmpty(receiptSettings)) SettingsReceiptText = receiptSettings;
                     UpdatePendingState(state.State, state.Reason);
+                }
+                var summaryState = await _hub.Api.JsonAsync<ReplyStateDto>(
+                    _hub.Origin, "/api/native/tasks/reply", HttpMethod.Get,
+                    token: _token, query: [("task_id", TaskId)], ct: _cts.Token);
+                if (IsActive)
+                {
+                    ReplyAvailable = summaryState.Available ?? false;
+                    CanStageReply = summaryState.CanStage ?? false;
+                    StagedQueue = summaryState.StagedQueue ?? [];
                 }
             }
             else if (state.Latest is { } latest)
@@ -501,6 +543,7 @@ public sealed class TaskDetailController : IDisposable
             if (IsActive)
             {
                 ReplyAvailable = false;
+                CanStageReply = false;
                 _hub.HandleApiError(ex, _token, showAlert: false);
             }
         }
@@ -514,13 +557,13 @@ public sealed class TaskDetailController : IDisposable
     {
         if (PendingReply is null) return;
         PendingReply.State = nextState;
-        if (nextState == "succeeded")
+        if (nextState is "succeeded" or "staged")
         {
             if (DraftText.Trim() == PendingReply.Text) DraftText = "";
             PendingReply.Text = "";
             PendingReply.SubmittedSelection = null;
         }
-        else if (nextState is "failed" or "blocked")
+        else if (nextState is "failed" or "blocked" or "cancelled")
         {
             PendingReply.Text = "";
             PendingReply.SubmittedSelection = null;
@@ -531,6 +574,8 @@ public sealed class TaskDetailController : IDisposable
 
     private static string StateLabel(string state) => state switch
     {
+        "staged" => "已排入接力队列，等待当前轮完成",
+        "cancelled" => "已从接力队列撤回",
         "queued" => "等待电脑接收",
         "dispatching" => "等待电脑确认",
         "running" => "电脑端正在回复",
@@ -547,6 +592,7 @@ public sealed class TaskDetailController : IDisposable
         if (!SupportsReply || !IsActive || ReplySending) return;
         PersistedPendingReply record;
         List<ImageAttachmentDto>? sentImages = null;
+        var queueWhenBusy = false;
         if (PendingReply is { MayRetry: true } retryRecord)
         {
             record = retryRecord;
@@ -554,7 +600,8 @@ public sealed class TaskDetailController : IDisposable
         else
         {
             var text = rawText.Trim();
-            if (!ReplyAvailable || (string.IsNullOrEmpty(text) && DraftImages.Count == 0) || text.Length > 8000) return;
+            queueWhenBusy = !ReplyAvailable && CanStageReply;
+            if ((!ReplyAvailable && !CanStageReply) || (string.IsNullOrEmpty(text) && DraftImages.Count == 0) || text.Length > 8000) return;
 
             SessionModelSelectionDto? submittedSelection = null;
             if (ModelOverrides.Selection is { } sel && !string.IsNullOrWhiteSpace(sel.Model))
@@ -601,7 +648,7 @@ public sealed class TaskDetailController : IDisposable
         ReplyDelivered = false;
         ReplyReceiptTrail = SessionControlPolicy.ReplyReceiptTrail(true, "", false);
         SettingsReceiptText = SessionControlPolicy.FormatSettingsReceipt(null, record.SubmittedSelection);
-        ReplyMessage = "正在发送…";
+        ReplyMessage = queueWhenBusy ? "正在排入接力队列…" : "正在发送…";
         Notify();
 
         var body = new Dictionary<string, object?>
@@ -610,6 +657,8 @@ public sealed class TaskDetailController : IDisposable
             ["request_id"] = record.Id,
             ["text"] = record.Text
         };
+        if (queueWhenBusy)
+            body["queue_when_busy"] = true;
         if (record.SubmittedSelection is not null)
             body["selection"] = record.SubmittedSelection;
         if (sentImages is { Count: > 0 })
@@ -639,7 +688,107 @@ public sealed class TaskDetailController : IDisposable
         await RefreshReplyStateAsync();
     }
 
+    public async Task CancelStagedReplyAsync(string replyId)
+    {
+        if (!SupportsReply || !IsActive || ReplySending || !MonitorSecurity.Matches(replyId, "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+            return;
+        ReplySending = true;
+        Notify();
+        try
+        {
+            var body = new Dictionary<string, object?>
+            {
+                ["task_id"] = TaskId,
+                ["request_id"] = replyId
+            };
+            _ = await _hub.Api.JsonAsync<ReplyStateDto>(_hub.Origin, "/api/native/tasks/reply/cancel", HttpMethod.Post, body, _token, ct: _cts.Token);
+            ReplyMessage = "已从接力队列撤回";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _hub.Notice = ex is MonitorApiException apiEx ? apiEx.Message : "撤回接力指令失败";
+            _hub.HandleApiError(ex, _token, showAlert: false);
+        }
+        finally
+        {
+            ReplySending = false;
+            Notify();
+        }
+        await RefreshReplyStateAsync();
+    }
+
+    public async Task RefreshWorkspaceActionsAsync()
+    {
+        if (!SupportsReply || !IsActive || WorkspaceActionBusy) return;
+        try
+        {
+            var res = await _hub.Api.JsonAsync<WorkspaceActionStateDto>(
+                _hub.Origin, "/api/native/tasks/actions", HttpMethod.Get,
+                token: _token, query: [("task_id", TaskId)], ct: _cts.Token);
+            if (!IsActive) return;
+            WorkspaceActions = res;
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (IsActive) _hub.HandleApiError(ex, _token, showAlert: false);
+        }
+        finally
+        {
+            Notify();
+        }
+    }
+
+    public async Task RunWorkspaceActionAsync(string action, string label = "")
+    {
+        if (!SupportsReply || !IsActive || WorkspaceActionBusy) return;
+        if (action is not ("git_status" or "run_tests" or "git_checkpoint" or "git_stash")) return;
+        WorkspaceActionBusy = true;
+        WorkspaceActionFeedback = "";
+        var reqId = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        Notify();
+        try
+        {
+            var body = new Dictionary<string, object?>
+            {
+                ["task_id"] = TaskId,
+                ["request_id"] = reqId,
+                ["action"] = action,
+                ["label"] = label
+            };
+            _ = await _hub.Api.JsonAsync<WorkspaceActionRecordDto>(
+                _hub.Origin, "/api/native/tasks/actions", HttpMethod.Post, body, _token, ct: _cts.Token);
+            for (var i = 0; i < 36 && IsActive; i++)
+            {
+                await Task.Delay(500, _cts.Token);
+                var summary = await _hub.Api.JsonAsync<WorkspaceActionStateDto>(
+                    _hub.Origin, "/api/native/tasks/actions", HttpMethod.Get,
+                    token: _token, query: [("task_id", TaskId)], ct: _cts.Token);
+                if (!IsActive) return;
+                WorkspaceActions = summary;
+                Notify();
+                if (summary.Latest is { } latest && latest.Id == reqId && latest.State is not ("queued" or "dispatching" or "running"))
+                    break;
+            }
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            WorkspaceActionFeedback = ex is MonitorApiException apiEx ? apiEx.Message : "执行工作区动作失败，请稍后重试";
+            _hub.HandleApiError(ex, _token, showAlert: false);
+        }
+        finally
+        {
+            WorkspaceActionBusy = false;
+            Notify();
+        }
+    }
+
     private void Notify() => Changed?.Invoke();
 
-    public void Dispose() => _cts.Cancel();
+    public void Dispose()
+    {
+        _hub.RealtimeEventReceived -= OnRealtimeEvent;
+        _cts.Cancel();
+    }
 }

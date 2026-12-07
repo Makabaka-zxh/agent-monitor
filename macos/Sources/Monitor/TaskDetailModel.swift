@@ -20,12 +20,17 @@ final class TaskDetailModel: ObservableObject {
     @Published private(set) var downloading = false
     @Published private(set) var sending = false
     @Published private(set) var replyAvailable = false
+    @Published private(set) var canStageReply = false
+    @Published private(set) var stagedQueue: [StagedReplyItem] = []
     @Published private(set) var replyMessage = ""
     @Published private(set) var pending: PendingReply?
     @Published var draft = ""
     @Published var draftImages: [DraftImageAttachment] = []
     @Published private(set) var resultError = ""
     @Published private var cachedResultStale = false
+    @Published private(set) var workspaceActions: WorkspaceActionStatus?
+    @Published private(set) var workspaceActionBusy = false
+    @Published private(set) var workspaceActionFeedback = ""
 
     @Published private(set) var controls: TaskControlsResponse?
     @Published private(set) var controlsRefreshing = false
@@ -117,6 +122,25 @@ final class TaskDetailModel: ObservableObject {
         store.$syncOutput.removeDuplicates().sink { [weak self] enabled in
             self?.resultPermissionChanged(enabled)
         }.store(in: &subscriptions)
+        store.realtimeEvents.sink { [weak self] evt, payload in
+            guard let self, self.current else { return }
+            if payload.contains("\"task_id\":\"") && !payload.contains("\"\(self.taskId)\"") {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.current else { return }
+                if self.store.syncOutput { await self.loadResult(force: evt == "stream") }
+                if self.supportsReply {
+                    await self.refreshReply()
+                    if evt == "interaction" || payload.contains("\"interaction\"") {
+                        await self.refreshControls(force: true)
+                    }
+                    if evt == "action" || payload.contains("\"action\"") {
+                        await self.refreshWorkspaceActions()
+                    }
+                }
+            }
+        }.store(in: &subscriptions)
     }
 
     var current: Bool { active && store.current(token) }
@@ -193,7 +217,7 @@ final class TaskDetailModel: ObservableObject {
     var canSend: Bool {
         let hasContent = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftImages.isEmpty
         return supportsReply && current && Date() >= rateLimitUntil && !sending && !refreshingReply
-            && (unresolved || (replyAvailable && canSendReplySelection && hasContent && draft.count <= 8000))
+            && (unresolved || ((replyAvailable || canStageReply) && canSendReplySelection && hasContent && draft.count <= 8000))
     }
 
     static func encodeImageAttachment(from url: URL, index: Int) -> DraftImageAttachment? {
@@ -226,7 +250,11 @@ final class TaskDetailModel: ObservableObject {
         }
         return nil
     }
-    var sendTitle: String { unresolved ? pending?.mayRetry == true ? "重试原回复" : "查询发送结果" : "发送回复" }
+    var sendTitle: String {
+        if unresolved { return pending?.mayRetry == true ? "重试原回复" : "查询发送结果" }
+        if !replyAvailable && canStageReply { return "排入接力" }
+        return "发送回复"
+    }
 
     func run() async {
         active = true
@@ -244,10 +272,14 @@ final class TaskDetailModel: ObservableObject {
                 await refreshReply()
                 guard !Task.isCancelled && current else { return }
                 await refreshControls()
+                guard !Task.isCancelled && current else { return }
+                await refreshWorkspaceActions()
             }
             let waitingTask = store.task(taskId)?.effectiveStatus == "waiting"
             let catalogPending = controls?.catalogStatus == "pending"
-            let interval = retryResultSoon ? 1 : catalogPending ? 2 : (unresolved || waitingTask || hasOpenInteraction) ? 3 : 8
+            let actionRunning = ["queued", "dispatching", "running"].contains(workspaceActions?.latest?.state ?? "")
+            let idleSec = store.eventStreamConnected ? 12 : 8
+            let interval = retryResultSoon ? 1 : catalogPending ? 2 : (unresolved || waitingTask || hasOpenInteraction || !stagedQueue.isEmpty || actionRunning) ? 3 : idleSec
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
         }
     }
@@ -671,7 +703,11 @@ final class TaskDetailModel: ObservableObject {
             let queryId = unresolved ? pending?.id : nil
             let value = try await store.api.json(ReplyState.self, .reply(taskId, queryId), token: token)
             guard !Task.isCancelled, current else { return }
-            replyAvailable = value.available ?? false
+            if queryId == nil {
+                replyAvailable = value.available ?? false
+                canStageReply = value.canStage ?? false
+                stagedQueue = value.stagedQueue ?? []
+            }
             if let queryId, value.found == false, value.state == "not_found", pending?.id == queryId {
                 try updatePending("not_found", reason: "尚未找到发送记录，可重试原回复")
             } else if let id = value.id, let state = value.state, pending?.id == id {
@@ -682,9 +718,17 @@ final class TaskDetailModel: ObservableObject {
                 }
                 if pending?.id == latest.id { try updatePending(latest.state, reason: latest.reason) }
             } else if !unresolved { replyMessage = value.reason ?? "" }
+            if queryId != nil, !Task.isCancelled, current {
+                if let summary = try? await store.api.json(ReplyState.self, .reply(taskId, nil), token: token), current {
+                    replyAvailable = summary.available ?? false
+                    canStageReply = summary.canStage ?? false
+                    stagedQueue = summary.stagedQueue ?? []
+                }
+            }
         } catch {
             guard !Task.isCancelled, current else { return }
             replyAvailable = false
+            canStageReply = false
             replyMessage = "暂时无法确认发送状态"
             store.handle(error, token: token, alert: false)
             if let failure = error as? MonitorError, failure.status == 429 {
@@ -698,19 +742,30 @@ final class TaskDetailModel: ObservableObject {
         guard var value = pending else { return }
         let before = value.state
         value.state = state
-        if state == "succeeded" {
+        if state == "succeeded" || state == "staged" {
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == value.text { draft = "" }
             value.text = ""
             value.submittedSelection = nil
-            if before != state { initialResult = false }
+            if state == "succeeded" && before != state { initialResult = false }
         }
-        if ["failed", "blocked"].contains(state) {
+        if ["failed", "blocked", "cancelled"].contains(state) {
             value.text = ""
             value.submittedSelection = nil
         }
         try Keychain.write(value, key: ledgerKey)
         pending = value
-        let titles = ["queued": "等待电脑接收", "dispatching": "等待电脑确认", "running": "正在回复", "succeeded": "回复完成", "failed": "回复未完成", "blocked": "请在电脑处理批准请求", "uncertain": "发送结果尚未确认，请先查询", "not_found": "尚未找到发送记录"]
+        let titles = [
+            "staged": "已排入接力队列，当前轮完成后自动发出",
+            "cancelled": "已从接力队列撤回",
+            "queued": "等待电脑接收",
+            "dispatching": "等待电脑确认",
+            "running": "正在回复",
+            "succeeded": "回复完成",
+            "failed": "回复未完成",
+            "blocked": "请在电脑处理批准请求",
+            "uncertain": "发送结果尚未确认，请先查询",
+            "not_found": "尚未找到发送记录"
+        ]
         replyMessage = reason?.isEmpty == false ? reason! : (titles[state] ?? "正在确认发送状态")
     }
 
@@ -721,14 +776,17 @@ final class TaskDetailModel: ObservableObject {
         let consumeFast: Bool
         let consumePlan: Bool
         let sentImages: [DraftImageAttachment]
+        let queueWhenBusy: Bool
         if let pending, pending.mayRetry {
             record = pending
             consumeFast = false
             consumePlan = false
             sentImages = []
+            queueWhenBusy = false
         } else {
             let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard replyAvailable, (!text.isEmpty || !draftImages.isEmpty), text.count <= 8000 else { return }
+            queueWhenBusy = !replyAvailable && canStageReply
+            guard (replyAvailable || canStageReply), (!text.isEmpty || !draftImages.isEmpty), text.count <= 8000 else { return }
             let resolvedSelection: SessionModelSelection?
             switch SessionControlPolicy.selectionForSend(
                 catalog: controls?.catalog,
@@ -783,8 +841,11 @@ final class TaskDetailModel: ObservableObject {
         }
         pending = record
         sending = true
-        replyMessage = "正在发送…"
+        replyMessage = queueWhenBusy ? "正在排入接力队列…" : "正在发送…"
         var body: [String: Any] = ["task_id": taskId, "request_id": record.id, "text": record.text]
+        if queueWhenBusy {
+            body["queue_when_busy"] = true
+        }
         if let submitted = record.submittedSelection {
             body["selection"] = submitted.wireDictionary
         }
@@ -809,6 +870,71 @@ final class TaskDetailModel: ObservableObject {
         await refreshReply()
         controlsNextAt = .distantPast
         await refreshControls(force: true)
+    }
+
+    func cancelStagedReply(_ replyId: String) async {
+        guard supportsReply, current, !sending,
+              MonitorSecurity.matches(replyId, "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}") else { return }
+        sending = true
+        do {
+            _ = try await store.api.json(
+                ReplyState.self,
+                .cancelReply,
+                method: "POST",
+                body: ["task_id": taskId, "request_id": replyId],
+                token: token
+            )
+            replyMessage = "已从接力队列撤回"
+        } catch {
+            if current { store.handle(error, token: token, alert: true) }
+        }
+        sending = false
+        await refreshReply()
+    }
+
+    func refreshWorkspaceActions() async {
+        guard supportsReply, !Task.isCancelled, current, !workspaceActionBusy, Date() >= rateLimitUntil else { return }
+        do {
+            let status = try await store.api.json(WorkspaceActionStatus.self, .actions(taskId), token: token)
+            guard !Task.isCancelled, current else { return }
+            workspaceActions = status
+        } catch {
+            if current { store.handle(error, token: token, alert: false) }
+        }
+    }
+
+    func runWorkspaceAction(_ action: String, label: String = "") async {
+        guard supportsReply, current, !workspaceActionBusy,
+              ["git_status", "run_tests", "git_checkpoint", "git_stash"].contains(action) else { return }
+        workspaceActionBusy = true
+        workspaceActionFeedback = ""
+        let reqId = UUID().uuidString.lowercased()
+        defer { workspaceActionBusy = false }
+        do {
+            _ = try await store.api.json(
+                WorkspaceActionRecord.self,
+                .runAction,
+                method: "POST",
+                body: ["task_id": taskId, "request_id": reqId, "action": action, "label": label],
+                token: token
+            )
+            for _ in 0..<36 {
+                if Task.isCancelled || !current { return }
+                try await Task.sleep(for: .milliseconds(500))
+                let summary = try await store.api.json(WorkspaceActionStatus.self, .actions(taskId), token: token)
+                guard !Task.isCancelled, current else { return }
+                workspaceActions = summary
+                if let latest = summary.latest, latest.id == reqId,
+                   !["queued", "dispatching", "running"].contains(latest.state) {
+                    break
+                }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            workspaceActionFeedback = error is MonitorError ? error.localizedDescription : "工作区验证或检查点操作未完成"
+            if current { store.handle(error, token: token, alert: false) }
+        }
     }
 
     func copyResult() {

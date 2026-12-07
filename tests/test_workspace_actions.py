@@ -86,6 +86,8 @@ def test_execute_workspace_action_tests_checkpoint_secret_guard_and_stash(tmp_pa
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.splitlines()
     assert "app.py" in committed_files
     assert ".env" not in committed_files
@@ -102,6 +104,8 @@ def test_execute_workspace_action_tests_checkpoint_secret_guard_and_stash(tmp_pa
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     assert "monitor-mobile: 回退实验改动" in stash_list
 

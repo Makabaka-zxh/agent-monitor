@@ -37,6 +37,13 @@ struct MonitorApp: App {
                     .keyboardShortcut("r")
             }
         }
+
+        MenuBarExtra("Monitor", systemImage: "waveform.path.ecg") {
+            MenuBarQuickView()
+                .environmentObject(appDelegate.store)
+                .font(.custom("MiSans-Regular", size: 13))
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 

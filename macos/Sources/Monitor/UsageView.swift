@@ -64,6 +64,12 @@ struct UsageView: View {
                     }
                 }
 
+                if let attr = store.usage?.projectAttribution,
+                   let projects = attr.projects,
+                   !projects.isEmpty {
+                    UsageProjectAttributionSection(attribution: attr, projects: projects)
+                }
+
                 VStack(alignment: .leading, spacing: 14) {
                     Text("本地 Token")
                         .font(.custom("MiSans-Regular", size: 20))
@@ -590,5 +596,104 @@ struct UsageHelpSheet: View {
         }
         .padding(26)
         .frame(width: 430, height: 460)
+    }
+}
+
+@MainActor
+private struct UsageProjectAttributionSection: View {
+    let attribution: ProjectAttribution
+    let projects: [ProjectAttributionItem]
+
+    private func toolTint(_ tool: String) -> Color {
+        switch tool {
+        case "claude": return Color(red: 0.85, green: 0.47, blue: 0.34)
+        case "antigravity": return Color(red: 0.55, green: 0.36, blue: 0.96)
+        default: return Color(red: 0.23, green: 0.51, blue: 0.96)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("项目消耗归因")
+                    .font(.custom("MiSans-Regular", size: 20))
+                    .fontWeight(.semibold)
+                Spacer()
+                Text("近 \(attribution.windowDays ?? 7) 天 · 已归因 \(UsageFormat.compact(attribution.attributedWeekTokens)) Token")
+                    .font(.custom("MiSans-Regular", size: 12))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(Array(projects.prefix(8).enumerated()), id: \.element.id) { idx, item in
+                    if idx > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(item.project)
+                                .font(.custom("MiSans-Regular", size: 14.5))
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text("\(UsageFormat.compact(item.weekTokens)) Token")
+                                .font(.custom("MiSans-Regular", size: 13.5))
+                                .fontWeight(.medium)
+                                .monospacedDigit()
+                            Text(UsageFormat.percentage(item.sharePercent))
+                                .font(.custom("MiSans-Regular", size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .frame(minWidth: 44, alignment: .trailing)
+                        }
+
+                        GeometryReader { geo in
+                            let totalW = max(0, geo.size.width)
+                            let barW = totalW * CGFloat(min(1.0, max(0.03, item.sharePercent / 100.0)))
+                            let tools = (item.byTool ?? []).filter { $0.weekTokens > 0 }
+                            let toolSum = max(1, tools.reduce(Int64(0)) { $0 + $1.weekTokens })
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.07)).frame(height: 7)
+                                if tools.isEmpty {
+                                    Capsule().fill(Color.accentColor.opacity(0.82))
+                                        .frame(width: barW, height: 7)
+                                } else {
+                                    HStack(spacing: 1) {
+                                        ForEach(tools) { t in
+                                            Rectangle()
+                                                .fill(toolTint(t.tool))
+                                                .frame(width: max(3, barW * CGFloat(Double(t.weekTokens) / Double(toolSum))), height: 7)
+                                        }
+                                    }
+                                    .clipShape(Capsule())
+                                }
+                            }
+                        }
+                        .frame(height: 7)
+
+                        HStack(spacing: 10) {
+                            Text("今日 \(UsageFormat.compact(item.todayTokens))")
+                                .monospacedDigit()
+                            Text("· \(item.taskCount) 个对话")
+                            if let tools = item.byTool, !tools.isEmpty {
+                                ForEach(tools.prefix(3)) { t in
+                                    HStack(spacing: 4) {
+                                        Circle().fill(toolTint(t.tool)).frame(width: 6, height: 6)
+                                        Text("\(MonitorTask.brand(for: t.tool)) \(UsageFormat.compact(t.weekTokens))")
+                                            .monospacedDigit()
+                                    }
+                                }
+                            }
+                        }
+                        .font(.custom("MiSans-Regular", size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
+        }
     }
 }

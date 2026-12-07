@@ -10,6 +10,11 @@ enum TaskScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { switch self { case .active: "进行中"; case .all: "全部任务"; case .archived: "已归档" } }
 }
+enum TaskViewMode: String, CaseIterable, Identifiable {
+    case list, projects
+    var id: String { rawValue }
+    var title: String { self == .projects ? "按项目" : "列表" }
+}
 
 struct TaskUsageSummary: Decodable, Hashable {
     let tool: String?
@@ -245,15 +250,68 @@ struct ResultFile: Decodable, Identifiable {
     let sha256: String
     let ready: Bool?
 }
+struct StagedReplyItem: Decodable, Identifiable, Equatable {
+    let id: String
+    let preview: String
+    let queuedAt: String?
+    let hasImages: Bool?
+}
 struct ReplyState: Decodable {
     let id: String?
     let state: String?
     let found: Bool?
     let available: Bool?
+    let canStage: Bool?
     let reason: String?
     let createdTaskId: String?
     let latest: ReplyCommand?
+    let stagedQueue: [StagedReplyItem]?
     let deliveryMs: Int?
+}
+struct HandoffToolAdvice: Decodable, Identifiable, Equatable {
+    var id: String { tool }
+    let tool: String
+    let state: String
+    let remainingPercent: Int?
+    let windowLabel: String?
+    let badge: String
+}
+struct TaskHandoffPayload: Decodable, Identifiable, Equatable {
+    var id: String { taskId + ":" + recommendedTool }
+    let taskId: String
+    let sourceTool: String
+    let deviceId: String
+    let deviceName: String
+    let projectId: String
+    let projectName: String
+    let projectExact: Bool?
+    let supportedTools: [String]?
+    let targetTools: [String]?
+    let recommendedTool: String
+    let advisorSummary: String
+    let toolAdvice: [HandoffToolAdvice]?
+    let handoffPrompt: String
+}
+struct WorkspaceActionRecord: Decodable, Identifiable, Equatable {
+    let id: String
+    let taskId: String?
+    let action: String
+    let actionLabel: String?
+    let state: String
+    let passed: Bool?
+    let exitCode: Int?
+    let runnerLabel: String?
+    let summary: String?
+    let output: String?
+    let queuedAt: String?
+    let finishedAt: String?
+}
+struct WorkspaceActionStatus: Decodable, Equatable {
+    let available: Bool?
+    let statusAvailable: Bool?
+    let reason: String?
+    let syncOutput: Bool?
+    let latest: WorkspaceActionRecord?
 }
 struct ReplyCommand: Decodable {
     let id: String
@@ -308,7 +366,7 @@ struct PendingReply: Codable {
         submittedSelectionInvalid = invalid
     }
 
-    var unresolved: Bool { !["succeeded", "failed", "blocked"].contains(state) }
+    var unresolved: Bool { !["succeeded", "failed", "blocked", "staged", "cancelled"].contains(state) }
     var mayRetry: Bool {
         let age = Date().timeIntervalSince(createdAt)
         return !submittedSelectionInvalid && state == "not_found" && !text.isEmpty && age >= 0 && age <= 86400
@@ -536,5 +594,162 @@ enum QuickReplySuggestionPolicy {
             out.append(QuickSuggestionItem(label: "总结进展与待办", prompt: "请简要总结目前已完成的内容，以及接下来还需要处理的事项。"))
         }
         return Array(out.prefix(4))
+    }
+}
+
+struct ProjectGroupItem: Identifiable, Equatable {
+    var id: String { groupKey }
+    let groupKey: String
+    let deviceId: String
+    let deviceName: String
+    let deviceOnline: Bool
+    let projectName: String
+    let projectId: String
+    let activeTools: [String]
+    let waitingCount: Int
+    let runningCount: Int
+    let errorCount: Int
+    let latestUpdatedAt: String?
+    let previewItems: [DevPreviewItem]
+    let tasks: [MonitorTask]
+}
+
+enum ProjectGroupPolicy {
+    static func shortProjectLabel(_ raw: String?) -> String {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return "未归类会话"
+        }
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+        guard !trimmed.isEmpty else { return raw }
+        let parts = trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        if let last = parts.last, !last.isEmpty {
+            return String(last)
+        }
+        return trimmed
+    }
+
+    static func buildGroups(tasks: [MonitorTask], devices: [Computer], fresh: Bool) -> [ProjectGroupItem] {
+        guard !tasks.isEmpty else { return [] }
+        var devById: [String: Computer] = [:]
+        for dev in devices where !dev.id.isEmpty && devById[dev.id] == nil {
+            devById[dev.id] = dev
+        }
+
+        var buckets: [String: [MonitorTask]] = [:]
+        var order: [String] = []
+
+        for task in tasks {
+            let dev = devById[task.deviceId]
+            let validPid = (task.projectId).flatMap { MonitorSecurity.matches($0, "[0-9a-f]{24}") ? $0 : nil } ?? ""
+            var projName = shortProjectLabel(task.project)
+            if projName == "未归类会话", !validPid.isEmpty, let matched = dev?.projects?.first(where: { $0.id == validPid }) {
+                let candidate = shortProjectLabel(matched.name)
+                if candidate != "未归类会话" { projName = candidate }
+            }
+            let key = !validPid.isEmpty
+                ? "\(task.deviceId):id:\(validPid)"
+                : "\(task.deviceId):name:\(projName.lowercased())"
+            if buckets[key] == nil {
+                buckets[key] = []
+                order.append(key)
+            }
+            buckets[key]?.append(task)
+        }
+
+        var groups: [ProjectGroupItem] = []
+        groups.reserveCapacity(order.count)
+
+        for key in order {
+            guard let items = buckets[key], let first = items.first else { continue }
+            let dev = devById[first.deviceId]
+            let devOnline = fresh && (dev?.online == true)
+            let devName = (first.deviceName?.isEmpty == false) ? first.deviceName! : (dev?.name ?? "电脑")
+
+            var resolvedPid = items.compactMap(\.projectId).first(where: { MonitorSecurity.matches($0, "[0-9a-f]{24}") }) ?? ""
+            var projName = shortProjectLabel(items.compactMap(\.project).first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
+            if projName == "未归类会话", !resolvedPid.isEmpty, let matched = dev?.projects?.first(where: { $0.id == resolvedPid }) {
+                projName = shortProjectLabel(matched.name)
+            }
+            if resolvedPid.isEmpty, projName != "未归类会话", let devProjs = dev?.projects {
+                if let byName = devProjs.first(where: {
+                    MonitorSecurity.matches($0.id, "[0-9a-f]{24}")
+                        && shortProjectLabel($0.name).caseInsensitiveCompare(projName) == .orderedSame
+                }) {
+                    resolvedPid = byName.id
+                }
+            }
+
+            var waiting = 0
+            var running = 0
+            var errors = 0
+            var latestDate: Date? = nil
+            var latestIso: String? = nil
+            var toolSet: [String] = []
+
+            for t in items {
+                if !toolSet.contains(t.tool) { toolSet.append(t.tool) }
+                let freshTask = fresh && t.stale != true
+                let st = freshTask ? t.effectiveStatus : t.status
+                if freshTask && st == "waiting" { waiting += 1 }
+                else if freshTask && st == "running" { running += 1 }
+                else if st == "error" { errors += 1 }
+
+                if let rawTs = t.updatedAt, let parsed = MonitorDate.parse(rawTs) {
+                    if latestDate == nil || parsed > latestDate! {
+                        latestDate = parsed
+                        latestIso = rawTs
+                    }
+                }
+            }
+
+            let sortedTasks = items.sorted { lhs, rhs in
+                func rank(_ item: MonitorTask) -> Int {
+                    let f = fresh && item.stale != true
+                    switch f ? item.effectiveStatus : item.status {
+                    case "waiting": return 0
+                    case "error": return 1
+                    case "running": return 2
+                    default: return 3
+                    }
+                }
+                let rL = rank(lhs), rR = rank(rhs)
+                if rL != rR { return rL < rR }
+                let dL = lhs.updatedAt.flatMap(MonitorDate.parse) ?? .distantPast
+                let dR = rhs.updatedAt.flatMap(MonitorDate.parse) ?? .distantPast
+                return dL > dR
+            }
+
+            var probe = sortedTasks[0]
+            if !resolvedPid.isEmpty { probe.projectId = resolvedPid }
+            let previews = resolvedPid.isEmpty
+                ? []
+                : DevPreviewPolicy.items(for: probe, computer: dev, fresh: fresh).filter(\.matchedProject)
+
+            groups.append(ProjectGroupItem(
+                groupKey: key,
+                deviceId: first.deviceId,
+                deviceName: devName,
+                deviceOnline: devOnline,
+                projectName: projName,
+                projectId: resolvedPid,
+                activeTools: toolSet,
+                waitingCount: waiting,
+                runningCount: running,
+                errorCount: errors,
+                latestUpdatedAt: latestIso,
+                previewItems: previews,
+                tasks: sortedTasks
+            ))
+        }
+
+        return groups.sorted { lhs, rhs in
+            if lhs.waitingCount != rhs.waitingCount { return lhs.waitingCount > rhs.waitingCount }
+            let lAct = lhs.runningCount + lhs.errorCount
+            let rAct = rhs.runningCount + rhs.errorCount
+            if lAct != rAct { return lAct > rAct }
+            let lDate = lhs.latestUpdatedAt.flatMap(MonitorDate.parse) ?? .distantPast
+            let rDate = rhs.latestUpdatedAt.flatMap(MonitorDate.parse) ?? .distantPast
+            return lDate > rDate
+        }
     }
 }

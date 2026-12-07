@@ -610,6 +610,7 @@ public static class SessionControlPolicy
         if (sending) return "已发送 → 等待电脑接收";
         return state switch
         {
+            "staged" => "已排入接力队列 → 等待当前轮完成",
             "queued" => deliveredToComputer ? "已发送 → 电脑已收到" : "已发送 → 等待电脑接收",
             "dispatching" => deliveredToComputer ? "已发送 → 电脑已收到" : "已发送 → 等待电脑确认",
             "running" => "已发送 → 电脑已收到",
@@ -723,6 +724,7 @@ public sealed class LocalUiSettings
     public bool CompactShowTaskMeta { get; set; } = true;
     public string ClaudeQuotaHorizon { get; set; } = "5h"; // "5h" | "weekly"
     public string AntigravityQuotaHorizon { get; set; } = "5h"; // "5h" | "weekly"
+    public string ViewMode { get; set; } = "list"; // "list" | "projects"
 
     public static (double Opacity, double Blur) PresetValues(string? style) => style switch
     {
@@ -1445,5 +1447,390 @@ public static class DevPreviewPolicy
             }
         }
         return items;
+    }
+}
+
+public sealed record ToolAdvisorItem(
+    string Tool,
+    string State,
+    int? RemainingPercent,
+    string WindowLabel,
+    string Badge);
+
+public sealed record ToolAdvisorRecommendation(
+    string RecommendedTool,
+    string AdvisorSummary,
+    List<ToolAdvisorItem> Tools);
+
+public static class UsageAdvisorPolicy
+{
+    private static readonly string[] CanonicalOrder = ["codex", "claude", "antigravity"];
+
+    public static ToolAdvisorRecommendation Evaluate(
+        UsageSummaryDto? usage,
+        string? deviceId,
+        IReadOnlyList<string>? supportedTools,
+        IReadOnlyList<string>? projectTools = null,
+        string? excludeTool = null,
+        DateTimeOffset? now = null)
+    {
+        if (supportedTools is not { Count: > 0 })
+            return new ToolAdvisorRecommendation("", "", []);
+
+        var current = now ?? DateTimeOffset.UtcNow;
+        var supSet = supportedTools.ToHashSet(StringComparer.Ordinal);
+        var ordered = CanonicalOrder.Where(supSet.Contains).ToList();
+        if (ordered.Count == 0)
+            return new ToolAdvisorRecommendation("", "", []);
+
+        var projSet = projectTools is { Count: > 0 }
+            ? projectTools.ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        var evaluations = new List<ToolAdvisorItem>(ordered.Count);
+        var scores = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        for (var idx = 0; idx < ordered.Count; idx++)
+        {
+            var tool = ordered[idx];
+            var prov = usage?.Providers?.FirstOrDefault(p => p.Tool == tool);
+            (int RankTier, int RemInt, string WinLabel, bool Overpace)? tightest = null;
+
+            if (prov?.Quotas is { Count: > 0 } quotas)
+            {
+                foreach (var q in quotas)
+                {
+                    if (q.Stale || q.IsExpired(current)) continue;
+                    if (!string.IsNullOrWhiteSpace(deviceId)
+                        && !string.IsNullOrWhiteSpace(q.SourceDeviceId)
+                        && !string.Equals(q.SourceDeviceId, deviceId, StringComparison.Ordinal))
+                        continue;
+                    if (q.Remaining is not { } rem || double.IsNaN(rem) || double.IsInfinity(rem))
+                        continue;
+
+                    var remInt = (int)Math.Round(Math.Clamp(rem, 0.0, 100.0));
+                    var usedNum = q.Used ?? (100.0 - remInt);
+                    var overpace = remInt <= 15;
+                    if (!overpace && q.WindowMinutes is > 0 && q.ResetDate is { } reset)
+                    {
+                        var winSec = q.WindowMinutes.Value * 60.0;
+                        var leftSec = Math.Max(0.0, (reset - current).TotalSeconds);
+                        if (leftSec <= winSec)
+                        {
+                            var elapsedPct = Math.Clamp(100.0 * (1.0 - leftSec / winSec), 0.0, 100.0);
+                            if (usedNum >= 50.0 && (usedNum - elapsedPct) >= 18.0)
+                                overpace = true;
+                        }
+                    }
+
+                    var tier = remInt <= 2 ? 0 : overpace ? 1 : 2;
+                    if (tightest is null || tier < tightest.Value.RankTier
+                        || (tier == tightest.Value.RankTier && remInt < tightest.Value.RemInt))
+                    {
+                        tightest = (tier, remInt, q.Label ?? "", overpace);
+                    }
+                }
+            }
+
+            string state;
+            int? remVal;
+            string badge;
+            string winLbl;
+            double score;
+
+            if (tightest is null)
+            {
+                state = "unobserved";
+                remVal = null;
+                badge = "就绪";
+                winLbl = "";
+                score = 240.0;
+            }
+            else
+            {
+                remVal = tightest.Value.RemInt;
+                winLbl = tightest.Value.WinLabel;
+                if (tightest.Value.RemInt <= 2)
+                {
+                    state = "exhausted";
+                    badge = "额度耗尽";
+                    score = 0.0;
+                }
+                else if (tightest.Value.Overpace)
+                {
+                    state = "overpace";
+                    badge = $"超速 · 余 {tightest.Value.RemInt}%";
+                    score = 100.0 + tightest.Value.RemInt;
+                }
+                else
+                {
+                    state = "healthy";
+                    badge = $"余 {tightest.Value.RemInt}%";
+                    score = 300.0 + tightest.Value.RemInt;
+                }
+            }
+
+            if (projSet.Contains(tool)) score += 4.0;
+            score -= idx * 0.1;
+            scores[tool] = score;
+            evaluations.Add(new ToolAdvisorItem(tool, state, remVal, winLbl, badge));
+        }
+
+        var candidates = !string.IsNullOrEmpty(excludeTool)
+            ? evaluations.Where(e => e.Tool != excludeTool).ToList()
+            : evaluations;
+        if (candidates.Count == 0) candidates = evaluations;
+
+        var best = candidates.OrderByDescending(e => scores[e.Tool]).First();
+        var recTool = best.Tool;
+        var recName = MonitorTask.BrandFor(recTool);
+        var warned = evaluations.FirstOrDefault(e => e.State is "exhausted" or "overpace" && e.Tool != recTool);
+
+        string summary;
+        if (best.State == "healthy")
+        {
+            var winPrefix = string.IsNullOrWhiteSpace(best.WindowLabel) ? "额度" : best.WindowLabel;
+            if (warned is not null)
+            {
+                var wName = MonitorTask.BrandFor(warned.Tool);
+                var wReason = warned.State == "exhausted" ? "额度已耗尽" : $"消耗超速（余 {warned.RemainingPercent}%）";
+                summary = $"{wName} {wReason}，推荐优先调度 {recName}（{winPrefix}余 {best.RemainingPercent}%）";
+            }
+            else
+            {
+                summary = $"推荐 {recName}（{winPrefix}余 {best.RemainingPercent}% · 配速充裕）";
+            }
+        }
+        else if (best.State == "unobserved")
+        {
+            if (warned is not null)
+            {
+                var wName = MonitorTask.BrandFor(warned.Tool);
+                var wReason = warned.State == "exhausted" ? "额度已耗尽" : $"消耗超速（余 {warned.RemainingPercent}%）";
+                summary = $"{wName} {wReason}，建议改用 {recName}";
+            }
+            else
+            {
+                summary = $"推荐 {recName}（当前电脑在线就绪）";
+            }
+        }
+        else if (best.State == "overpace")
+        {
+            summary = $"可用工具额度偏紧，{recName} 当前余 {best.RemainingPercent}%";
+        }
+        else
+        {
+            summary = "当前电脑各工具额度均已接近上限，建议等待窗口重置";
+        }
+
+        return new ToolAdvisorRecommendation(recTool, summary, evaluations);
+    }
+}
+
+public sealed record ProjectGroupItem(
+    string GroupKey,
+    string DeviceId,
+    string DeviceName,
+    bool DeviceOnline,
+    string ProjectName,
+    string ProjectId,
+    List<string> ActiveTools,
+    int WaitingCount,
+    int RunningCount,
+    int ErrorCount,
+    string? LatestUpdatedAt,
+    List<DevPreviewItem> PreviewItems,
+    List<MonitorTask> Tasks);
+
+public static class ProjectGroupPolicy
+{
+    public static string ShortProjectLabel(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "未归类会话";
+        var trimmed = raw.Trim().TrimEnd('/', '\\');
+        if (string.IsNullOrEmpty(trimmed)) return raw.Trim();
+        var lastSlash = trimmed.LastIndexOfAny(['/', '\\']);
+        var name = lastSlash >= 0 && lastSlash + 1 < trimmed.Length ? trimmed[(lastSlash + 1)..] : trimmed;
+        return string.IsNullOrWhiteSpace(name) ? "未归类会话" : name;
+    }
+
+    public static List<ProjectGroupItem> BuildGroups(
+        IReadOnlyList<MonitorTask> visibleTasks,
+        IReadOnlyList<Computer> devices,
+        bool fresh)
+    {
+        if (visibleTasks.Count == 0) return [];
+        var devById = devices
+            .Where(d => !string.IsNullOrEmpty(d.Id))
+            .GroupBy(d => d.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        var buckets = new Dictionary<string, List<MonitorTask>>(StringComparer.Ordinal);
+        var order = new List<string>();
+
+        foreach (var task in visibleTasks)
+        {
+            devById.TryGetValue(task.DeviceId, out var dev);
+            var validPid = !string.IsNullOrEmpty(task.ProjectId) && MonitorSecurity.Matches(task.ProjectId, "[0-9a-f]{24}")
+                ? task.ProjectId!
+                : "";
+            var projName = ShortProjectLabel(task.Project);
+            if (projName == "未归类会话" && !string.IsNullOrEmpty(validPid) && dev?.Projects is { Count: > 0 } dProjs)
+            {
+                var matchedProj = dProjs.FirstOrDefault(p => p.Id == validPid);
+                if (matchedProj is not null && !string.IsNullOrWhiteSpace(matchedProj.Name))
+                    projName = ShortProjectLabel(matchedProj.Name);
+            }
+
+            var key = !string.IsNullOrEmpty(validPid)
+                ? $"{task.DeviceId}:id:{validPid}"
+                : $"{task.DeviceId}:name:{projName.ToLowerInvariant()}";
+            if (!buckets.TryGetValue(key, out var list))
+            {
+                list = [];
+                buckets[key] = list;
+                order.Add(key);
+            }
+            list.Add(task);
+        }
+
+        var groups = new List<ProjectGroupItem>(buckets.Count);
+        foreach (var key in order)
+        {
+            var items = buckets[key];
+            var first = items[0];
+            devById.TryGetValue(first.DeviceId, out var dev);
+            var devOnline = fresh && dev?.Online == true;
+            var devName = !string.IsNullOrWhiteSpace(first.DeviceName)
+                ? first.DeviceName!
+                : (dev?.Name ?? "电脑");
+
+            var resolvedPid = items
+                .Select(t => t.ProjectId)
+                .FirstOrDefault(pid => !string.IsNullOrEmpty(pid) && MonitorSecurity.Matches(pid!, "[0-9a-f]{24}")) ?? "";
+            var projName = ShortProjectLabel(items.Select(t => t.Project).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)));
+            if (projName == "未归类会话" && !string.IsNullOrEmpty(resolvedPid) && dev?.Projects is { Count: > 0 } dps)
+            {
+                var mp = dps.FirstOrDefault(p => p.Id == resolvedPid);
+                if (mp is not null && !string.IsNullOrWhiteSpace(mp.Name))
+                    projName = ShortProjectLabel(mp.Name);
+            }
+            if (string.IsNullOrEmpty(resolvedPid) && projName != "未归类会话" && dev?.Projects is { Count: > 0 } candProjs)
+            {
+                var byName = candProjs.FirstOrDefault(p =>
+                    MonitorSecurity.Matches(p.Id, "[0-9a-f]{24}")
+                    && string.Equals(ShortProjectLabel(p.Name), projName, StringComparison.OrdinalIgnoreCase));
+                if (byName is not null)
+                    resolvedPid = byName.Id;
+            }
+
+            int waiting = 0, running = 0, errors = 0;
+            DateTimeOffset? latestDto = null;
+            string? latestIso = null;
+            var toolSet = new List<string>();
+            foreach (var t in items)
+            {
+                if (!toolSet.Contains(t.Tool, StringComparer.Ordinal))
+                    toolSet.Add(t.Tool);
+                var isFreshTask = fresh && t.Stale != true;
+                var st = isFreshTask ? t.EffectiveStatus : t.Status;
+                if (isFreshTask && st == "waiting") waiting++;
+                else if (isFreshTask && st == "running") running++;
+                else if (st == "error") errors++;
+
+                if (MonitorDate.Parse(t.UpdatedAt) is { } ts && (latestDto is null || ts > latestDto.Value))
+                {
+                    latestDto = ts;
+                    latestIso = t.UpdatedAt;
+                }
+            }
+
+            var sortedTasks = items
+                .OrderBy(t =>
+                {
+                    var f = fresh && t.Stale != true;
+                    return (f ? t.EffectiveStatus : t.Status) switch
+                    {
+                        "waiting" => 0,
+                        "error" => 1,
+                        "running" => 2,
+                        _ => 3
+                    };
+                })
+                .ThenByDescending(t => MonitorDate.Parse(t.UpdatedAt) ?? DateTimeOffset.MinValue)
+                .ToList();
+
+            var probeTask = !string.IsNullOrEmpty(resolvedPid)
+                ? new MonitorTask { DeviceId = first.DeviceId, ProjectId = resolvedPid }
+                : sortedTasks[0];
+            var previews = !string.IsNullOrEmpty(resolvedPid)
+                ? DevPreviewPolicy.ItemsFor(probeTask, dev, fresh).Where(p => p.MatchedProject).ToList()
+                : [];
+
+            groups.Add(new ProjectGroupItem(
+                GroupKey: key,
+                DeviceId: first.DeviceId,
+                DeviceName: devName,
+                DeviceOnline: devOnline,
+                ProjectName: projName,
+                ProjectId: resolvedPid,
+                ActiveTools: toolSet,
+                WaitingCount: waiting,
+                RunningCount: running,
+                ErrorCount: errors,
+                LatestUpdatedAt: latestIso,
+                PreviewItems: previews,
+                Tasks: sortedTasks));
+        }
+
+        return groups
+            .OrderByDescending(g => g.WaitingCount)
+            .ThenByDescending(g => g.RunningCount + g.ErrorCount)
+            .ThenByDescending(g => MonitorDate.Parse(g.LatestUpdatedAt) ?? DateTimeOffset.MinValue)
+            .ToList();
+    }
+}
+
+public sealed record InlineQuestionChoiceChip(string QuestionId, string OptionId, string Label);
+
+public static class CompactQuickActionPolicy
+{
+    public static bool CanInlineApprove(MonitorTask? task, SessionPendingRequestDto? pending, bool fresh)
+    {
+        if (!fresh || task is null || task.Archived || task.Stale == true || !task.SupportsReply)
+            return false;
+        return pending is { Kind: "approval", State: "pending" }
+               && !string.IsNullOrWhiteSpace(pending.Id)
+               && !string.IsNullOrWhiteSpace(pending.Revision);
+    }
+
+    public static List<InlineQuestionChoiceChip> BuildInlineQuestionChips(SessionPendingRequestDto? pending, int maxChips = 3)
+    {
+        if (pending is not { Kind: "question", State: "pending", Questions.Count: 1 }
+            || string.IsNullOrWhiteSpace(pending.Id)
+            || string.IsNullOrWhiteSpace(pending.Revision))
+            return [];
+
+        var q = pending.Questions[0];
+        if (q.Multiple == true || string.IsNullOrWhiteSpace(q.Id) || q.Options is not { Count: > 0 } opts || opts.Count > maxChips)
+            return [];
+
+        var result = new List<InlineQuestionChoiceChip>(opts.Count);
+        foreach (var opt in opts)
+        {
+            if (string.IsNullOrWhiteSpace(opt.Id) || string.IsNullOrWhiteSpace(opt.Label))
+                return [];
+            var clean = opt.Label.Trim();
+            if (clean.Length > 18) clean = clean[..17] + "…";
+            result.Add(new InlineQuestionChoiceChip(q.Id, opt.Id, clean));
+        }
+        return result;
+    }
+
+    public static string SummarizeOperation(string? operation, string? fallbackTitle = null, int maxLen = 62)
+    {
+        var raw = !string.IsNullOrWhiteSpace(operation) ? operation : fallbackTitle;
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var singleLine = Regex.Replace(raw.Trim(), @"\s+", " ");
+        return singleLine.Length <= maxLen ? singleLine : singleLine[..(maxLen - 1)] + "…";
     }
 }

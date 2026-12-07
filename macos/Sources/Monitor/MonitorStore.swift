@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -30,6 +31,11 @@ final class MonitorStore: ObservableObject {
     @Published private(set) var qrError = ""
     @Published var tool: ToolFilter { didSet { UserDefaults.standard.set(tool.rawValue, forKey: "tool") } }
     @Published var scope: TaskScope { didSet { UserDefaults.standard.set(scope.rawValue, forKey: "scope") } }
+    @Published var viewMode: TaskViewMode { didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode") } }
+    @Published private(set) var eventStreamConnected = false
+    @Published private(set) var pendingControlsByTask: [String: TaskControlsResponse] = [:]
+    @Published private(set) var quickDecisionSendingIds: Set<String> = []
+    let realtimeEvents = PassthroughSubject<(String, String), Never>()
 
     let api = MonitorAPI()
     private(set) var credential: LoginSecret?
@@ -41,6 +47,12 @@ final class MonitorStore: ObservableObject {
     private var loopStarted = false
     private var pairingLoopTask: Task<Void, Never>?
     private var qrLoopTask: Task<Void, Never>?
+    private var sseLoopTask: Task<Void, Never>?
+    private var sseActiveToken = ""
+    private var sseBackoffSeconds = 2.0
+    private var sseDebounceTask: Task<Void, Never>?
+    private var pendingControlsFetchedAt: [String: Date] = [:]
+    private var pendingControlsInFlight: Set<String> = []
     private var qrPollInFlight = false
     private var usageRetryAfter = Date.distantPast
 
@@ -48,6 +60,7 @@ final class MonitorStore: ObservableObject {
         origin = MonitorAPI.origin
         tool = ToolFilter(rawValue: UserDefaults.standard.string(forKey: "tool") ?? "") ?? .all
         scope = TaskScope(rawValue: UserDefaults.standard.string(forKey: "scope") ?? "") ?? .active
+        viewMode = TaskViewMode(rawValue: UserDefaults.standard.string(forKey: "viewMode") ?? "") ?? .list
         loadCredentialsForCurrentOrigin()
         usageAlerts.setAccount(connected ? tokenFingerprint : nil)
         usageAlerts.onOpenUsage = { [weak self] _ in
@@ -277,13 +290,18 @@ final class MonitorStore: ObservableObject {
     func run() async {
         guard !loopStarted else { return }
         loopStarted = true
-        defer { loopStarted = false }
+        defer { loopStarted = false; stopEventStream() }
         while !Task.isCancelled {
             if connected {
+                syncEventStream()
                 await refresh()
                 if account == nil { await refreshAccount() }
-            } else if pendingLogin { await pollLogin() }
-            do { try await Task.sleep(for: .seconds(pendingLogin ? 3 : NSApplication.shared.isActive ? 5 : 15)) }
+            } else {
+                stopEventStream()
+                if pendingLogin { await pollLogin() }
+            }
+            let activeIdle = eventStreamConnected ? 12 : 5
+            do { try await Task.sleep(for: .seconds(pendingLogin ? 3 : NSApplication.shared.isActive ? activeIdle : 15)) }
             catch { return }
         }
     }
@@ -428,6 +446,7 @@ final class MonitorStore: ObservableObject {
             if let quotaSnapshot = result.usage {
                 await usageAlerts.process(quotaSnapshot, account: tokenFingerprint)
             }
+            Task { await refreshPendingControlsForWaitingTasks(force: false) }
         } catch {
             guard generation == epoch else { return }
             connectionMessage = "暂时无法连接"
@@ -536,6 +555,11 @@ final class MonitorStore: ObservableObject {
         clearQRLogin()
         pairingLoopTask?.cancel()
         pairingLoopTask = nil
+        stopEventStream()
+        pendingControlsByTask = [:]
+        pendingControlsFetchedAt = [:]
+        pendingControlsInFlight = []
+        quickDecisionSendingIds = []
         generation = UUID()
         credential = nil
         connected = false
@@ -647,6 +671,185 @@ final class MonitorStore: ObservableObject {
         } catch {
             handle(error, token: login.token, alert: false)
             return (nil, error is MonitorError ? error.localizedDescription : "发送新建任务请求失败，请检查网络连接")
+        }
+    }
+
+    func syncEventStream() {
+        guard connected, let login = credential, !origin.isEmpty else {
+            stopEventStream()
+            return
+        }
+        if sseLoopTask != nil && sseActiveToken == login.token { return }
+        stopEventStream()
+        let tokenSnap = login.token
+        let epoch = generation
+        sseActiveToken = tokenSnap
+        sseBackoffSeconds = 2.0
+        sseLoopTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled, let self, self.generation == epoch, self.current(tokenSnap) {
+                do {
+                    try await self.api.streamEvents(
+                        token: tokenSnap,
+                        onConnected: { connected in
+                            Task { @MainActor [weak self] in
+                                self?.eventStreamConnected = connected
+                                if connected { self?.sseBackoffSeconds = 2.0 }
+                            }
+                        },
+                        onEvent: { evt, payload in
+                            Task { @MainActor [weak self] in
+                                self?.handleRealtimeEvent(evt, payload: payload, token: tokenSnap, epoch: epoch)
+                            }
+                        }
+                    )
+                } catch is CancellationError {
+                    break
+                } catch {
+                    if let failure = error as? MonitorError, [401, 403].contains(failure.status) {
+                        self.invalidate(tokenSnap)
+                        break
+                    }
+                }
+                self.eventStreamConnected = false
+                if Task.isCancelled || self.generation != epoch || !self.current(tokenSnap) { break }
+                let delayMs = Int(self.sseBackoffSeconds * 1000)
+                self.sseBackoffSeconds = min(20.0, self.sseBackoffSeconds * 1.7)
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+        }
+    }
+
+    private func stopEventStream() {
+        sseLoopTask?.cancel()
+        sseLoopTask = nil
+        sseDebounceTask?.cancel()
+        sseDebounceTask = nil
+        sseActiveToken = ""
+        eventStreamConnected = false
+    }
+
+    private func handleRealtimeEvent(_ event: String, payload: String, token: String, epoch: UUID) {
+        guard generation == epoch, current(token) else { return }
+        if event == "revoked" {
+            invalidate(token)
+            return
+        }
+        if event == "ready" { return }
+        realtimeEvents.send((event, payload))
+        guard sseDebounceTask == nil else { return }
+        let forceControls = (event == "interaction" || payload.contains("\"interaction\""))
+        sseDebounceTask = Task { @MainActor [weak self] in
+            defer { self?.sseDebounceTask = nil }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, self.generation == epoch, self.current(token) else { return }
+            await self.refresh()
+            if forceControls {
+                await self.refreshPendingControlsForWaitingTasks(force: true)
+            }
+        }
+    }
+
+    func activePendingRequest(for taskId: String) -> SessionPendingRequest? {
+        guard let controls = pendingControlsByTask[taskId], let items = controls.pending else { return nil }
+        return items.first(where: { $0.state == "pending" && SessionControlPolicy.validRequest($0) })
+    }
+
+    func refreshPendingControlsForWaitingTasks(force: Bool = false) async {
+        guard let login = credential, connected, Date() >= cooldownUntil else { return }
+        let epoch = generation
+        let now = Date()
+        let onlineDevs = Set(devices.filter(\.online).map(\.id))
+        let waitingTasks = tasks.filter {
+            !$0.archived && $0.stale != true && $0.supportsReply
+                && onlineDevs.contains($0.deviceId)
+                && ($0.effectiveStatus == "waiting" || !$0.effectivePendingKind.isEmpty)
+        }
+        let activeIds = Set(waitingTasks.map(\.id))
+        for key in pendingControlsByTask.keys where !activeIds.contains(key) {
+            pendingControlsByTask.removeValue(forKey: key)
+            pendingControlsFetchedAt.removeValue(forKey: key)
+        }
+        for t in waitingTasks.prefix(6) {
+            if !force, let prevAt = pendingControlsFetchedAt[t.id], now.timeIntervalSince(prevAt) < 3.5 {
+                continue
+            }
+            if !pendingControlsInFlight.insert(t.id).inserted { continue }
+            defer { pendingControlsInFlight.remove(t.id) }
+            do {
+                let res = try await api.json(TaskControlsResponse.self, .controls(t.id), token: login.token)
+                guard epoch == generation, current(login.token) else { return }
+                pendingControlsByTask[t.id] = res
+                pendingControlsFetchedAt[t.id] = Date()
+            } catch {
+                handle(error, token: login.token, alert: false)
+            }
+        }
+    }
+
+    func submitQuickApproval(task: MonitorTask, request: SessionPendingRequest, allowOnce: Bool) async {
+        guard let login = credential, connected, task.supportsReply,
+              request.kind == "approval", request.state == "pending",
+              !quickDecisionSendingIds.contains(task.id) else { return }
+        let nowSec = Int64(Date().timeIntervalSince1970)
+        let capabilities = pendingControlsByTask[task.id]?.capabilities
+        guard SessionControlPolicy.actionable(request, capabilities: capabilities, now: nowSec) else {
+            await refreshPendingControlsForWaitingTasks(force: true)
+            return
+        }
+        let fingerprint = SessionControlPolicy.fingerprintDigest(request)
+        guard !fingerprint.isEmpty else { return }
+
+        let scopedHash = MonitorSecurity.hash(Data((tokenFingerprint + ":" + task.id).utf8))
+        let decisionsKey = "decisions:" + scopedHash
+        var savedDecisions = (try? Keychain.read([String: StoredDecisionRecord].self, key: decisionsKey)) ?? [:]
+
+        let payload: SessionDecisionPayload
+        if let existing = savedDecisions[request.id] {
+            guard existing.fingerprint == fingerprint else {
+                notice = "请求内容已更新，请重新确认"
+                await refreshPendingControlsForWaitingTasks(force: true)
+                return
+            }
+            payload = existing.payload
+        } else {
+            let created = SessionDecisionPayload(
+                taskId: task.id,
+                requestId: request.id,
+                revision: request.revision,
+                decisionId: UUID().uuidString.lowercased(),
+                decision: allowOnce ? "allow_once" : "deny",
+                answers: []
+            )
+            guard SessionControlPolicy.validDecision(request, payload: created, taskId: task.id, now: nowSec) else {
+                return
+            }
+            savedDecisions[request.id] = StoredDecisionRecord(fingerprint: fingerprint, payload: created)
+            try? Keychain.write(savedDecisions, key: decisionsKey)
+            payload = created
+        }
+
+        quickDecisionSendingIds.insert(task.id)
+        defer { quickDecisionSendingIds.remove(task.id) }
+        do {
+            _ = try await api.json(SessionPendingRequest.self, .controlDecision,
+                                   method: "POST", body: payload.wireDictionary, token: login.token)
+            await refreshPendingControlsForWaitingTasks(force: true)
+            await refresh()
+        } catch {
+            handle(error, token: login.token, alert: true)
+        }
+    }
+
+    func fetchHandoff(taskId: String) async -> (payload: TaskHandoffPayload?, error: String?) {
+        guard let login = credential, connected, !origin.isEmpty else {
+            return (nil, "请先登录并连接同步服务")
+        }
+        do {
+            let dto = try await api.json(TaskHandoffPayload.self, .handoff(taskId), token: login.token)
+            return (dto, nil)
+        } catch {
+            handle(error, token: login.token, alert: false)
+            return (nil, error is MonitorError ? error.localizedDescription : "读取跨工具转交上下文失败")
         }
     }
 }

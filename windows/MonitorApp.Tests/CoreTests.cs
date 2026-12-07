@@ -872,4 +872,218 @@ public class CoreTests
         Assert.Equal("受周额度限制", cappedPace!.Label);
         Assert.True(cappedPace.IdealRemainingPercent < 0);
     }
+
+    [Fact]
+    public void CompactQuickActionPolicy_EnablesInlineApprovalAndSingleSelectQuestionChips()
+    {
+        var task = new MonitorTask
+        {
+            Id = "pc-1:codex:s1",
+            Tool = "codex",
+            Status = "waiting",
+            PendingInteractionKind = "approval",
+            Archived = false,
+            Stale = false
+        };
+        var approvalReq = new SessionPendingRequestDto
+        {
+            Id = "req-approve-1",
+            Revision = "rev-1",
+            Kind = "approval",
+            State = "pending",
+            Title = "执行测试套件",
+            Operation = "dotnet test\n  --configuration Release   --nologo"
+        };
+
+        Assert.True(CompactQuickActionPolicy.CanInlineApprove(task, approvalReq, fresh: true));
+        Assert.False(CompactQuickActionPolicy.CanInlineApprove(task, approvalReq, fresh: false));
+        Assert.Equal("dotnet test --configuration Release --nologo", CompactQuickActionPolicy.SummarizeOperation(approvalReq.Operation));
+
+        var singleQ = new SessionPendingRequestDto
+        {
+            Id = "req-q-1",
+            Revision = "rev-2",
+            Kind = "question",
+            State = "pending",
+            Questions =
+            [
+                new SessionQuestionDto
+                {
+                    Id = "q1",
+                    Text = "选择构建目标",
+                    Multiple = false,
+                    Options =
+                    [
+                        new SessionChoiceDto { Id = "win", Label = "Windows" },
+                        new SessionChoiceDto { Id = "mac", Label = "macOS" }
+                    ]
+                }
+            ]
+        };
+        var chips = CompactQuickActionPolicy.BuildInlineQuestionChips(singleQ, maxChips: 3);
+        Assert.Equal(2, chips.Count);
+        Assert.Equal("Windows", chips[0].Label);
+        Assert.Equal("mac", chips[1].OptionId);
+
+        // Multi-select questions fall back to the compact quick popover rather than single-tap inline submission
+        singleQ.Questions[0].Multiple = true;
+        Assert.Empty(CompactQuickActionPolicy.BuildInlineQuestionChips(singleQ, maxChips: 3));
+    }
+
+    [Fact]
+    public void UsageAdvisorPolicy_RecommendsHealthiestToolAndHonorsHandoffExclusion()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_796_000_000);
+        var usage = new UsageSummaryDto
+        {
+            Providers =
+            [
+                new UsageProviderDto
+                {
+                    Tool = "claude",
+                    Quotas =
+                    [
+                        new UsageQuotaDto
+                        {
+                            Key = "five_hour",
+                            Label = "5 小时",
+                            SourceDeviceId = "dev-1",
+                            RemainingPercent = 8,
+                            UsedPercent = 92,
+                            WindowMinutes = 300,
+                            ResetsAt = now.AddHours(2).ToUnixTimeSeconds()
+                        }
+                    ]
+                },
+                new UsageProviderDto
+                {
+                    Tool = "codex",
+                    Quotas =
+                    [
+                        new UsageQuotaDto
+                        {
+                            Key = "five_hour",
+                            Label = "5 小时",
+                            SourceDeviceId = "dev-1",
+                            RemainingPercent = 86,
+                            UsedPercent = 14,
+                            WindowMinutes = 300,
+                            ResetsAt = now.AddHours(3).ToUnixTimeSeconds()
+                        }
+                    ]
+                },
+                new UsageProviderDto
+                {
+                    Tool = "antigravity",
+                    Quotas =
+                    [
+                        new UsageQuotaDto
+                        {
+                            Key = "five_hour",
+                            Label = "5 小时",
+                            SourceDeviceId = "dev-1",
+                            RemainingPercent = 72,
+                            UsedPercent = 28,
+                            WindowMinutes = 300,
+                            ResetsAt = now.AddHours(3).ToUnixTimeSeconds()
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var advice = UsageAdvisorPolicy.Evaluate(usage, "dev-1", ["claude", "codex", "antigravity"], now: now);
+        Assert.Equal("codex", advice.RecommendedTool);
+        Assert.Contains("Codex", advice.AdvisorSummary);
+
+        var handoffFromCodex = UsageAdvisorPolicy.Evaluate(usage, "dev-1", ["claude", "codex", "antigravity"], excludeTool: "codex", now: now);
+        Assert.Equal("antigravity", handoffFromCodex.RecommendedTool);
+    }
+
+    [Fact]
+    public void ProjectGroupPolicy_GroupsTasksByProjectPrioritizesWaitingAndMatchesDevPorts()
+    {
+        var projWeb = "0123456789abcdef01234567";
+        var projApi = "abcdef0123456789abcdef01";
+        var dev = new Computer
+        {
+            Id = "11111111-2222-3333-4444-555555555555",
+            Name = "Workstation",
+            Online = true,
+            Local = true,
+            Projects =
+            [
+                new ProjectSummaryDto { Id = projWeb, Name = "frontend-web", Tools = ["codex", "claude"] },
+                new ProjectSummaryDto { Id = projApi, Name = "core-api", Tools = ["codex"] }
+            ],
+            DevPorts =
+            [
+                new DevPortDto { Port = 5173, BindScope = "network", Process = "vite", ProjectId = projWeb }
+            ]
+        };
+        var tasks = new List<MonitorTask>
+        {
+            new() { Id = "t-api", Title = "API Refactor", Tool = "codex", Status = "running", DeviceId = dev.Id, ProjectId = projApi, Project = "/srv/core-api", UpdatedAt = "2026-11-30T10:00:00Z" },
+            new() { Id = "t-web-1", Title = "UI Polish", Tool = "claude", Status = "running", PendingInteractionKind = "approval", DeviceId = dev.Id, ProjectId = projWeb, Project = "/srv/frontend-web", UpdatedAt = "2026-11-30T09:50:00Z" },
+            new() { Id = "t-web-2", Title = "Unit Tests", Tool = "codex", Status = "completed", DeviceId = dev.Id, ProjectId = projWeb, Project = "/srv/frontend-web", UpdatedAt = "2026-11-30T09:40:00Z" }
+        };
+
+        var groups = ProjectGroupPolicy.BuildGroups(tasks, [dev], fresh: true);
+        Assert.Equal(2, groups.Count);
+        Assert.Equal("frontend-web", groups[0].ProjectName);
+        Assert.Equal(1, groups[0].WaitingCount);
+        Assert.Equal(2, groups[0].Tasks.Count);
+        Assert.Single(groups[0].PreviewItems);
+        Assert.Equal(5173, groups[0].PreviewItems[0].Port);
+        Assert.Equal("core-api", groups[1].ProjectName);
+    }
+
+    [Fact]
+    public void RelayQueueHandoffWorkspaceActionsAndProjectAttribution_DeserializeCleanly()
+    {
+        var staged = new PersistedPendingReply { Id = "r1", TaskId = "t1", State = "staged" };
+        Assert.False(staged.Unresolved);
+        Assert.Equal("已排入接力队列 → 等待当前轮完成", SessionControlPolicy.ReplyReceiptTrail(false, "staged", false));
+
+        var replyJson = """
+        {
+          "available": false,
+          "can_stage": true,
+          "reason": "会话正在运行",
+          "staged_queue": [{"id":"11111111-2222-3333-4444-555555555555","preview":"补跑回归测试","has_images":false}]
+        }
+        """;
+        var replyDto = JsonSerializer.Deserialize<ReplyStateDto>(replyJson)!;
+        Assert.True(replyDto.CanStage);
+        Assert.Single(replyDto.StagedQueue!);
+        Assert.Equal("补跑回归测试", replyDto.StagedQueue![0].Preview);
+
+        var usageJson = """
+        {
+          "day": "2026-12-01",
+          "loading": false,
+          "history_included": true,
+          "providers": [],
+          "project_attribution": {
+            "window_days": 7,
+            "attributed_week_tokens": 180000,
+            "projects": [
+              {
+                "project": "agent-monitor",
+                "week_tokens": 180000,
+                "today_tokens": 45000,
+                "share_percent": 100.0,
+                "task_count": 4,
+                "by_tool": [{"tool":"codex","week_tokens":120000,"today_tokens":30000},{"tool":"claude","week_tokens":60000,"today_tokens":15000}]
+              }
+            ]
+          }
+        }
+        """;
+        var usageDto = JsonSerializer.Deserialize<UsageSummaryDto>(usageJson)!;
+        Assert.NotNull(usageDto.ProjectAttribution);
+        Assert.Single(usageDto.ProjectAttribution!.Projects!);
+        Assert.Equal("agent-monitor", usageDto.ProjectAttribution.Projects![0].Project);
+        Assert.Equal(2, usageDto.ProjectAttribution.Projects[0].ByTool!.Count);
+    }
 }

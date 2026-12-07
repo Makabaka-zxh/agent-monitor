@@ -298,4 +298,65 @@ final class UsageTests: XCTestCase {
 
         XCTAssertNil(behind.pace(now: now, failed: true))
     }
+
+    func testProjectAttributionDecodingAndCompactMergePreservation() throws {
+        let withAttr = try decode(UsageSummary.self, #"""
+        {"day":"2026-11-24","timezone":"Asia/Shanghai","loading":false,"history_included":true,
+         "providers":[{"tool":"codex","today_tokens":35000,"session_count":2,"coverage":"partial","quotas":[],
+           "history":{"start_day":"2026-11-24","end_day":"2026-11-24","timezone":"Asia/Shanghai",
+                      "days":[{"day":"2026-11-24","tokens":35000,"coverage":"partial"}]}}],
+         "project_attribution":{
+           "window_days":7,
+           "attributed_week_tokens":180000,
+           "projects":[
+             {"project":"agent-monitor","week_tokens":120000,"today_tokens":35000,"share_percent":66.7,"task_count":5,
+              "by_tool":[{"tool":"claude","week_tokens":80000,"today_tokens":20000},{"tool":"codex","week_tokens":40000,"today_tokens":15000}]}
+           ]
+         }}
+        """#)
+        XCTAssertEqual(withAttr.projectAttribution?.windowDays, 7)
+        XCTAssertEqual(withAttr.projectAttribution?.attributedWeekTokens, 180000)
+        XCTAssertEqual(withAttr.projectAttribution?.projects?.first?.project, "agent-monitor")
+        XCTAssertEqual(withAttr.projectAttribution?.projects?.first?.byTool?.count, 2)
+
+        let compact = try decode(UsageSummary.self, #"""
+        {"day":"2026-11-24","timezone":"Asia/Shanghai","loading":false,"history_included":false,
+         "providers":[{"tool":"codex","today_tokens":36000,"coverage":"partial","quotas":[]}]}
+        """#)
+        let merged = compact.merging(previous: withAttr)
+        XCTAssertEqual(merged.projectAttribution?.projects?.first?.weekTokens, 120000)
+    }
+
+    func testUsageAdvisorPolicyRecommendsHealthyToolOverExhaustedOrOverpace() throws {
+        let now = try date("2026-11-24T12:00:00Z")
+        let reset = Int64(now.timeIntervalSince1970 + 7200)
+        let summary = try decode(UsageSummary.self, """
+        {"day":"2026-11-24","timezone":"Asia/Shanghai","loading":false,"history_included":false,
+         "providers":[
+           {"tool":"codex","quotas":[{"key":"five_hour","label":"5 小时","source_device_id":"pc","window_minutes":300,"used_percent":18,"remaining_percent":82,"resets_at":\(reset),"observed_at":"2026-11-24T11:59:00Z","stale":false}]},
+           {"tool":"claude","quotas":[{"key":"five_hour","label":"5 小时","source_device_id":"pc","window_minutes":300,"used_percent":100,"remaining_percent":0,"resets_at":\(reset),"observed_at":"2026-11-24T11:59:00Z","stale":false}]}
+         ]}
+        """)
+
+        let rec = UsageAdvisorPolicy.evaluate(
+            usage: summary,
+            deviceId: "pc",
+            supportedTools: ["codex", "claude", "antigravity"],
+            projectTools: ["claude"],
+            now: now
+        )
+        XCTAssertEqual(rec.recommendedTool, "codex")
+        XCTAssertEqual(rec.tools.first(where: { $0.tool == "claude" })?.state, "exhausted")
+        XCTAssertEqual(rec.tools.first(where: { $0.tool == "codex" })?.state, "healthy")
+        XCTAssertTrue(rec.advisorSummary.contains("Claude Code"))
+
+        let handoffRec = UsageAdvisorPolicy.evaluate(
+            usage: summary,
+            deviceId: "pc",
+            supportedTools: ["codex", "claude", "antigravity"],
+            excludeTool: "codex",
+            now: now
+        )
+        XCTAssertEqual(handoffRec.recommendedTool, "antigravity")
+    }
 }

@@ -19,6 +19,7 @@ public static class Dialogs
         var win = new Window
         {
             Owner = owner,
+            Topmost = owner.Topmost,
             Title = title,
             Width = width,
             MaxHeight = maxModalH,
@@ -705,12 +706,338 @@ public static class Dialogs
         PresentModal(win, root);
     }
 
+    public static void ShowCompactQuickActionDialog(
+        Window owner,
+        MonitorController controller,
+        MonitorTask task,
+        Action? onExpandFull = null)
+    {
+        var win = CreateModal(owner, "小窗快捷审批与回复", 412);
+        var host = new ContentControl();
+        var busy = false;
+        var feedback = "";
+        var feedbackWarn = false;
+        var draftReply = "";
+        var choiceDrafts = new Dictionary<string, (HashSet<string> Choices, string Text)>(StringComparer.Ordinal);
+
+        void Rebuild()
+        {
+            var liveTask = controller.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task;
+            var pending = controller.GetActivePendingRequest(liveTask.Id);
+            var root = new StackPanel { Margin = new Thickness(22, 20, 22, 20) };
+
+            var headRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 28, 4) };
+            headRow.Children.Add(UiKit.TaskIdentityBadge(liveTask.Tool, liveTask.DeviceName ?? "电脑", 15));
+            root.Children.Add(headRow);
+
+            var titleBlock = UiKit.Heading(liveTask.Title, 16.5);
+            titleBlock.MaxHeight = 44;
+            titleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
+            titleBlock.Margin = new Thickness(0, 2, 24, 10);
+            root.Children.Add(titleBlock);
+
+            if (pending is { State: "pending" })
+            {
+                var cardCol = new StackPanel();
+                var pTitle = !string.IsNullOrWhiteSpace(pending.Title)
+                    ? pending.Title
+                    : (pending.Kind == "question" ? "等待你选择选项或回答" : "等待批准本次操作");
+                cardCol.Children.Add(UiKit.Heading(pTitle, 14.5));
+
+                if (!string.IsNullOrWhiteSpace(pending.Detail))
+                {
+                    var d = UiKit.Body(pending.Detail!, 12.5, UiKit.MutedBrush);
+                    d.Margin = new Thickness(0, 5, 0, 0);
+                    cardCol.Children.Add(d);
+                }
+
+                if (pending.Kind == "approval")
+                {
+                    if (!string.IsNullOrWhiteSpace(pending.Operation))
+                    {
+                        var opScroll = new ScrollViewer
+                        {
+                            MaxHeight = 128,
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            Content = new TextBlock
+                            {
+                                Text = pending.Operation,
+                                FontFamily = UiKit.MonoFont,
+                                FontSize = 12,
+                                Foreground = UiKit.TextBrush,
+                                TextWrapping = TextWrapping.Wrap
+                            }
+                        };
+                        cardCol.Children.Add(new Border
+                        {
+                            Background = UiKit.SoftBrush,
+                            BorderBrush = UiKit.GlassSubtleRimBrush,
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(UiKit.PodRadius),
+                            Padding = new Thickness(10, 8, 10, 8),
+                            Margin = new Thickness(0, 8, 0, 10),
+                            Child = opScroll
+                        });
+                    }
+
+                    var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+                    var allowBtn = UiKit.PrimaryButton(busy ? "处理中…" : "仅允许这一次", async () =>
+                    {
+                        if (busy) return;
+                        busy = true;
+                        feedback = "";
+                        Rebuild();
+                        var (ok, err) = await controller.SubmitQuickDecisionAsync(liveTask, pending, "allow_once");
+                        busy = false;
+                        if (ok) { win.Close(); return; }
+                        feedback = err ?? "发送未确认，可再次点击重试";
+                        feedbackWarn = true;
+                        Rebuild();
+                    }, !busy);
+                    var denyBtn = UiKit.SecondaryButton("拒绝", async () =>
+                    {
+                        if (busy) return;
+                        busy = true;
+                        feedback = "";
+                        Rebuild();
+                        var (ok, err) = await controller.SubmitQuickDecisionAsync(liveTask, pending, "deny");
+                        busy = false;
+                        if (ok) { win.Close(); return; }
+                        feedback = err ?? "发送未确认，可再次点击重试";
+                        feedbackWarn = true;
+                        Rebuild();
+                    }, !busy, textBrush: UiKit.WarningBrush);
+                    denyBtn.Margin = new Thickness(8, 0, 0, 0);
+                    btnRow.Children.Add(allowBtn);
+                    btnRow.Children.Add(denyBtn);
+                    cardCol.Children.Add(btnRow);
+                }
+                else if (pending.Kind == "question" && pending.Questions is { Count: > 0 } questions)
+                {
+                    var qScrollStack = new StackPanel();
+                    foreach (var q in questions)
+                    {
+                        if (!choiceDrafts.TryGetValue(q.Id, out var qState))
+                        {
+                            qState = (new HashSet<string>(StringComparer.Ordinal), "");
+                            choiceDrafts[q.Id] = qState;
+                        }
+                        var capturedQ = q;
+                        var qLbl = UiKit.Body(q.Text, 12.8);
+                        qLbl.FontWeight = FontWeights.SemiBold;
+                        qLbl.Margin = new Thickness(0, 8, 0, 5);
+                        qScrollStack.Children.Add(qLbl);
+
+                        if (q.Options is { Count: > 0 } opts)
+                        {
+                            foreach (var opt in opts)
+                            {
+                                var capturedOpt = opt;
+                                var isSel = qState.Choices.Contains(opt.Id);
+                                var prefix = q.Multiple == true ? (isSel ? "☑ " : "☐ ") : (isSel ? "◉ " : "○ ");
+                                var optBtn = isSel
+                                    ? UiKit.PrimaryButton(prefix + opt.Label, () =>
+                                    {
+                                        if (busy) return;
+                                        var cur = choiceDrafts[capturedQ.Id];
+                                        if (capturedQ.Multiple == true) cur.Choices.Remove(capturedOpt.Id);
+                                        choiceDrafts[capturedQ.Id] = (cur.Choices, "");
+                                        Rebuild();
+                                    }, !busy)
+                                    : UiKit.SecondaryButton(prefix + opt.Label, () =>
+                                    {
+                                        if (busy) return;
+                                        var cur = choiceDrafts[capturedQ.Id];
+                                        if (capturedQ.Multiple != true) cur.Choices.Clear();
+                                        cur.Choices.Add(capturedOpt.Id);
+                                        choiceDrafts[capturedQ.Id] = (cur.Choices, "");
+                                        Rebuild();
+                                    }, !busy);
+                                optBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                                optBtn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                                optBtn.Margin = new Thickness(0, 0, 0, 5);
+                                qScrollStack.Children.Add(optBtn);
+                            }
+                        }
+
+                        if (q.AllowsText == true || q.Options is null or { Count: 0 })
+                        {
+                            var freeBox = UiKit.StyledTextBox(qState.Text, "或输入自定义回答…");
+                            freeBox.Margin = new Thickness(0, 2, 0, 4);
+                            freeBox.TextChanged += (_, _) =>
+                            {
+                                var cur = choiceDrafts[capturedQ.Id];
+                                if (!string.IsNullOrWhiteSpace(freeBox.Text)) cur.Choices.Clear();
+                                choiceDrafts[capturedQ.Id] = (cur.Choices, freeBox.Text);
+                            };
+                            qScrollStack.Children.Add(freeBox);
+                        }
+                    }
+
+                    cardCol.Children.Add(new ScrollViewer
+                    {
+                        MaxHeight = 220,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        Content = qScrollStack
+                    });
+
+                    var sendAnsBtn = UiKit.PrimaryButton(busy ? "发送中…" : "发送回答", async () =>
+                    {
+                        if (busy) return;
+                        var answers = questions.Select(q =>
+                        {
+                            choiceDrafts.TryGetValue(q.Id, out var st);
+                            var trimmed = st.Text?.Trim() ?? "";
+                            return new SessionAnswerPayloadDto
+                            {
+                                QuestionId = q.Id,
+                                Choices = st.Choices?.ToList() ?? [],
+                                Text = string.IsNullOrEmpty(trimmed) ? null : trimmed
+                            };
+                        }).ToList();
+
+                        if (!SessionControlPolicy.ValidAnswers(pending, answers))
+                        {
+                            feedback = "请为每个问题选择选项或填写回答";
+                            feedbackWarn = true;
+                            Rebuild();
+                            return;
+                        }
+
+                        busy = true;
+                        feedback = "";
+                        Rebuild();
+                        var (ok, err) = await controller.SubmitQuickDecisionAsync(liveTask, pending, "answer", answers);
+                        busy = false;
+                        if (ok) { win.Close(); return; }
+                        feedback = err ?? "发送未确认，请重试";
+                        feedbackWarn = true;
+                        Rebuild();
+                    }, !busy);
+                    sendAnsBtn.HorizontalAlignment = HorizontalAlignment.Right;
+                    sendAnsBtn.Margin = new Thickness(0, 8, 0, 0);
+                    cardCol.Children.Add(sendAnsBtn);
+                }
+
+                var pendingCard = UiKit.Card(cardCol, 13, UiKit.PodRadius);
+                pendingCard.BorderBrush = UiKit.WarningBrush;
+                pendingCard.Margin = new Thickness(0, 0, 0, 12);
+                root.Children.Add(pendingCard);
+            }
+            else if (liveTask.EffectiveStatus == "waiting")
+            {
+                var syncRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                var refBtn = UiKit.SecondaryButton("读取请求详情", async () =>
+                {
+                    if (busy) return;
+                    busy = true;
+                    Rebuild();
+                    await controller.RefreshPendingControlsForWaitingTasksAsync(force: true, specificTaskId: liveTask.Id);
+                    busy = false;
+                    Rebuild();
+                }, !busy, glyph: "refresh");
+                DockPanel.SetDock(refBtn, Dock.Right);
+                syncRow.Children.Add(refBtn);
+                var waitNote = UiKit.Body("会话正在等待确认，可点右侧读取选项或直接在下方发送指令。", 12.2, UiKit.WarningBrush);
+                waitNote.VerticalAlignment = VerticalAlignment.Center;
+                waitNote.Margin = new Thickness(0, 0, 8, 0);
+                syncRow.Children.Add(waitNote);
+                root.Children.Add(syncRow);
+            }
+
+            if (liveTask.SupportsReply)
+            {
+                var replyHint = liveTask.Status == "running"
+                    ? "快捷接力指令（当前运行中，将自动排入接力队列）"
+                    : "小窗快捷回复（Ctrl + Enter 发送，无需展开大窗）";
+                root.Children.Add(UiKit.Body(replyHint, 12.0, UiKit.MutedBrush));
+
+                var replyBox = UiKit.StyledTextBox(draftReply, "输入下一步指令…", multiline: true);
+                replyBox.MinHeight = 62;
+                replyBox.MaxHeight = 110;
+                replyBox.Margin = new Thickness(0, 5, 0, 10);
+                replyBox.TextChanged += (_, _) => draftReply = replyBox.Text;
+
+                async Task SendQuickAsync()
+                {
+                    if (busy || string.IsNullOrWhiteSpace(draftReply)) return;
+                    busy = true;
+                    feedback = "";
+                    Rebuild();
+                    var (ok, msg) = await controller.SendQuickReplyOrRelayAsync(liveTask, draftReply);
+                    busy = false;
+                    if (ok)
+                    {
+                        win.Close();
+                        return;
+                    }
+                    feedback = msg;
+                    feedbackWarn = true;
+                    Rebuild();
+                }
+
+                replyBox.KeyDown += async (_, e) =>
+                {
+                    if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+                    {
+                        e.Handled = true;
+                        await SendQuickAsync();
+                    }
+                };
+                root.Children.Add(replyBox);
+
+                if (!string.IsNullOrEmpty(feedback))
+                {
+                    var fb = UiKit.Body(feedback, 12.0, feedbackWarn ? UiKit.WarningBrush : UiKit.AccentBrush);
+                    fb.Margin = new Thickness(0, 0, 0, 8);
+                    root.Children.Add(fb);
+                }
+
+                var footer = new DockPanel();
+                if (onExpandFull is not null)
+                {
+                    var expLink = UiKit.LinkButton("展开完整工作台 ↗", () =>
+                    {
+                        win.Close();
+                        onExpandFull();
+                    }, color: UiKit.MutedBrush);
+                    expLink.VerticalAlignment = VerticalAlignment.Center;
+                    footer.Children.Add(expLink);
+                }
+
+                var sendLabel = busy ? "发送中…" : (liveTask.Status == "running" ? "排入接力" : "发送回复");
+                var sendBtn = UiKit.PrimaryButton(sendLabel, async () => await SendQuickAsync(), !busy);
+                DockPanel.SetDock(sendBtn, Dock.Right);
+                sendBtn.HorizontalAlignment = HorizontalAlignment.Right;
+                footer.Children.Add(sendBtn);
+                root.Children.Add(footer);
+            }
+
+            host.Content = root;
+        }
+
+        _ = controller.RefreshPendingControlsForWaitingTasksAsync(force: false, specificTaskId: task.Id)
+            .ContinueWith(_ => win.Dispatcher.InvokeAsync(() =>
+            {
+                if (win.IsLoaded && !busy) Rebuild();
+            }));
+
+        Rebuild();
+        PresentModal(win, host);
+    }
+
     public static void ShowNewTaskDialog(
         Window owner,
         MonitorController controller,
         string? preferredDeviceId,
-        Action<string> onTaskCreated)
+        Action<string> onTaskCreated,
+        string? preferredProjectId = null,
+        TaskHandoffDto? handoff = null)
     {
+        var isHandoff = handoff is not null;
+        var effDeviceId = handoff?.DeviceId ?? preferredDeviceId;
+        var effProjectId = handoff?.ProjectId ?? preferredProjectId;
+
         var onlineComputers = controller.IsFresh
             ? controller.Devices.Where(d => d.Online).ToList()
             : [];
@@ -721,7 +1048,8 @@ public static class Dialogs
             return;
         }
 
-        var win = CreateModal(owner, "新建远程任务", 478);
+        var modalTitle = isHandoff ? "跨工具接力转交" : "新建远程任务";
+        var win = CreateModal(owner, modalTitle, 486);
         var cts = new CancellationTokenSource();
         win.Closed += (_, _) =>
         {
@@ -729,11 +1057,14 @@ public static class Dialogs
         };
 
         var root = new StackPanel { Margin = new Thickness(26, 24, 26, 24) };
-        var head = UiKit.Heading("新建远程任务", 20.5);
+        var head = UiKit.Heading(modalTitle, 20.5);
         head.Margin = new Thickness(0, 0, 28, 0);
         root.Children.Add(head);
 
-        var desc = UiKit.Body("无需提前在电脑打开终端窗口：选择在线电脑与历史活跃项目目录，发送首条指令即可启动全新会话。", 12.8, UiKit.MutedBrush);
+        var descText = isHandoff
+            ? $"从 {MonitorTask.BrandFor(handoff!.SourceTool)} 提取脱敏进展与变更上下文，无缝切换至额度更充裕的工具继续推进。"
+            : "无需提前在电脑打开终端窗口：选择在线电脑与历史活跃项目目录，发送首条指令即可启动全新会话。";
+        var desc = UiKit.Body(descText, 12.8, UiKit.MutedBrush);
         desc.Margin = new Thickness(0, 7, 0, 16);
         root.Children.Add(desc);
 
@@ -746,10 +1077,11 @@ public static class Dialogs
             var dev = onlineComputers[i];
             var tag = dev.Local ? $"{dev.Name}（这台电脑）" : $"{dev.Name} · {dev.Platform}";
             UiKit.AddComboItem(devCombo, tag, dev.Id);
-            if (!string.IsNullOrEmpty(preferredDeviceId) && dev.Id == preferredDeviceId)
+            if (!string.IsNullOrEmpty(effDeviceId) && dev.Id == effDeviceId)
                 defaultDevIdx = i;
         }
         devCombo.SelectedIndex = defaultDevIdx;
+        devCombo.IsEnabled = !isHandoff;
         root.Children.Add(devCombo);
 
         root.Children.Add(UiKit.Body("项目目录（来自电脑端已验证的活跃工作区）", 12.8, UiKit.MutedBrush));
@@ -757,9 +1089,23 @@ public static class Dialogs
         projCombo.Margin = new Thickness(0, 6, 0, 13);
         root.Children.Add(projCombo);
 
-        root.Children.Add(UiKit.Body("编程工具", 12.8, UiKit.MutedBrush));
-        var toolHost = new ContentControl { Margin = new Thickness(0, 6, 0, 13) };
+        root.Children.Add(UiKit.Body("编程工具与额度调度参谋", 12.8, UiKit.MutedBrush));
+        var toolHost = new ContentControl { Margin = new Thickness(0, 6, 0, 8) };
         root.Children.Add(toolHost);
+
+        var advisorBannerText = UiKit.Body("", 12.0, UiKit.AccentBrush);
+        var advisorBannerBox = new Border
+        {
+            Background = UiKit.GlassTrackBrush,
+            BorderBrush = UiKit.GlassSubtleRimBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(UiKit.PodRadius),
+            Padding = new Thickness(10, 6.5, 10, 6.5),
+            Margin = new Thickness(0, 0, 0, 12),
+            Visibility = Visibility.Collapsed,
+            Child = advisorBannerText
+        };
+        root.Children.Add(advisorBannerBox);
 
         var capabilityHint = UiKit.Body("", 12.2, UiKit.WarningBrush);
         capabilityHint.Margin = new Thickness(0, 0, 0, 12);
@@ -835,7 +1181,7 @@ public static class Dialogs
         root.Children.Add(promptHeader);
         root.Children.Add(attachHost);
 
-        var promptBox = UiKit.StyledTextBox("", "描述你想让它完成的任务（Ctrl + Enter 快捷发起，Ctrl + V 粘贴截图）…", multiline: true);
+        var promptBox = UiKit.StyledTextBox(handoff?.HandoffPrompt ?? "", "描述你想让它完成的任务（Ctrl + Enter 快捷发起，Ctrl + V 粘贴截图）…", multiline: true);
         promptBox.MinHeight = 96;
         promptBox.MaxHeight = 180;
         promptBox.Margin = new Thickness(0, 0, 0, 12);
@@ -860,7 +1206,8 @@ public static class Dialogs
         statusText.Visibility = Visibility.Collapsed;
         root.Children.Add(statusText);
 
-        var selectedTool = "codex";
+        var selectedTool = handoff?.RecommendedTool is { Length: > 0 } hRec ? hRec : "codex";
+        var userTouchedTool = false;
         var submitting = false;
         Button? startBtn = null;
 
@@ -881,44 +1228,75 @@ public static class Dialogs
             var hasProj = MonitorSecurity.Matches(SelectedProjectId(), "[0-9a-f]{24}");
             var hasPrompt = !string.IsNullOrWhiteSpace(promptBox.Text) || draftImages.Count > 0;
             var canSend = !submitting && tools.Contains(selectedTool) && hasProj && hasPrompt;
-            UiKit.SetButtonState(startBtn, submitting ? "正在启动…" : "启动新任务", canSend, primary: true);
+            var idleLabel = isHandoff ? "接力启动新会话" : "启动新任务";
+            UiKit.SetButtonState(startBtn, submitting ? "正在启动…" : idleLabel, canSend, primary: true);
             if (addImgBtn is not null)
                 addImgBtn.IsEnabled = !submitting && draftImages.Count < QuickReplySuggestionPolicy.MaxAttachments;
         }
         syncBtnForward = SyncStartButton;
 
-        void RebuildToolChips(List<string> tools)
+        void RebuildToolChips(List<string> tools, ToolAdvisorRecommendation? advice = null)
         {
             if (tools.Count == 0)
             {
                 toolHost.Content = UiKit.Body("当前电脑暂未报告支持远程启动的工具", 12.5, UiKit.MutedBrush);
+                advisorBannerBox.Visibility = Visibility.Collapsed;
                 return;
             }
             if (!tools.Contains(selectedTool))
-                selectedTool = tools[0];
+                selectedTool = !string.IsNullOrEmpty(advice?.RecommendedTool) && tools.Contains(advice!.RecommendedTool)
+                    ? advice.RecommendedTool
+                    : tools[0];
 
+            var badgeByTool = advice?.Tools.ToDictionary(x => x.Tool, x => x.Badge, StringComparer.Ordinal)
+                              ?? new Dictionary<string, string>(StringComparer.Ordinal);
             var seg = UiKit.SegmentedControl(
                 tools.Select(t =>
                 {
                     var key = t;
-                    return (MonitorTask.BrandFor(key), selectedTool == key, (Action)(() =>
+                    var label = MonitorTask.BrandFor(key);
+                    if (badgeByTool.TryGetValue(key, out var b) && !string.IsNullOrWhiteSpace(b) && b != "就绪")
+                        label += $" · {b}";
+                    return (label, selectedTool == key, (Action)(() =>
                     {
                         if (submitting) return;
+                        userTouchedTool = true;
                         selectedTool = key;
-                        RebuildToolChips(tools);
+                        RebuildToolChips(tools, advice);
                         SyncStartButton();
                     }));
-                }).ToList());
+                }).ToList(),
+                equalColumns: false);
             toolHost.Content = seg;
+
+            var summaryLine = !string.IsNullOrWhiteSpace(handoff?.AdvisorSummary) && SelectedComputer().Id == handoff!.DeviceId
+                ? handoff.AdvisorSummary
+                : (advice?.AdvisorSummary ?? "");
+            if (!string.IsNullOrWhiteSpace(summaryLine))
+            {
+                advisorBannerText.Text = "调度参谋 · " + summaryLine;
+                var hasWarn = advice?.Tools.Any(x => x.State is "exhausted" or "overpace") == true;
+                advisorBannerText.Foreground = hasWarn ? UiKit.WarningBrush : UiKit.AccentBrush;
+                advisorBannerBox.BorderBrush = hasWarn ? UiKit.WarningBrush : UiKit.GlassSubtleRimBrush;
+                advisorBannerBox.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                advisorBannerBox.Visibility = Visibility.Collapsed;
+            }
         }
 
         void RebuildComputerContext()
         {
             var comp = SelectedComputer();
             var projects = DevPreviewPolicy.VerifiedProjectsFor(comp);
-            var tools = DevPreviewPolicy.SupportedToolsFor(comp);
+            var tools = isHandoff && handoff!.TargetTools is { Count: > 0 } hTargets
+                ? DevPreviewPolicy.SupportedToolsFor(comp).Where(hTargets.Contains).ToList()
+                : DevPreviewPolicy.SupportedToolsFor(comp);
+            if (tools.Count == 0) tools = DevPreviewPolicy.SupportedToolsFor(comp);
 
             projCombo.Items.Clear();
+            var chosenProjIdx = 0;
             if (projects.Count == 0)
             {
                 UiKit.AddComboItem(projCombo, "暂无同步到的活跃项目目录", "");
@@ -927,25 +1305,37 @@ public static class Dialogs
             }
             else
             {
-                foreach (var p in projects)
+                for (var pi = 0; pi < projects.Count; pi++)
                 {
+                    var p = projects[pi];
                     var toolsBadge = p.Tools is { Count: > 0 } pt
                         ? " · " + string.Join("/", pt.Select(MonitorTask.BrandFor))
                         : "";
                     UiKit.AddComboItem(projCombo, p.Name + toolsBadge, p.Id);
+                    if (!string.IsNullOrEmpty(effProjectId) && p.Id == effProjectId)
+                        chosenProjIdx = pi;
                 }
-                projCombo.SelectedIndex = 0;
-                projCombo.IsEnabled = !submitting;
+                projCombo.SelectedIndex = chosenProjIdx;
+                projCombo.IsEnabled = !submitting && !isHandoff;
             }
 
-            if (projects.Count > 0 && projects[0].Tools is { Count: > 0 } preferredTools)
+            var activeProj = projects.Count > chosenProjIdx ? projects[chosenProjIdx] : null;
+            var advice = UsageAdvisorPolicy.Evaluate(
+                controller.Usage,
+                comp.Id,
+                tools,
+                activeProj?.Tools,
+                excludeTool: isHandoff && tools.Count > 1 ? handoff!.SourceTool : null);
+
+            if (!userTouchedTool)
             {
-                var firstSupported = preferredTools.FirstOrDefault(t => tools.Contains(t));
-                if (!string.IsNullOrEmpty(firstSupported) && !tools.Contains(selectedTool))
-                    selectedTool = firstSupported;
+                if (isHandoff && !string.IsNullOrEmpty(handoff!.RecommendedTool) && tools.Contains(handoff.RecommendedTool))
+                    selectedTool = handoff.RecommendedTool;
+                else if (!string.IsNullOrEmpty(advice.RecommendedTool) && tools.Contains(advice.RecommendedTool))
+                    selectedTool = advice.RecommendedTool;
             }
 
-            RebuildToolChips(tools);
+            RebuildToolChips(tools, advice);
 
             if (tools.Count == 0)
             {

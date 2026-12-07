@@ -1,5 +1,28 @@
 import Foundation
 
+struct ProjectToolUsage: Codable, Equatable, Identifiable {
+    var id: String { tool }
+    let tool: String
+    let weekTokens: Int64
+    let todayTokens: Int64
+}
+
+struct ProjectAttributionItem: Codable, Equatable, Identifiable {
+    var id: String { project }
+    let project: String
+    let weekTokens: Int64
+    let todayTokens: Int64
+    let sharePercent: Double
+    let taskCount: Int
+    let byTool: [ProjectToolUsage]?
+}
+
+struct ProjectAttribution: Codable, Equatable {
+    let windowDays: Int?
+    let attributedWeekTokens: Int64?
+    let projects: [ProjectAttributionItem]?
+}
+
 // Daily observed tokens and a provider's rolling quota are separate measurements.
 struct UsageSummary: Codable {
     var day: String?
@@ -9,8 +32,11 @@ struct UsageSummary: Codable {
     var providers: [UsageProvider]
     var quotaChecks: [UsageQuotaCheck]
     var quotaChecksIncluded: Bool
+    var projectAttribution: ProjectAttribution? = nil
 
-    private enum CodingKeys: String, CodingKey { case day, timezone, loading, historyIncluded, providers, quotaChecks }
+    private enum CodingKeys: String, CodingKey {
+        case day, timezone, loading, historyIncluded, providers, quotaChecks, projectAttribution
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         day = try? c.decode(String.self, forKey: .day)
@@ -22,6 +48,7 @@ struct UsageSummary: Codable {
         providers = decoded.filter { ["codex", "claude", "antigravity"].contains($0.tool) && counts[$0.tool] == 1 }
         quotaChecksIncluded = c.contains(.quotaChecks)
         quotaChecks = (try? c.decode([UsageQuotaCheck].self, forKey: .quotaChecks)) ?? []
+        projectAttribution = try? c.decode(ProjectAttribution.self, forKey: .projectAttribution)
     }
     var hasCompleteHistory: Bool {
         !loading && historyIncluded && timezone == UsageCalendar.timezone.identifier
@@ -48,6 +75,9 @@ struct UsageSummary: Codable {
             var value = provider
             value.history = previous.provider(tool: provider.tool)?.history
             return value
+        }
+        if merged.projectAttribution == nil {
+            merged.projectAttribution = previous.projectAttribution
         }
         if !quotaChecksIncluded {
             merged.quotaChecks = previous.quotaChecks.filter { check in
@@ -576,5 +606,154 @@ enum UsageFormat {
         case "update_required": "来源电脑的额度读取组件需要更新"
         default: "暂时无法读取新额度"
         }
+    }
+}
+
+struct ToolAdvisorEvaluation: Equatable, Identifiable {
+    var id: String { tool }
+    let tool: String
+    let state: String
+    let remainingPercent: Int?
+    let windowLabel: String
+    let badge: String
+}
+
+struct ToolAdvisorRecommendation: Equatable {
+    let recommendedTool: String
+    let advisorSummary: String
+    let tools: [ToolAdvisorEvaluation]
+}
+
+enum UsageAdvisorPolicy {
+    private static let canonicalOrder = ["codex", "claude", "antigravity"]
+
+    static func evaluate(
+        usage: UsageSummary?,
+        deviceId: String?,
+        supportedTools: [String],
+        projectTools: [String] = [],
+        excludeTool: String? = nil,
+        now: Date = Date()
+    ) -> ToolAdvisorRecommendation {
+        let supSet = Set(supportedTools)
+        let ordered = canonicalOrder.filter { supSet.contains($0) }
+        guard !ordered.isEmpty else {
+            return ToolAdvisorRecommendation(recommendedTool: "", advisorSummary: "", tools: [])
+        }
+        let projSet = Set(projectTools)
+        var evaluations: [ToolAdvisorEvaluation] = []
+        var scores: [String: Double] = [:]
+
+        for (idx, tool) in ordered.enumerated() {
+            let prov = usage?.provider(tool: tool)
+            var tightest: (tier: Int, remInt: Int, winLabel: String, overpace: Bool)? = nil
+
+            for q in prov?.quotas ?? [] {
+                if q.stale || q.isExpired(now: now) { continue }
+                if let devId = deviceId, !devId.isEmpty,
+                   let srcId = q.sourceDeviceId, !srcId.isEmpty,
+                   srcId != devId {
+                    continue
+                }
+                guard let rawRem = q.remaining, rawRem.isFinite else { continue }
+                let remInt = Int(min(100.0, max(0.0, rawRem)).rounded())
+                let usedNum = q.used ?? Double(100 - remInt)
+                var overpace = remInt <= 15
+                if !overpace, let winMin = q.windowMinutes, winMin > 0, let reset = q.resetDate {
+                    let winSec = Double(winMin) * 60.0
+                    let leftSec = max(0.0, reset.timeIntervalSince(now))
+                    if leftSec <= winSec {
+                        let elapsedPct = min(100.0, max(0.0, 100.0 * (1.0 - leftSec / winSec)))
+                        if usedNum >= 50.0 && (usedNum - elapsedPct) >= 18.0 {
+                            overpace = true
+                        }
+                    }
+                }
+                let tier = remInt <= 2 ? 0 : (overpace ? 1 : 2)
+                if let cur = tightest {
+                    if tier < cur.tier || (tier == cur.tier && remInt < cur.remInt) {
+                        tightest = (tier, remInt, q.label ?? "", overpace)
+                    }
+                } else {
+                    tightest = (tier, remInt, q.label ?? "", overpace)
+                }
+            }
+
+            let state: String
+            let remVal: Int?
+            let badge: String
+            let winLbl: String
+            var score: Double
+
+            if let t = tightest {
+                remVal = t.remInt
+                winLbl = t.winLabel
+                if t.remInt <= 2 {
+                    state = "exhausted"
+                    badge = "额度耗尽"
+                    score = 0.0
+                } else if t.overpace {
+                    state = "overpace"
+                    badge = "超速 · 余 \(t.remInt)%"
+                    score = 100.0 + Double(t.remInt)
+                } else {
+                    state = "healthy"
+                    badge = "余 \(t.remInt)%"
+                    score = 300.0 + Double(t.remInt)
+                }
+            } else {
+                state = "unobserved"
+                remVal = nil
+                badge = "就绪"
+                winLbl = ""
+                score = 240.0
+            }
+
+            if projSet.contains(tool) { score += 4.0 }
+            score -= Double(idx) * 0.1
+            scores[tool] = score
+            evaluations.append(ToolAdvisorEvaluation(
+                tool: tool,
+                state: state,
+                remainingPercent: remVal,
+                windowLabel: winLbl,
+                badge: badge
+            ))
+        }
+
+        let filtered = (excludeTool?.isEmpty == false)
+            ? evaluations.filter { $0.tool != excludeTool }
+            : evaluations
+        let candidates = filtered.isEmpty ? evaluations : filtered
+        let best = candidates.max { (scores[$0.tool] ?? 0) < (scores[$1.tool] ?? 0) } ?? evaluations[0]
+        let recTool = best.tool
+        let recName = MonitorTask.brand(for: recTool)
+        let warned = evaluations.first { ($0.state == "exhausted" || $0.state == "overpace") && $0.tool != recTool }
+
+        let summary: String
+        if best.state == "healthy" {
+            let winPrefix = best.windowLabel.isEmpty ? "额度" : best.windowLabel
+            if let w = warned {
+                let wName = MonitorTask.brand(for: w.tool)
+                let wReason = w.state == "exhausted" ? "额度已耗尽" : "消耗超速（余 \(w.remainingPercent ?? 0)%）"
+                summary = "\(wName) \(wReason)，推荐优先调度 \(recName)（\(winPrefix)余 \(best.remainingPercent ?? 0)%）"
+            } else {
+                summary = "推荐 \(recName)（\(winPrefix)余 \(best.remainingPercent ?? 0)% · 配速充裕）"
+            }
+        } else if best.state == "unobserved" {
+            if let w = warned {
+                let wName = MonitorTask.brand(for: w.tool)
+                let wReason = w.state == "exhausted" ? "额度已耗尽" : "消耗超速（余 \(w.remainingPercent ?? 0)%）"
+                summary = "\(wName) \(wReason)，建议改用 \(recName)"
+            } else {
+                summary = "推荐 \(recName)（当前电脑在线就绪）"
+            }
+        } else if best.state == "overpace" {
+            summary = "可用工具额度偏紧，\(recName) 当前余 \(best.remainingPercent ?? 0)%"
+        } else {
+            summary = "当前电脑各工具额度均已接近上限，建议等待窗口重置"
+        }
+
+        return ToolAdvisorRecommendation(recommendedTool: recTool, advisorSummary: summary, tools: evaluations)
     }
 }

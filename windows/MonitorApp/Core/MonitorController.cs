@@ -36,7 +36,10 @@ public sealed class MonitorController : IDisposable
 
     public ToolFilter Tool { get; set; } = ToolFilter.All;
     public TaskScope Scope { get; set; } = TaskScope.Active;
+    public TaskViewMode ViewMode => TaskViewModeExtensions.Parse(ReadUiSettings().ViewMode);
     public string SearchQuery { get; set; } = "";
+    public bool EventStreamConnected { get; private set; }
+    public event Action<string, string>? RealtimeEventReceived;
 
     private LoginSecret? _credential;
     private PairingSecret? _browserPairing;
@@ -44,6 +47,12 @@ public sealed class MonitorController : IDisposable
     private DateTimeOffset _cooldownUntil = DateTimeOffset.MinValue;
     private CancellationTokenSource? _qrLoopCts;
     private CancellationTokenSource? _browserLoopCts;
+    private CancellationTokenSource? _sseLoopCts;
+    private string _sseActiveToken = "";
+    private int _sseWakeupPending;
+    private readonly Dictionary<string, (TaskControlsResponseDto Controls, DateTimeOffset FetchedAt)> _pendingControlsCache = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingControlsInFlight = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _quickDecisionSendingIds = new(StringComparer.Ordinal);
     private bool _qrPollInFlight;
     private bool _filterInitialized;
     private string? _cachedUiSettingsJson;
@@ -56,6 +65,7 @@ public sealed class MonitorController : IDisposable
     {
         Origin = ServerOrigin.Current ?? "";
         LoadCredentialsForOrigin();
+        SyncEventStream();
     }
 
     public bool IsFresh => LastSuccess is { } last && (DateTimeOffset.UtcNow - last).TotalSeconds < 25;
@@ -478,6 +488,7 @@ public sealed class MonitorController : IDisposable
             PendingBrowserLogin = false;
             Connected = true;
             ConnectionMessage = "";
+            SyncEventStream();
             LoginCompleted?.Invoke();
             NotifyChanged();
 
@@ -653,6 +664,7 @@ public sealed class MonitorController : IDisposable
             _browserPairing = null;
             PendingBrowserLogin = false;
             Connected = true;
+            SyncEventStream();
             LoginCompleted?.Invoke();
             NotifyChanged();
             await Task.WhenAll(
@@ -753,6 +765,7 @@ public sealed class MonitorController : IDisposable
                 }
                 ProcessUsageAlerts(res.Usage);
             }
+            _ = RefreshPendingControlsForWaitingTasksAsync(force: false);
         }
         catch (Exception ex)
         {
@@ -978,6 +991,10 @@ public sealed class MonitorController : IDisposable
         if (!string.IsNullOrEmpty(Origin)) DpapiVault.Remove(Origin, "login");
         ClearQrLogin();
         _browserLoopCts?.Cancel();
+        StopEventStream();
+        _pendingControlsCache.Clear();
+        _pendingControlsInFlight.Clear();
+        _quickDecisionSendingIds.Clear();
         _generation = Guid.NewGuid();
         _credential = null;
         Connected = false;
@@ -1153,12 +1170,348 @@ public sealed class MonitorController : IDisposable
         }
     }
 
+    public void SetViewMode(TaskViewMode next)
+    {
+        var ui = ReadUiSettings();
+        var wire = next.WireKey();
+        if (string.Equals(ui.ViewMode, wire, StringComparison.OrdinalIgnoreCase)) return;
+        ui.ViewMode = wire;
+        SaveUiSettings(ui);
+    }
+
+    public void SyncEventStream()
+    {
+        if (!Connected || _credential is not { } login || string.IsNullOrEmpty(Origin))
+        {
+            StopEventStream();
+            return;
+        }
+        if (_sseLoopCts is not null && !_sseLoopCts.IsCancellationRequested && _sseActiveToken == login.Token)
+            return;
+
+        StopEventStream();
+        var cts = new CancellationTokenSource();
+        _sseLoopCts = cts;
+        _sseActiveToken = login.Token;
+        var originSnap = Origin;
+        var tokenSnap = login.Token;
+        var epoch = _generation;
+
+        _ = Task.Run(async () =>
+        {
+            var backoffMs = 1800;
+            while (!cts.IsCancellationRequested && _generation == epoch && _credential?.Token == tokenSnap)
+            {
+                try
+                {
+                    await Api.StreamEventsAsync(
+                        originSnap,
+                        tokenSnap,
+                        (evt, data) =>
+                        {
+                            if (cts.IsCancellationRequested || _generation != epoch) return;
+                            if (evt == "revoked")
+                            {
+                                DispatchToUi(() => Invalidate(tokenSnap));
+                                return;
+                            }
+                            if (evt == "ready")
+                            {
+                                backoffMs = 1800;
+                                return;
+                            }
+                            ScheduleSseWakeup(evt, data, epoch);
+                        },
+                        connected =>
+                        {
+                            EventStreamConnected = connected;
+                            if (connected) backoffMs = 1800;
+                        },
+                        cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (MonitorApiException apiEx) when (apiEx.Status is 401 or 403)
+                {
+                    DispatchToUi(() => Invalidate(tokenSnap));
+                    break;
+                }
+                catch
+                {
+                    // Transient network loss falls back cleanly to standard timer polling.
+                }
+
+                EventStreamConnected = false;
+                if (cts.IsCancellationRequested || _generation != epoch) break;
+                try { await Task.Delay(backoffMs, cts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+                backoffMs = Math.Min(20000, (int)(backoffMs * 1.7));
+            }
+        });
+    }
+
+    private void StopEventStream()
+    {
+        _sseLoopCts?.Cancel();
+        _sseLoopCts = null;
+        _sseActiveToken = "";
+        EventStreamConnected = false;
+    }
+
+    private static void DispatchToUi(Action action)
+    {
+        if (System.Windows.Application.Current?.Dispatcher is { HasShutdownStarted: false } disp)
+        {
+            if (disp.CheckAccess()) action();
+            else _ = disp.InvokeAsync(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private void ScheduleSseWakeup(string evt, string data, Guid epoch)
+    {
+        if (System.Threading.Interlocked.Exchange(ref _sseWakeupPending, 1) == 1)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(140).ConfigureAwait(false); }
+            finally { System.Threading.Interlocked.Exchange(ref _sseWakeupPending, 0); }
+            if (_generation != epoch || !Connected) return;
+            DispatchToUi(() =>
+            {
+                _ = RefreshWorkbenchAsync();
+                if (evt == "interaction" || data.Contains("\"interaction\"", StringComparison.Ordinal))
+                    _ = RefreshPendingControlsForWaitingTasksAsync(force: true);
+                RealtimeEventReceived?.Invoke(evt, data);
+            });
+        });
+    }
+
+    public SessionPendingRequestDto? GetActivePendingRequest(string? taskId)
+    {
+        if (string.IsNullOrEmpty(taskId)) return null;
+        if (!_pendingControlsCache.TryGetValue(taskId, out var entry)) return null;
+        return entry.Controls.Pending?.FirstOrDefault(p => p.State == "pending");
+    }
+
+    public bool IsQuickDecisionSending(string? taskId) =>
+        !string.IsNullOrEmpty(taskId) && _quickDecisionSendingIds.Contains(taskId);
+
+    public async Task RefreshPendingControlsForWaitingTasksAsync(bool force = false, string? specificTaskId = null)
+    {
+        if (_credential is not { } login || !Connected || DateTimeOffset.UtcNow < _cooldownUntil) return;
+        var epoch = _generation;
+        var now = DateTimeOffset.UtcNow;
+
+        List<MonitorTask> targets;
+        if (!string.IsNullOrEmpty(specificTaskId))
+        {
+            var found = Tasks.FirstOrDefault(t => t.Id == specificTaskId && t.SupportsReply && !t.Archived);
+            targets = found is not null ? [found] : [];
+        }
+        else
+        {
+            targets = PendingTasks
+                .Where(t => t.SupportsReply && (!string.IsNullOrEmpty(t.EffectivePendingKind) || t.EffectiveStatus == "waiting"))
+                .Take(6)
+                .ToList();
+        }
+
+        // Prune resolved tasks from cache
+        var activeWaitingIds = Tasks
+            .Where(t => !t.Archived && (t.EffectiveStatus == "waiting" || !string.IsNullOrEmpty(t.EffectivePendingKind)))
+            .Select(t => t.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var cachedId in _pendingControlsCache.Keys.Where(k => !activeWaitingIds.Contains(k)).ToList())
+            _pendingControlsCache.Remove(cachedId);
+
+        var anyUpdated = false;
+        foreach (var t in targets)
+        {
+            if (!force && _pendingControlsCache.TryGetValue(t.Id, out var prev) && (now - prev.FetchedAt).TotalSeconds < 3.6)
+                continue;
+            if (!_pendingControlsInFlight.Add(t.Id))
+                continue;
+            try
+            {
+                var res = await Api.JsonAsync<TaskControlsResponseDto>(
+                    Origin,
+                    "/api/native/tasks/controls",
+                    System.Net.Http.HttpMethod.Get,
+                    token: login.Token,
+                    query: [("task_id", t.Id)]);
+                if (epoch != _generation || _credential?.Token != login.Token) return;
+                _pendingControlsCache[t.Id] = (res, DateTimeOffset.UtcNow);
+                anyUpdated = true;
+            }
+            catch (Exception ex)
+            {
+                HandleApiError(ex, login.Token, showAlert: false);
+            }
+            finally
+            {
+                _pendingControlsInFlight.Remove(t.Id);
+            }
+        }
+        if (anyUpdated) NotifyChanged();
+    }
+
+    public async Task<(bool Ok, string? Error)> SubmitQuickDecisionAsync(
+        MonitorTask task,
+        SessionPendingRequestDto request,
+        string decision,
+        List<SessionAnswerPayloadDto>? answers = null)
+    {
+        if (_credential is not { } login || !Connected || string.IsNullOrEmpty(Origin))
+            return (false, "连接已断开，请重试");
+        if (!task.SupportsReply || _quickDecisionSendingIds.Contains(task.Id))
+            return (false, null);
+
+        var scopeHash = MonitorSecurity.Sha256Hex($"{TokenFingerprint}:{task.Id}");
+        var decisionVaultKey = "decisions:" + scopeHash;
+        var decisions = DpapiVault.Read<Dictionary<string, StoredDecisionEntry>>(Origin, decisionVaultKey) ?? new();
+        var fingerprint = SessionControlPolicy.AttentionFingerprint(request);
+
+        SessionDecisionPayloadDto payload;
+        if (decisions.TryGetValue(request.Id, out var existing))
+        {
+            if (existing.Fingerprint != fingerprint)
+            {
+                await RefreshPendingControlsForWaitingTasksAsync(force: true, specificTaskId: task.Id);
+                return (false, "请求内容已变化，已自动刷新最新内容");
+            }
+            payload = existing.Payload;
+        }
+        else
+        {
+            payload = new SessionDecisionPayloadDto
+            {
+                TaskId = task.Id,
+                RequestId = request.Id,
+                Revision = request.Revision,
+                DecisionId = Guid.NewGuid().ToString("D").ToLowerInvariant(),
+                Decision = decision,
+                Answers = answers ?? []
+            };
+            decisions[request.Id] = new StoredDecisionEntry { Fingerprint = fingerprint, Payload = payload };
+            DpapiVault.Write(Origin, decisionVaultKey, decisions);
+        }
+
+        _quickDecisionSendingIds.Add(task.Id);
+        var epoch = _generation;
+        NotifyChanged();
+        try
+        {
+            _ = await Api.JsonAsync<SessionPendingRequestDto>(
+                Origin,
+                "/api/native/tasks/controls/decision",
+                System.Net.Http.HttpMethod.Post,
+                body: payload,
+                token: login.Token);
+            if (epoch == _generation)
+            {
+                await RefreshPendingControlsForWaitingTasksAsync(force: true, specificTaskId: task.Id);
+                await RefreshWorkbenchAsync();
+            }
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            if (ex is MonitorApiException { Status: 400 or 404 or 409 or 410 or 422 } && decisions.Remove(request.Id))
+                DpapiVault.Write(Origin, decisionVaultKey, decisions);
+            HandleApiError(ex, login.Token, showAlert: false);
+            return (false, ex is MonitorApiException apiEx ? apiEx.Message : "决定发送尚未确认，再次点击将幂等重试");
+        }
+        finally
+        {
+            _quickDecisionSendingIds.Remove(task.Id);
+            NotifyChanged();
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> SendQuickReplyOrRelayAsync(MonitorTask task, string rawText)
+    {
+        if (_credential is not { } login || !Connected || string.IsNullOrEmpty(Origin))
+            return (false, "请先连接同步服务");
+        var text = rawText.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length > 8000)
+            return (false, "请输入 1–8000 字的回复指令");
+        if (!task.SupportsReply)
+            return (false, "当前任务不支持远程回复");
+
+        try
+        {
+            var state = await Api.JsonAsync<ReplyStateDto>(
+                Origin,
+                "/api/native/tasks/reply",
+                System.Net.Http.HttpMethod.Get,
+                token: login.Token,
+                query: [("task_id", task.Id)]);
+            var directOk = state.Available == true;
+            var stageOk = !directOk && state.CanStage == true;
+            if (!directOk && !stageOk)
+                return (false, !string.IsNullOrWhiteSpace(state.Reason) ? state.Reason! : "当前会话暂不可发送回复");
+
+            var reqId = Guid.NewGuid().ToString("D").ToLowerInvariant();
+            var body = new Dictionary<string, object?>
+            {
+                ["task_id"] = task.Id,
+                ["request_id"] = reqId,
+                ["text"] = text
+            };
+            if (stageOk) body["queue_when_busy"] = true;
+
+            var res = await Api.JsonAsync<ReplyStateDto>(
+                Origin,
+                "/api/native/tasks/reply",
+                System.Net.Http.HttpMethod.Post,
+                body: body,
+                token: login.Token);
+            await RefreshWorkbenchAsync();
+            return res.State == "staged"
+                ? (true, "已排入接力队列，当前轮完成后自动发出")
+                : (true, "已发送至电脑，正在继续执行");
+        }
+        catch (Exception ex)
+        {
+            HandleApiError(ex, login.Token, showAlert: false);
+            return (false, ex is MonitorApiException apiEx ? apiEx.Message : "发送失败，请稍后重试");
+        }
+    }
+
+    public async Task<(TaskHandoffDto? Payload, string? Error)> FetchTaskHandoffAsync(string taskId)
+    {
+        if (_credential is not { } login || !Connected || string.IsNullOrEmpty(Origin))
+            return (null, "请先登录并连接同步服务");
+        try
+        {
+            var dto = await Api.JsonAsync<TaskHandoffDto>(
+                Origin,
+                "/api/native/tasks/handoff",
+                System.Net.Http.HttpMethod.Get,
+                token: login.Token,
+                query: [("task_id", taskId)]);
+            return (dto, null);
+        }
+        catch (Exception ex)
+        {
+            HandleApiError(ex, login.Token, showAlert: false);
+            return (null, ex is MonitorApiException apiEx ? apiEx.Message : "读取跨工具转交上下文失败");
+        }
+    }
+
     private void NotifyChanged() => StateChanged?.Invoke();
 
     public void Dispose()
     {
         _qrLoopCts?.Cancel();
         _browserLoopCts?.Cancel();
+        StopEventStream();
         Api.Dispose();
     }
 }

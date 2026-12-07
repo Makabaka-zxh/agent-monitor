@@ -91,9 +91,12 @@ public partial class MainWindow : Window
     private StackPanel? _replyQuickChipsHost;
     private ScrollViewer? _replyQuickChipsScroll;
     private WrapPanel? _replyAttachmentsHost;
+    private StackPanel? _stagedQueueHost;
     private Button? _replyAttachImgBtn;
     private string _mountedQuickChipsSignature = "";
     private string _mountedAttachmentsSignature = "";
+    private string _mountedStagedQueueSignature = "";
+    private int _sseSkipTicks;
     private readonly HashSet<string> _expandedDiffFiles = new(StringComparer.Ordinal);
     private bool _diffDefaultInitialized;
     private bool _taskInfoAccordionExpanded;
@@ -764,6 +767,12 @@ public partial class MainWindow : Window
     private async Task OnHeartbeatTickAsync()
     {
         if (!_controller.Connected) return;
+        if (_controller.EventStreamConnected && _controller.LastSuccess is { } last && (DateTimeOffset.UtcNow - last).TotalSeconds < 10.0)
+        {
+            _sseSkipTicks++;
+            if (_sseSkipTicks < 3) return;
+        }
+        _sseSkipTicks = 0;
         await _controller.RefreshWorkbenchAsync();
     }
 
@@ -971,6 +980,11 @@ public partial class MainWindow : Window
         if (_controller.Usage?.QuotaChecks is { } chks)
         {
             foreach (var c in chks) sb.Append(c.Tool).Append(':').Append(c.EffectiveState).Append(';');
+        }
+        if (_controller.Usage?.ProjectAttribution?.Projects is { Count: > 0 } pjs)
+        {
+            sb.Append("PA:").Append(_controller.Usage.ProjectAttribution.AttributedWeekTokens).Append(':');
+            foreach (var pj in pjs) sb.Append(pj.Project).Append('=').Append(pj.WeekTokens).Append(';');
         }
         return sb.ToString();
     }
@@ -1528,6 +1542,183 @@ public partial class MainWindow : Window
                 ? new Thickness(11.5, 5.0, 9.5, 5.0)
                 : new Thickness(12, 6.0, 10, 6.0);
 
+            void ExpandToFullWorkbench()
+            {
+                _selectedTaskId = captured.Id;
+                _page = NavPage.Tasks;
+                ToggleCompactMode();
+            }
+
+            void OpenQuickPopover()
+            {
+                Dialogs.ShowCompactQuickActionDialog(this, _controller, captured, ExpandToFullWorkbench);
+            }
+
+            Button BuildMiniPillButton(string label, Brush fg, Brush rim, Action onClick, bool enabled = true, string? tooltip = null)
+            {
+                var pillBd = new Border
+                {
+                    Background = UiKit.SurfaceBrush,
+                    BorderBrush = rim,
+                    BorderThickness = new Thickness(0.9),
+                    CornerRadius = new CornerRadius(5.0),
+                    Padding = new Thickness(isNano ? 6.5 : 8.0, isNano ? 1.8 : 2.4, isNano ? 6.5 : 8.0, isNano ? 1.8 : 2.4),
+                    Margin = new Thickness(0, 0, 5.5, 0),
+                    Opacity = enabled ? 1.0 : 0.55,
+                    SnapsToDevicePixels = true,
+                    Child = new TextBlock
+                    {
+                        Text = label,
+                        FontFamily = UiKit.AppFont,
+                        FontSize = isNano ? 10.2 : 10.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = fg,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                var pBtn = UiKit.BareButton(pillBd, () =>
+                {
+                    if (enabled) onClick();
+                });
+                pBtn.IsEnabled = enabled;
+                if (!string.IsNullOrEmpty(tooltip)) pBtn.ToolTip = tooltip;
+                if (enabled)
+                {
+                    pBtn.MouseEnter += (_, _) => pillBd.Background = UiKit.GlassCardHoverBrush;
+                    pBtn.MouseLeave += (_, _) => pillBd.Background = UiKit.SurfaceBrush;
+                }
+                return pBtn;
+            }
+
+            UIElement? inlineActionStrip = null;
+            if (isWaiting && task.SupportsReply)
+            {
+                var pendingReq = _controller.GetActivePendingRequest(task.Id);
+                var sendingQuick = _controller.IsQuickDecisionSending(task.Id);
+                var actionWrap = new StackPanel { Margin = new Thickness(20, isNano ? 3.5 : 5.0, 0, 0) };
+
+                if (CompactQuickActionPolicy.CanInlineApprove(task, pendingReq, _controller.IsFresh))
+                {
+                    var reqSnap = pendingReq!;
+                    var opSummary = CompactQuickActionPolicy.SummarizeOperation(reqSnap.Operation, reqSnap.Title, isNano ? 42 : 62);
+                    if (!isNano && !string.IsNullOrEmpty(opSummary))
+                    {
+                        actionWrap.Children.Add(new Border
+                        {
+                            Background = UiKit.SoftBrush,
+                            BorderBrush = UiKit.GlassSubtleRimBrush,
+                            BorderThickness = new Thickness(0.8),
+                            CornerRadius = new CornerRadius(4.5),
+                            Padding = new Thickness(6.5, 2.5, 6.5, 2.5),
+                            Margin = new Thickness(0, 0, 0, 4.5),
+                            ToolTip = reqSnap.Operation ?? reqSnap.Title,
+                            Child = new TextBlock
+                            {
+                                Text = opSummary,
+                                FontFamily = UiKit.MonoFont,
+                                FontSize = 10.2,
+                                Foreground = UiKit.TextBrush,
+                                TextWrapping = TextWrapping.NoWrap,
+                                TextTrimming = TextTrimming.CharacterEllipsis
+                            }
+                        });
+                    }
+
+                    var pills = new WrapPanel { Orientation = Orientation.Horizontal };
+                    pills.Children.Add(BuildMiniPillButton(
+                        sendingQuick ? "处理中…" : "✓ 允许一次",
+                        UiKit.GreenBrush,
+                        UiKit.GreenBrush,
+                        async () =>
+                        {
+                            var (ok, err) = await _controller.SubmitQuickDecisionAsync(captured, reqSnap, "allow_once");
+                            if (!ok && !string.IsNullOrWhiteSpace(err))
+                                Dialogs.ShowMessage(this, "快捷批准", err!);
+                        },
+                        enabled: !sendingQuick,
+                        tooltip: $"免展开仅允许这一次：{reqSnap.Operation ?? reqSnap.Title}"));
+
+                    pills.Children.Add(BuildMiniPillButton(
+                        "✕ 拒绝",
+                        UiKit.WarningBrush,
+                        UiKit.WarningBrush,
+                        async () =>
+                        {
+                            var (ok, err) = await _controller.SubmitQuickDecisionAsync(captured, reqSnap, "deny");
+                            if (!ok && !string.IsNullOrWhiteSpace(err))
+                                Dialogs.ShowMessage(this, "快捷拒绝", err!);
+                        },
+                        enabled: !sendingQuick,
+                        tooltip: "免展开拒绝本次请求"));
+
+                    pills.Children.Add(BuildMiniPillButton(
+                        "⋯ 详情",
+                        UiKit.AccentBrush,
+                        UiKit.GlassSubtleRimBrush,
+                        OpenQuickPopover,
+                        enabled: !sendingQuick,
+                        tooltip: "在小窗浮层查看完整命令或发送自定义回复（不展开大窗）"));
+                    actionWrap.Children.Add(pills);
+                }
+                else
+                {
+                    var qChips = !isNano ? CompactQuickActionPolicy.BuildInlineQuestionChips(pendingReq, 3) : [];
+                    var pills = new WrapPanel { Orientation = Orientation.Horizontal };
+                    if (qChips.Count > 0 && pendingReq is not null)
+                    {
+                        var reqSnap = pendingReq;
+                        foreach (var chip in qChips)
+                        {
+                            var chipSnap = chip;
+                            pills.Children.Add(BuildMiniPillButton(
+                                chipSnap.Label,
+                                UiKit.AccentBrush,
+                                UiKit.AccentBrush,
+                                async () =>
+                                {
+                                    var ans = new List<SessionAnswerPayloadDto>
+                                    {
+                                        new() { QuestionId = chipSnap.QuestionId, Choices = [chipSnap.OptionId] }
+                                    };
+                                    var (ok, err) = await _controller.SubmitQuickDecisionAsync(captured, reqSnap, "answer", ans);
+                                    if (!ok && !string.IsNullOrWhiteSpace(err))
+                                        Dialogs.ShowMessage(this, "快捷答复", err!);
+                                },
+                                enabled: !sendingQuick,
+                                tooltip: $"免展开直接选答：{chipSnap.Label}"));
+                        }
+                    }
+
+                    pills.Children.Add(BuildMiniPillButton(
+                        pendingReq?.Kind == "question" ? "✎ 小窗答复…" : "⚡ 免展开处理…",
+                        UiKit.WarningBrush,
+                        UiKit.WarningBrush,
+                        OpenQuickPopover,
+                        enabled: !sendingQuick,
+                        tooltip: "直接在小窗浮层处理提问/审批或发送回复，无需展开主窗口"));
+                    actionWrap.Children.Add(pills);
+                }
+
+                inlineActionStrip = actionWrap;
+            }
+
+            var headerBtn = UiKit.BareButton(podCol, () =>
+            {
+                if (isWaiting && captured.SupportsReply)
+                    OpenQuickPopover();
+                else
+                    ExpandToFullWorkbench();
+            });
+            headerBtn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            headerBtn.ToolTip = isWaiting && task.SupportsReply
+                ? $"{task.Title}\n点击在小窗直接审批/答复（右键可展开完整工作台）"
+                : $"{task.Title}\n点击展开完整工作台查看（右键可小窗快回）";
+
+            var podContentStack = new StackPanel();
+            podContentStack.Children.Add(headerBtn);
+            if (inlineActionStrip is not null)
+                podContentStack.Children.Add(inlineActionStrip);
+
             var podInner = new Grid();
             podInner.Children.Add(new Border
             {
@@ -1538,7 +1729,18 @@ public partial class MainWindow : Window
                 Background = UiKit.RailBrush(effStatus, task.Tool),
                 IsHitTestVisible = false
             });
-            podInner.Children.Add(podCol);
+            podInner.Children.Add(podContentStack);
+
+            var podMenu = new ContextMenu();
+            if (task.SupportsReply)
+            {
+                var quickMenu = new MenuItem { Header = "小窗快捷审批 / 回复（免展开）…" };
+                quickMenu.Click += (_, _) => OpenQuickPopover();
+                podMenu.Items.Add(quickMenu);
+            }
+            var fullMenu = new MenuItem { Header = "展开完整工作台查看" };
+            fullMenu.Click += (_, _) => ExpandToFullWorkbench();
+            podMenu.Items.Add(fullMenu);
 
             var podBorder = new Border
             {
@@ -1549,26 +1751,20 @@ public partial class MainWindow : Window
                 Padding = pad,
                 ClipToBounds = true,
                 SnapsToDevicePixels = true,
+                ContextMenu = podMenu,
                 Child = podInner
             };
-            var btn = UiKit.BareButton(podBorder, () =>
-            {
-                _selectedTaskId = captured.Id;
-                _page = NavPage.Tasks;
-                ToggleCompactMode();
-            });
-            btn.ToolTip = $"{task.Title}\n点击展开完整工作台处理";
-            btn.MouseEnter += (_, _) =>
+            podBorder.MouseEnter += (_, _) =>
             {
                 podBorder.Background = UiKit.GlassCardHoverBrush;
                 podBorder.BorderBrush = isWaiting ? UiKit.WarningBrush : UiKit.AccentBrush;
             };
-            btn.MouseLeave += (_, _) =>
+            podBorder.MouseLeave += (_, _) =>
             {
                 podBorder.Background = UiKit.GlassTrackBrush;
                 podBorder.BorderBrush = defaultRim;
             };
-            return btn;
+            return podBorder;
         }
 
         UIElement BuildProgressBar(double remPercent, Brush fillBrush, double height = 5.0, double? idealTickPercent = null, bool tickWarning = false)
@@ -4375,6 +4571,7 @@ public partial class MainWindow : Window
                   .Append(_controller.OnlineDeviceCount).Append('|')
                   .Append(_controller.Tool).Append('|')
                   .Append(_controller.Scope).Append('|')
+                  .Append(_controller.ViewMode).Append('|')
                   .Append(_controller.SearchQuery).Append('|')
                   .Append(_controller.ConnectionMessage).Append('|')
                   .Append(_selectedTaskId).Append('|')
@@ -4456,6 +4653,29 @@ public partial class MainWindow : Window
             }).ToList();
             _taskFilterHost.Children.Add(UiKit.SegmentedControl(toolItems, equalColumns: false));
 
+            var scopeRow = new DockPanel { Margin = new Thickness(2, 9, 0, 2), LastChildFill = true };
+            var activeViewMode = _controller.ViewMode;
+            var viewToggle = UiKit.SegmentedControl(
+                new[]
+                {
+                    ("列表", activeViewMode == TaskViewMode.List, (Action)(() =>
+                    {
+                        _controller.SetViewMode(TaskViewMode.List);
+                        UpdateTasksPageInPlace(force: true);
+                    })),
+                    ("按项目", activeViewMode == TaskViewMode.ByProject, (Action)(() =>
+                    {
+                        _controller.SetViewMode(TaskViewMode.ByProject);
+                        UpdateTasksPageInPlace(force: true);
+                    }))
+                },
+                equalColumns: false,
+                compact: true);
+            DockPanel.SetDock(viewToggle, Dock.Right);
+            viewToggle.HorizontalAlignment = HorizontalAlignment.Right;
+            viewToggle.VerticalAlignment = VerticalAlignment.Center;
+            scopeRow.Children.Add(viewToggle);
+
             var scopeItems = Enum.GetValues<TaskScope>().Select(sc =>
             {
                 var target = sc;
@@ -4466,8 +4686,9 @@ public partial class MainWindow : Window
                 }));
             }).ToList();
             var scopeTabs = UiKit.FilterTabsRow(scopeItems);
-            scopeTabs.Margin = new Thickness(2, 9, 0, 2);
-            _taskFilterHost.Children.Add(scopeTabs);
+            scopeTabs.VerticalAlignment = VerticalAlignment.Center;
+            scopeRow.Children.Add(scopeTabs);
+            _taskFilterHost.Children.Add(scopeRow);
         }
 
         if (!skipLeftListRebuild && _taskListHost is not null)
@@ -4521,7 +4742,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                foreach (var task in visible)
+                Button BuildTaskCardButton(MonitorTask task, bool compactInGroup = false)
                 {
                     var isSelected = task.Id == _selectedTaskId;
                     var isFreshTask = _controller.IsFresh && task.Stale != true;
@@ -4531,11 +4752,10 @@ public partial class MainWindow : Window
                     var railBrush = isSelected ? UiKit.AccentBrush : UiKit.RailBrush(effStatus, task.Tool);
                     var col = new StackPanel();
 
-                    // Row 1: [Brand · Device] ...... [Tabular Monospace Timestamp]
                     var topMetaGrid = new Grid();
                     topMetaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     topMetaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    var idBadge = UiKit.TaskIdentityBadge(task.Tool, task.DeviceName ?? "电脑", 15);
+                    var idBadge = UiKit.TaskIdentityBadge(task.Tool, task.DeviceName ?? "电脑", compactInGroup ? 14 : 15);
                     Grid.SetColumn(idBadge, 0);
                     topMetaGrid.Children.Add(idBadge);
                     if (!string.IsNullOrEmpty(task.UpdatedAt))
@@ -4554,15 +4774,13 @@ public partial class MainWindow : Window
                     }
                     col.Children.Add(topMetaGrid);
 
-                    // Row 2: Task Title (clamped cleanly to 2 lines)
-                    var titleBlock = UiKit.Heading(task.Title, 14.5);
-                    titleBlock.LineHeight = 20;
-                    titleBlock.MaxHeight = 41;
+                    var titleBlock = UiKit.Heading(task.Title, compactInGroup ? 13.8 : 14.5);
+                    titleBlock.LineHeight = compactInGroup ? 18.5 : 20;
+                    titleBlock.MaxHeight = compactInGroup ? 38 : 41;
                     titleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
-                    titleBlock.Margin = new Thickness(0, 7, 0, 8.5);
+                    titleBlock.Margin = new Thickness(0, compactInGroup ? 5.5 : 7, 0, compactInGroup ? 6.5 : 8.5);
                     col.Children.Add(titleBlock);
 
-                    // Row 3: [Callsign Status Pill] + [ · Project Directory] + [Dot-Matrix Pulse]
                     var bottomGrid = new Grid();
                     bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4571,7 +4789,7 @@ public partial class MainWindow : Window
                     Grid.SetColumn(statusDot, 0);
                     bottomGrid.Children.Add(statusDot);
 
-                    if (!string.IsNullOrWhiteSpace(task.Project))
+                    if (!compactInGroup && !string.IsNullOrWhiteSpace(task.Project))
                     {
                         var proj = Path.GetFileName(task.Project!.TrimEnd('/', '\\'));
                         if (string.IsNullOrWhiteSpace(proj)) proj = task.Project.Trim();
@@ -4594,15 +4812,21 @@ public partial class MainWindow : Window
 
                     var box = UiKit.SpecularCard(
                         col,
-                        new Thickness(16, 13, 15, 13),
-                        UiKit.CardRadius,
+                        compactInGroup ? new Thickness(13, 10.5, 12.5, 10.5) : new Thickness(16, 13, 15, 13),
+                        compactInGroup ? UiKit.PodRadius : UiKit.CardRadius,
                         rail: railBrush,
                         activeGlow: isActivePulse && !isSelected,
                         selected: isSelected);
-                    box.Margin = new Thickness(0, 0, 0, 10);
+                    box.Margin = new Thickness(0, 0, 0, compactInGroup ? 7 : 10);
                     var defaultBorder = box.BorderBrush;
                     var captured = task;
                     var menu = new ContextMenu();
+                    if (captured.SupportsReply)
+                    {
+                        var handoffItem = new MenuItem { Header = "跨工具接力转交…" };
+                        handoffItem.Click += async (_, _) => await OpenHandoffFlowAsync(captured);
+                        menu.Items.Add(handoffItem);
+                    }
                     var archiveItem = new MenuItem { Header = captured.Archived ? "恢复任务" : "归档任务" };
                     archiveItem.Click += async (_, _) => await _controller.ArchiveTaskAsync(captured);
                     menu.Items.Add(archiveItem);
@@ -4633,7 +4857,87 @@ public partial class MainWindow : Window
                             box.BorderBrush = defaultBorder;
                         };
                     }
-                    _taskListHost.Children.Add(btn);
+                    return btn;
+                }
+
+                if (_controller.ViewMode == TaskViewMode.ByProject)
+                {
+                    var groups = ProjectGroupPolicy.BuildGroups(visible, _controller.Devices, _controller.IsFresh);
+                    foreach (var grp in groups)
+                    {
+                        var capturedGrp = grp;
+                        var motherStack = new StackPanel();
+
+                        var headDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
+                        var rightCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        if (grp.PreviewItems is { Count: > 0 } pItems && !string.IsNullOrEmpty(pItems[0].OpenUrl))
+                        {
+                            var p0 = pItems[0];
+                            var portBtn = UiKit.SecondaryButton($":{p0.Port}", () =>
+                                MonitorController.OpenDevPreviewUrl(p0.OpenUrl, p0.LocalMachine), glyph: "globe");
+                            portBtn.Margin = new Thickness(0, 0, 6, 0);
+                            portBtn.ToolTip = p0.Subtitle;
+                            rightCluster.Children.Add(portBtn);
+                        }
+                        if (grp.DeviceOnline && !string.IsNullOrEmpty(grp.ProjectId))
+                        {
+                            var newInProjBtn = UiKit.SecondaryButton("新建", () =>
+                                OpenNewTaskFlow(capturedGrp.DeviceId, capturedGrp.ProjectId), glyph: "plus");
+                            newInProjBtn.ToolTip = $"在 {grp.ProjectName} 发起新任务";
+                            rightCluster.Children.Add(newInProjBtn);
+                        }
+                        DockPanel.SetDock(rightCluster, Dock.Right);
+                        headDock.Children.Add(rightCluster);
+
+                        var leftInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        foreach (var toolKey in grp.ActiveTools.Take(3))
+                        {
+                            var ico = UiKit.BrandImage(toolKey, 14.5);
+                            ico.Margin = new Thickness(0, 0, 5, 0);
+                            titleRow.Children.Add(ico);
+                        }
+                        var pTitle = UiKit.Heading(grp.ProjectName, 15.0);
+                        pTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+                        titleRow.Children.Add(pTitle);
+                        leftInfo.Children.Add(titleRow);
+
+                        var summaryParts = new List<string> { grp.DeviceName, $"{grp.Tasks.Count} 个会话" };
+                        if (grp.WaitingCount > 0) summaryParts.Add($"待处理 {grp.WaitingCount}");
+                        if (grp.RunningCount > 0) summaryParts.Add($"运行中 {grp.RunningCount}");
+                        if (grp.ErrorCount > 0) summaryParts.Add($"需关注 {grp.ErrorCount}");
+                        var subLine = new TextBlock
+                        {
+                            Text = string.Join(" · ", summaryParts),
+                            FontFamily = UiKit.AppFont,
+                            FontSize = 11.3,
+                            Foreground = grp.WaitingCount > 0 ? UiKit.WarningBrush : UiKit.MutedBrush,
+                            FontWeight = grp.WaitingCount > 0 ? FontWeights.SemiBold : FontWeights.Normal,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            Margin = new Thickness(0, 2.5, 6, 0)
+                        };
+                        leftInfo.Children.Add(subLine);
+                        headDock.Children.Add(leftInfo);
+                        motherStack.Children.Add(headDock);
+
+                        for (var ti = 0; ti < grp.Tasks.Count; ti++)
+                        {
+                            var tBtn = BuildTaskCardButton(grp.Tasks[ti], compactInGroup: true);
+                            if (ti == grp.Tasks.Count - 1 && tBtn.Content is FrameworkElement innerFe)
+                                innerFe.Margin = new Thickness(0);
+                            motherStack.Children.Add(tBtn);
+                        }
+
+                        var motherCard = UiKit.Card(motherStack, 13, UiKit.CardRadius);
+                        if (grp.WaitingCount > 0) motherCard.BorderBrush = UiKit.GateAmberBrush;
+                        motherCard.Margin = new Thickness(0, 0, 0, 12);
+                        _taskListHost.Children.Add(motherCard);
+                    }
+                }
+                else
+                {
+                    foreach (var task in visible)
+                        _taskListHost.Children.Add(BuildTaskCardButton(task, compactInGroup: false));
                 }
             }
         }
@@ -4748,7 +5052,7 @@ public partial class MainWindow : Window
         UpdateTasksPageInPlace();
     }
 
-    private void OpenNewTaskFlow(string? preferredDeviceId = null)
+    private void OpenNewTaskFlow(string? preferredDeviceId = null, string? preferredProjectId = null, TaskHandoffDto? handoff = null)
     {
         Dialogs.ShowNewTaskDialog(this, _controller, preferredDeviceId, createdTaskId =>
         {
@@ -4758,7 +5062,18 @@ public partial class MainWindow : Window
             if (_controller.Tasks.All(t => t.Id != createdTaskId))
                 _controller.Scope = TaskScope.Active;
             RenderAll(forceShell: true);
-        });
+        }, preferredProjectId, handoff);
+    }
+
+    private async Task OpenHandoffFlowAsync(MonitorTask task)
+    {
+        var (handoff, err) = await _controller.FetchTaskHandoffAsync(task.Id);
+        if (handoff is null)
+        {
+            Dialogs.ShowMessage(this, "跨工具接力转交", err ?? "暂时无法读取该会话的转交上下文，请确认目标电脑在线。");
+            return;
+        }
+        OpenNewTaskFlow(handoff.DeviceId, handoff.ProjectId, handoff);
     }
 
     private Border? BuildDevPreviewCard(MonitorTask? task, Computer? computer, Action<string>? onPrefillPrompt = null)
@@ -4894,6 +5209,7 @@ public partial class MainWindow : Window
         _expandedDiffFiles.Clear();
         _diffDefaultInitialized = false;
         _mountedAttachmentsSignature = "";
+        _mountedStagedQueueSignature = "";
         var plan = _lastMainPlan ?? CurrentMainShellPlan();
         var outerSplit = new Grid();
         outerSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4953,6 +5269,14 @@ public partial class MainWindow : Window
                 }
             };
             dockStack.Children.Add(_replyQuickChipsScroll);
+
+            // Row 1.2: Staged Relay Queue (up to 2 queued follow-up commands while busy)
+            _stagedQueueHost = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 7),
+                Visibility = Visibility.Collapsed
+            };
+            dockStack.Children.Add(_stagedQueueHost);
 
             // Row 1.5: Attached Screenshot / Image Pills (#4)
             _replyAttachmentsHost = new WrapPanel
@@ -5037,6 +5361,18 @@ public partial class MainWindow : Window
             _replyAttachImgBtn.Margin = new Thickness(7, 0, 0, 0);
             _replyAttachImgBtn.VerticalAlignment = VerticalAlignment.Center;
             leftControls.Children.Add(_replyAttachImgBtn);
+
+            var handoffBtn = UiKit.SecondaryButton(
+                "⇄ 转交",
+                async () =>
+                {
+                    var currentTask = _controller.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task;
+                    await OpenHandoffFlowAsync(currentTask);
+                });
+            handoffBtn.ToolTip = "提取当前进展与代码差异，结合额度参谋跨工具接力启动新会话";
+            handoffBtn.Margin = new Thickness(7, 0, 0, 0);
+            handoffBtn.VerticalAlignment = VerticalAlignment.Center;
+            leftControls.Children.Add(handoffBtn);
 
             DockPanel.SetDock(leftControls, Dock.Left);
             footer.Children.Add(leftControls);
@@ -5198,10 +5534,68 @@ public partial class MainWindow : Window
                 _replyAttachmentsHost.Visibility = detail.DraftImages.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
         }
+        if (_stagedQueueHost is not null)
+        {
+            var stagedSig = (detail.ReplySending ? "1:" : "0:") + string.Join("|", detail.StagedQueue.Select(s => s.Id + "=" + s.Preview));
+            if (stagedSig != _mountedStagedQueueSignature)
+            {
+                _mountedStagedQueueSignature = stagedSig;
+                _stagedQueueHost.Children.Clear();
+                if (detail.StagedQueue.Count > 0)
+                {
+                    var boxStack = new StackPanel();
+                    var qHead = UiKit.Body($"接力队列 ({detail.StagedQueue.Count}/2) · 当前轮停稳后自动发出，遇报错自动熔断", 11.5, UiKit.AccentBrush);
+                    qHead.FontWeight = FontWeights.SemiBold;
+                    qHead.Margin = new Thickness(0, 0, 0, 4);
+                    boxStack.Children.Add(qHead);
+
+                    for (var si = 0; si < detail.StagedQueue.Count; si++)
+                    {
+                        var item = detail.StagedQueue[si];
+                        var capturedId = item.Id;
+                        var rowDock = new DockPanel { Margin = new Thickness(0, si > 0 ? 4 : 0, 0, 0), LastChildFill = true };
+                        var cancelBtn = UiKit.LinkButton("撤回", async () => await detail.CancelStagedReplyAsync(capturedId), !detail.ReplySending, UiKit.WarningBrush);
+                        DockPanel.SetDock(cancelBtn, Dock.Right);
+                        cancelBtn.Margin = new Thickness(10, 0, 0, 0);
+                        rowDock.Children.Add(cancelBtn);
+
+                        var prevTxt = new TextBlock
+                        {
+                            Text = $"{si + 1}. {item.Preview}",
+                            FontFamily = UiKit.AppFont,
+                            FontSize = 12,
+                            Foreground = UiKit.TextBrush,
+                            TextWrapping = TextWrapping.NoWrap,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        rowDock.Children.Add(prevTxt);
+                        boxStack.Children.Add(rowDock);
+                    }
+
+                    _stagedQueueHost.Children.Add(new Border
+                    {
+                        Background = UiKit.GlassTrackBrush,
+                        BorderBrush = UiKit.GlassSubtleRimBrush,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(UiKit.PodRadius),
+                        Padding = new Thickness(11, 7, 11, 7),
+                        Child = boxStack
+                    });
+                    _stagedQueueHost.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _stagedQueueHost.Visibility = Visibility.Collapsed;
+                }
+            }
+        }
         if (_replyStatusText is not null)
         {
             var fallback = detail.ReplyAvailable && string.IsNullOrEmpty(detail.ReplyReceiptTrail) && string.IsNullOrEmpty(detail.ReplyMessage)
                 ? "电脑在线可直达"
+                : detail.CanStageReply && !detail.ReplyAvailable && string.IsNullOrEmpty(detail.ReplyReceiptTrail)
+                ? "运行中可排入接力队列"
                 : detail.ReplyMessage;
             _replyStatusText.Text = fallback;
         }
@@ -5223,9 +5617,16 @@ public partial class MainWindow : Window
         if (_replySendBtn is not null)
         {
             var mayRetry = detail.PendingReply?.MayRetry == true;
-            var label = detail.ReplySending ? "正在发送…" : mayRetry ? "重试原消息" : "发送回复";
+            var stageMode = !detail.ReplyAvailable && detail.CanStageReply;
+            var label = detail.ReplySending
+                ? "正在发送…"
+                : mayRetry
+                ? "重试原消息"
+                : stageMode
+                ? "排入接力"
+                : "发送回复";
             var hasDraft = !string.IsNullOrWhiteSpace(_replyInputBox?.Text ?? detail.DraftText) || detail.DraftImages.Count > 0;
-            var enabled = !detail.ReplySending && (mayRetry || (detail.ReplyAvailable && hasDraft));
+            var enabled = !detail.ReplySending && (mayRetry || ((detail.ReplyAvailable || detail.CanStageReply) && hasDraft));
             UiKit.SetButtonState(_replySendBtn, label, enabled, primary: true);
         }
     }
@@ -5365,6 +5766,14 @@ public partial class MainWindow : Window
                 sb.Append(SessionControlPolicy.AttentionFingerprint(p)).Append(':').Append(p.State)
                   .Append(':').Append(p.Delivered == true ? '1' : '0').Append(':').Append(p.Outcome).Append(';');
         }
+        sb.Append("WA:").Append(detail.WorkspaceActionBusy ? '1' : '0').Append(':')
+          .Append(detail.WorkspaceActions?.Available == true ? '1' : '0').Append(':')
+          .Append(detail.WorkspaceActions?.StatusAvailable == true ? '1' : '0').Append(':')
+          .Append(detail.WorkspaceActions?.Reason).Append(':')
+          .Append(detail.WorkspaceActions?.Latest?.Id).Append(':')
+          .Append(detail.WorkspaceActions?.Latest?.State).Append(':')
+          .Append(detail.WorkspaceActions?.Latest?.Summary).Append(':')
+          .Append(detail.WorkspaceActionFeedback).Append(';');
         return sb.ToString();
     }
 
@@ -5707,6 +6116,14 @@ public partial class MainWindow : Window
             var diffCard = BuildDiffSummaryCard(diffSummary);
             diffCard.Margin = new Thickness(0, 14, 0, 0);
             _taskDetailCardsHost.Children.Add(diffCard);
+        }
+
+        // Workspace Verification & Safe Local Git Checkpoint Card
+        if (liveTask.SupportsReply && !liveTask.Archived)
+        {
+            var waCard = BuildWorkspaceActionsCard(liveTask, _taskDetail);
+            waCard.Margin = new Thickness(0, 14, 0, 0);
+            _taskDetailCardsHost.Children.Add(waCard);
         }
 
         // Narrow Mode: Default-Collapsed「会话详情」Accordion Card (A1)
@@ -7047,6 +7464,25 @@ public partial class MainWindow : Window
             stack.Children.Add(qGrid);
         }
 
+        // Section 1.5: Per-Project Token Attribution (7-day & today multi-tool project breakdown)
+        if (_controller.Usage?.ProjectAttribution?.Projects is { Count: > 0 } projItems)
+        {
+            var pSecHeader = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
+            pSecHeader.Children.Add(UiKit.Heading("项目消耗归因", 16.5));
+            var pSecHint = UiKit.Body(
+                $"最近 {_controller.Usage.ProjectAttribution.WindowDays} 天已归因 {UsageFormatting.CompactTokens(_controller.Usage.ProjectAttribution.AttributedWeekTokens)} Token",
+                11.8, UiKit.MutedBrush);
+            DockPanel.SetDock(pSecHint, Dock.Right);
+            pSecHint.HorizontalAlignment = HorizontalAlignment.Right;
+            pSecHint.VerticalAlignment = VerticalAlignment.Center;
+            pSecHeader.Children.Add(pSecHint);
+            stack.Children.Add(pSecHeader);
+
+            var pCard = BuildProjectAttributionCard(projItems);
+            pCard.Margin = new Thickness(0, 0, 0, 22);
+            stack.Children.Add(pCard);
+        }
+
         // Section 2: Local Tokens (Matching 3-Lane Mon-Sun 90-Day Cards)
         var lSecHeader = new DockPanel { Margin = new Thickness(2, 2, 2, 10) };
         lSecHeader.Children.Add(UiKit.Heading("本地 Token", 16.5));
@@ -8213,5 +8649,238 @@ public partial class MainWindow : Window
 
         scroll.Content = stack;
         return scroll;
+    }
+
+    private Border BuildWorkspaceActionsCard(MonitorTask liveTask, TaskDetailController detail)
+    {
+        var wa = detail.WorkspaceActions;
+        var busy = detail.WorkspaceActionBusy || wa?.Latest?.State is "queued" or "dispatching" or "running";
+        var canMutate = !busy && wa?.Available == true;
+        var canStatus = !busy && (wa?.StatusAvailable == true || wa?.Available == true);
+
+        var stack = new StackPanel();
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var refBtn = UiKit.IconButton("refresh", "刷新工作区验证状态", async () => await detail.RefreshWorkspaceActionsAsync(), enabled: !busy);
+        DockPanel.SetDock(refBtn, Dock.Right);
+        refBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        head.Children.Add(refBtn);
+
+        var titleStack = new StackPanel();
+        titleStack.Children.Add(UiKit.Heading("工作区验证与 Git 检查点", 15.5));
+        titleStack.Children.Add(UiKit.Body("白名单安全跑测与仅本地 Git 检查点（自动跳过敏感凭证文件，绝不自动 push）", 12, UiKit.MutedBrush));
+        head.Children.Add(titleStack);
+        stack.Children.Add(head);
+
+        var btnRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        var statusBtn = UiKit.SecondaryButton("状态", async () => await detail.RunWorkspaceActionAsync("git_status"), canStatus);
+        statusBtn.Margin = new Thickness(0, 0, 8, 6);
+        btnRow.Children.Add(statusBtn);
+
+        var testBtn = UiKit.PrimaryButton(busy && wa?.Latest?.Action == "run_tests" ? "跑测中…" : "▶ 一键跑测", async () =>
+            await detail.RunWorkspaceActionAsync("run_tests"), canMutate);
+        testBtn.Margin = new Thickness(0, 0, 8, 6);
+        btnRow.Children.Add(testBtn);
+
+        var ckptBtn = UiKit.SecondaryButton("✓ 本地检查点", async () =>
+        {
+            if (!Dialogs.Confirm(
+                    this,
+                    "创建本地 Git 检查点",
+                    "将在目标工作区把非敏感变更创建为一条本地 Git commit（自动跳过 .env / *.pem 等密钥文件，且绝不执行 git push）。确认继续？",
+                    "创建检查点"))
+                return;
+            await detail.RunWorkspaceActionAsync("git_checkpoint", "桌面端安全检查点");
+        }, canMutate);
+        ckptBtn.Margin = new Thickness(0, 0, 8, 6);
+        btnRow.Children.Add(ckptBtn);
+
+        var stashBtn = UiKit.SecondaryButton("↺ 暂存回退", async () =>
+        {
+            if (!Dialogs.Confirm(
+                    this,
+                    "安全暂存回退 (git stash)",
+                    "将未提交修改无损收起至本地 git stash（随时可用 git stash pop 恢复，不会丢弃代码）。确认暂存回退？",
+                    "暂存回退",
+                    danger: true))
+                return;
+            await detail.RunWorkspaceActionAsync("git_stash", "桌面端安全暂存回退");
+        }, canMutate, textBrush: UiKit.WarningBrush);
+        stashBtn.Margin = new Thickness(0, 0, 0, 6);
+        btnRow.Children.Add(stashBtn);
+        stack.Children.Add(btnRow);
+
+        if (!string.IsNullOrEmpty(detail.WorkspaceActionFeedback))
+        {
+            var fb = UiKit.Body(detail.WorkspaceActionFeedback, 12.2, UiKit.WarningBrush);
+            fb.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(fb);
+        }
+        else if (wa is not null && wa.Available != true && !string.IsNullOrEmpty(wa.Reason))
+        {
+            var reasonTxt = UiKit.Body(wa.Reason!, 12.0, UiKit.MutedBrush);
+            reasonTxt.Margin = new Thickness(0, 0, 0, 6);
+            stack.Children.Add(reasonTxt);
+        }
+
+        if (wa?.Latest is { } latest)
+        {
+            var okTone = latest.State == "succeeded" && latest.Passed
+                ? UiKit.GreenBrush
+                : latest.State is "failed" or "blocked"
+                ? UiKit.WarningBrush
+                : UiKit.AccentBrush;
+            var sumHeader = string.IsNullOrWhiteSpace(latest.RunnerLabel)
+                ? latest.ActionLabel
+                : $"{latest.ActionLabel} · {latest.RunnerLabel}";
+            var sumLine = UiKit.Body($"{sumHeader}：{latest.Summary}", 12.5, okTone);
+            sumLine.FontWeight = FontWeights.SemiBold;
+            sumLine.Margin = new Thickness(0, 2, 0, 6);
+            stack.Children.Add(sumLine);
+
+            if (!string.IsNullOrWhiteSpace(latest.Output))
+            {
+                var outBox = new TextBox
+                {
+                    Text = latest.Output,
+                    IsReadOnly = true,
+                    FontFamily = UiKit.MonoFont,
+                    FontSize = 11.5,
+                    Foreground = UiKit.TextBrush,
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 190,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                };
+                stack.Children.Add(new Border
+                {
+                    Background = UiKit.SoftBrush,
+                    BorderBrush = UiKit.GlassSubtleRimBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(UiKit.PodRadius),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    Child = outBox
+                });
+            }
+
+            if (latest.Action == "run_tests" && (latest.State == "failed" || !latest.Passed))
+            {
+                var fixPrompt = !string.IsNullOrWhiteSpace(latest.Output)
+                    ? $"刚才运行 `{latest.RunnerLabel}` 测试未通过（退出码 {latest.ExitCode ?? 1}），报错摘录如下：\n```\n{(latest.Output.Length > 1400 ? latest.Output[..1400] : latest.Output)}\n```\n请定位失败原因并修复，修复后重新运行测试确认全部通过。"
+                    : $"刚才运行 `{latest.RunnerLabel}` 测试未通过（{latest.Summary}），请定位失败原因并修复后重新验证。";
+                var fixBtn = UiKit.SecondaryButton("填入会话让代理修复 →", () => PrefillTaskReplyComposer(fixPrompt), textBrush: UiKit.AccentBrush);
+                fixBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                stack.Children.Add(fixBtn);
+            }
+        }
+
+        return UiKit.Card(stack, 16, UiKit.CardRadius);
+    }
+
+    private Border BuildProjectAttributionCard(IReadOnlyList<ProjectUsageItemDto> projects)
+    {
+        var stack = new StackPanel();
+        for (var i = 0; i < projects.Count; i++)
+        {
+            var item = projects[i];
+            var rowWrap = new StackPanel { Margin = new Thickness(0, 0, 0, i < projects.Count - 1 ? 12 : 0) };
+
+            var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (item.ByTool is { Count: > 0 } byTools)
+            {
+                foreach (var bt in byTools.Take(3))
+                {
+                    var ico = UiKit.BrandImage(bt.Tool, 14);
+                    ico.Margin = new Thickness(0, 0, 5, 0);
+                    leftTitle.Children.Add(ico);
+                }
+            }
+            var pName = UiKit.Heading(item.Project, 13.8);
+            pName.TextTrimming = TextTrimming.CharacterEllipsis;
+            leftTitle.Children.Add(pName);
+            leftTitle.Children.Add(new TextBlock
+            {
+                Text = $" · {item.TaskCount} 会话",
+                FontFamily = UiKit.AppFont,
+                FontSize = 11.5,
+                Foreground = UiKit.MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetColumn(leftTitle, 0);
+            topGrid.Children.Add(leftTitle);
+
+            var rightStats = new TextBlock
+            {
+                Text = $"7 日 {UsageFormatting.CompactTokens(item.WeekTokens)} · 今日 {UsageFormatting.CompactTokens(item.TodayTokens)} ({UsageFormatting.Percentage(item.SharePercent)})",
+                FontFamily = UiKit.MonoFont,
+                FontSize = 11.6,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = UiKit.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            Grid.SetColumn(rightStats, 1);
+            topGrid.Children.Add(rightStats);
+            rowWrap.Children.Add(topGrid);
+
+            var barOuter = new Grid { Height = 6.5 };
+            barOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(item.SharePercent, 2.0, 100.0), GridUnitType.Star) });
+            barOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 100.0 - Math.Clamp(item.SharePercent, 2.0, 100.0)), GridUnitType.Star) });
+
+            var segBar = new Grid();
+            var toolsList = item.ByTool is { Count: > 0 } bts ? bts : [];
+            if (toolsList.Count > 0)
+            {
+                for (var ti = 0; ti < toolsList.Count; ti++)
+                {
+                    var bt = toolsList[ti];
+                    var w = Math.Max(1.0, bt.WeekTokens);
+                    segBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w, GridUnitType.Star) });
+                    var segBrush = bt.Tool switch
+                    {
+                        "codex" => UiKit.CodexInkBrush,
+                        "claude" => UiKit.ClaudeInkBrush,
+                        "antigravity" => UiKit.AgyInkBrush,
+                        _ => UiKit.AccentBrush
+                    };
+                    var segBd = new Border
+                    {
+                        Background = segBrush,
+                        CornerRadius = new CornerRadius(
+                            ti == 0 ? 3.2 : 0,
+                            ti == toolsList.Count - 1 ? 3.2 : 0,
+                            ti == toolsList.Count - 1 ? 3.2 : 0,
+                            ti == 0 ? 3.2 : 0),
+                        Margin = new Thickness(ti > 0 ? 1 : 0, 0, 0, 0),
+                        ToolTip = $"{MonitorTask.BrandFor(bt.Tool)}：7 日 {UsageFormatting.CompactTokens(bt.WeekTokens)} Token"
+                    };
+                    Grid.SetColumn(segBd, ti);
+                    segBar.Children.Add(segBd);
+                }
+            }
+            else
+            {
+                segBar.Children.Add(new Border { Background = UiKit.AccentBrush, CornerRadius = new CornerRadius(3.2) });
+            }
+
+            var trackBg = new Border
+            {
+                Background = UiKit.SoftBrush,
+                CornerRadius = new CornerRadius(3.2)
+            };
+            Grid.SetColumnSpan(trackBg, 2);
+            barOuter.Children.Add(trackBg);
+            Grid.SetColumn(segBar, 0);
+            barOuter.Children.Add(segBar);
+            rowWrap.Children.Add(barOuter);
+
+            stack.Children.Add(rowWrap);
+        }
+        return UiKit.Card(stack, 18, UiKit.CardRadius);
     }
 }

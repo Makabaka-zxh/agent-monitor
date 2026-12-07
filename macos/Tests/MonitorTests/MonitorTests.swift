@@ -224,4 +224,81 @@ final class MonitorTests: XCTestCase {
         XCTAssertEqual(weekly.count, 2)
         XCTAssertTrue(weekly.allSatisfy { $0.windowMinutes == 10080 })
     }
+
+    func testRelayQueueHandoffWorkspaceActionEndpointsAndDecoding() throws {
+        XCTAssertEqual(try Endpoint.cancelReply.url(origin: testOrigin).absoluteString, testOrigin + "/api/native/tasks/reply/cancel")
+        XCTAssertEqual(try Endpoint.runAction.url(origin: testOrigin).absoluteString, testOrigin + "/api/native/tasks/actions")
+        XCTAssertEqual(try Endpoint.events.url(origin: testOrigin).absoluteString, testOrigin + "/api/native/events")
+
+        let handoffURL = try Endpoint.handoff("dev:codex:1").url(origin: testOrigin)
+        XCTAssertEqual(URLComponents(url: handoffURL, resolvingAgainstBaseURL: false)?.path, "/api/native/tasks/handoff")
+        XCTAssertThrowsError(try Endpoint.handoff("").url(origin: testOrigin))
+
+        let actionsURL = try Endpoint.actions("dev:codex:1").url(origin: testOrigin)
+        XCTAssertEqual(URLComponents(url: actionsURL, resolvingAgainstBaseURL: false)?.path, "/api/native/tasks/actions")
+
+        let stagedState = try decode(ReplyState.self, """
+        {"available":false,"can_stage":true,"reason":"代理正在执行","staged_queue":[{"id":"11111111-2222-3333-4444-555555555555","preview":"继续补测试","has_images":true}]}
+        """)
+        XCTAssertEqual(stagedState.canStage, true)
+        XCTAssertEqual(stagedState.stagedQueue?.count, 1)
+        XCTAssertEqual(stagedState.stagedQueue?.first?.preview, "继续补测试")
+        XCTAssertEqual(stagedState.stagedQueue?.first?.hasImages, true)
+
+        let now = Date()
+        let stagedPending = PendingReply(id: "id", taskId: "task", text: "接力", createdAt: now, state: "staged")
+        XCTAssertFalse(stagedPending.unresolved)
+        XCTAssertFalse(stagedPending.mayRetry)
+        let cancelledPending = PendingReply(id: "id", taskId: "task", text: "撤回", createdAt: now, state: "cancelled")
+        XCTAssertFalse(cancelledPending.unresolved)
+
+        let handoff = try decode(TaskHandoffPayload.self, """
+        {"task_id":"dev:claude:1","source_tool":"claude","device_id":"11111111-2222-3333-4444-555555555555","device_name":"Studio",
+         "project_id":"0123456789abcdef01234567","project_name":"agent-hub","project_exact":true,
+         "supported_tools":["codex","claude"],"target_tools":["codex"],"recommended_tool":"codex",
+         "advisor_summary":"Claude Code 额度偏紧，推荐 Codex","handoff_prompt":"请继续完成剩余接口",
+         "tool_advice":[{"tool":"codex","state":"healthy","remaining_percent":84,"window_label":"5 小时","badge":"余 84%"}]}
+        """)
+        XCTAssertEqual(handoff.recommendedTool, "codex")
+        XCTAssertEqual(handoff.toolAdvice?.first?.badge, "余 84%")
+
+        let actionStatus = try decode(WorkspaceActionStatus.self, """
+        {"available":true,"status_available":true,"reason":"","sync_output":true,
+         "latest":{"id":"11111111-2222-3333-4444-555555555555","task_id":"dev:claude:1","action":"run_tests",
+                   "action_label":"一键跑测验证","state":"succeeded","passed":true,"exit_code":0,
+                   "runner_label":"pytest -q","summary":"pytest -q 测试通过（0.5s）","output":"12 passed"}}
+        """)
+        XCTAssertEqual(actionStatus.available, true)
+        XCTAssertEqual(actionStatus.latest?.passed, true)
+        XCTAssertEqual(actionStatus.latest?.runnerLabel, "pytest -q")
+    }
+
+    func testProjectGroupPolicyOrdersWaitingFirstAndResolvesDevPreview() throws {
+        XCTAssertEqual(ProjectGroupPolicy.shortProjectLabel("/Users/dev/work/agent-hub/"), "agent-hub")
+        XCTAssertEqual(ProjectGroupPolicy.shortProjectLabel("C:\\work\\mobile-client"), "mobile-client")
+        XCTAssertEqual(ProjectGroupPolicy.shortProjectLabel(""), "未归类会话")
+
+        let pidA = "0123456789abcdef01234567"
+        let pidB = "89abcdef0123456701234567"
+        let devId = "11111111-2222-3333-4444-555555555555"
+        let bench = try decode(Workbench.self, """
+        {"devices":[{"id":"\(devId)","name":"Studio Mac","platform":"macOS","online":true,"local":false,
+          "supported_tools":["codex","claude"],
+          "projects":[{"id":"\(pidA)","name":"agent-hub","tools":["codex"]},{"id":"\(pidB)","name":"billing-ui","tools":["claude"]}],
+          "preview_hosts":["100.88.1.9"],
+          "dev_ports":[{"port":5173,"bind_scope":"network","process":"vite","project_id":"\(pidB)"}]}],
+         "tasks":[
+           {"id":"t1","title":"Refactor store","tool":"codex","status":"running","device_id":"\(devId)","project_id":"\(pidA)","project":"/work/agent-hub","updated_at":"2026-11-20T12:00:00Z","archived":false,"stale":false},
+           {"id":"t2","title":"Approve migration","tool":"claude","status":"running","pending_interaction_kind":"approval","device_id":"\(devId)","project_id":"\(pidB)","project":"/work/billing-ui","updated_at":"2026-11-20T11:00:00Z","archived":false,"stale":false}
+         ],
+         "preferences":{"sync_output":true}}
+        """)
+        let groups = ProjectGroupPolicy.buildGroups(tasks: bench.tasks, devices: bench.devices, fresh: true)
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].projectName, "billing-ui")
+        XCTAssertEqual(groups[0].waitingCount, 1)
+        XCTAssertEqual(groups[0].previewItems.first?.port, 5173)
+        XCTAssertEqual(groups[1].projectName, "agent-hub")
+        XCTAssertEqual(groups[1].runningCount, 1)
+    }
 }

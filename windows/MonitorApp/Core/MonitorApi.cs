@@ -23,6 +23,7 @@ public sealed class MonitorApi : IDisposable
 {
     private readonly HttpClient _http;
     private readonly HttpClient _rawHttp;
+    private readonly HttpClient _sseHttp;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = false
@@ -37,6 +38,10 @@ public sealed class MonitorApi : IDisposable
         _rawHttp = new HttpClient(CreateHandler(enableCompression: false))
         {
             Timeout = TimeSpan.FromSeconds(45)
+        };
+        _sseHttp = new HttpClient(CreateHandler(enableCompression: false))
+        {
+            Timeout = Timeout.InfiniteTimeSpan
         };
     }
 
@@ -193,9 +198,77 @@ public sealed class MonitorApi : IDisposable
         return data;
     }
 
+    public async Task StreamEventsAsync(
+        string origin,
+        string token,
+        Action<string, string> onEvent,
+        Action<bool>? onConnectionChanged = null,
+        CancellationToken ct = default)
+    {
+        var activeOrigin = ServerOrigin.Normalize(origin)
+            ?? throw new MonitorApiException(0, "请先填写有效的 HTTPS 服务器地址");
+        if (!MonitorSecurity.Matches(token, "nrd_[A-Za-z0-9_-]{43}"))
+            throw new MonitorApiException(401, "连接已失效，请重新登录");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(activeOrigin, "/api/native/events"));
+        request.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+        request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+        request.Headers.TryAddWithoutValidation("Cache-Control", "no-cache");
+        request.Headers.TryAddWithoutValidation("Origin", activeOrigin);
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+
+        using var response = await _sseHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        var status = (int)response.StatusCode;
+        if (status is < 200 or >= 300)
+            throw new MonitorApiException(status, status is 401 or 403 ? "连接已失效，请重新登录" : "事件流暂不可用");
+
+        onConnectionChanged?.Invoke(true);
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096);
+            var eventType = "message";
+            var dataBuilder = new StringBuilder();
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                if (line is null) break;
+                if (line.Length == 0)
+                {
+                    if (dataBuilder.Length > 0)
+                    {
+                        var payload = dataBuilder.ToString();
+                        dataBuilder.Clear();
+                        onEvent(eventType, payload);
+                    }
+                    eventType = "message";
+                    continue;
+                }
+                if (line[0] == ':') continue;
+                if (line.StartsWith("event:", StringComparison.Ordinal))
+                {
+                    eventType = line[6..].Trim();
+                }
+                else if (line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    if (dataBuilder.Length > 0) dataBuilder.Append('\n');
+                    var val = line[5..];
+                    if (val.Length > 0 && val[0] == ' ') val = val[1..];
+                    if (dataBuilder.Length + val.Length <= 8192)
+                        dataBuilder.Append(val);
+                }
+            }
+        }
+        finally
+        {
+            onConnectionChanged?.Invoke(false);
+        }
+    }
+
     public void Dispose()
     {
         _http.Dispose();
         _rawHttp.Dispose();
+        _sseHttp.Dispose();
     }
 }

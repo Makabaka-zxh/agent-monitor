@@ -18,6 +18,19 @@ public enum TaskScope
     Archived
 }
 
+public enum TaskViewMode
+{
+    List,
+    ByProject
+}
+
+public static class TaskViewModeExtensions
+{
+    public static string WireKey(this TaskViewMode mode) => mode == TaskViewMode.ByProject ? "projects" : "list";
+    public static TaskViewMode Parse(string? raw) =>
+        string.Equals(raw, "projects", StringComparison.OrdinalIgnoreCase) ? TaskViewMode.ByProject : TaskViewMode.List;
+}
+
 public static class ToolFilterExtensions
 {
     public static string WireKey(this ToolFilter filter) => filter switch
@@ -441,18 +454,89 @@ public sealed class ReplyCommandDto
     [JsonPropertyName("applied")] public AppliedSettingsDto? Applied { get; set; }
 }
 
+public sealed class StagedReplyItemDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("preview")] public string Preview { get; set; } = "";
+    [JsonPropertyName("queued_at")] public string? QueuedAt { get; set; }
+    [JsonPropertyName("has_images")] public bool HasImages { get; set; }
+}
+
 public sealed class ReplyStateDto
 {
     [JsonPropertyName("id")] public string? Id { get; set; }
     [JsonPropertyName("state")] public string? State { get; set; }
     [JsonPropertyName("found")] public bool? Found { get; set; }
     [JsonPropertyName("available")] public bool? Available { get; set; }
+    [JsonPropertyName("can_stage")] public bool? CanStage { get; set; }
     [JsonPropertyName("reason")] public string? Reason { get; set; }
     [JsonPropertyName("claimed_at")] public string? ClaimedAt { get; set; }
     [JsonPropertyName("created_task_id")] public string? CreatedTaskId { get; set; }
     [JsonPropertyName("requested_selection")] public SessionModelSelectionDto? RequestedSelection { get; set; }
     [JsonPropertyName("applied")] public AppliedSettingsDto? Applied { get; set; }
     [JsonPropertyName("latest")] public ReplyCommandDto? Latest { get; set; }
+    [JsonPropertyName("staged_queue")] public List<StagedReplyItemDto>? StagedQueue { get; set; }
+}
+
+public sealed class HandoffToolAdviceDto
+{
+    [JsonPropertyName("tool")] public string Tool { get; set; } = "";
+    [JsonPropertyName("state")] public string State { get; set; } = "unobserved";
+    [JsonPropertyName("remaining_percent")] public int? RemainingPercent { get; set; }
+    [JsonPropertyName("window_label")] public string? WindowLabel { get; set; }
+    [JsonPropertyName("badge")] public string Badge { get; set; } = "";
+}
+
+public sealed class TaskHandoffDto
+{
+    [JsonPropertyName("task_id")] public string TaskId { get; set; } = "";
+    [JsonPropertyName("source_tool")] public string SourceTool { get; set; } = "";
+    [JsonPropertyName("device_id")] public string DeviceId { get; set; } = "";
+    [JsonPropertyName("device_name")] public string DeviceName { get; set; } = "";
+    [JsonPropertyName("project_id")] public string ProjectId { get; set; } = "";
+    [JsonPropertyName("project_name")] public string ProjectName { get; set; } = "";
+    [JsonPropertyName("project_exact")] public bool ProjectExact { get; set; }
+    [JsonPropertyName("supported_tools")] public List<string>? SupportedTools { get; set; }
+    [JsonPropertyName("target_tools")] public List<string>? TargetTools { get; set; }
+    [JsonPropertyName("recommended_tool")] public string RecommendedTool { get; set; } = "";
+    [JsonPropertyName("advisor_summary")] public string AdvisorSummary { get; set; } = "";
+    [JsonPropertyName("tool_advice")] public List<HandoffToolAdviceDto>? ToolAdvice { get; set; }
+    [JsonPropertyName("handoff_prompt")] public string HandoffPrompt { get; set; } = "";
+}
+
+public sealed class WorkspaceActionRecordDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("task_id")] public string TaskId { get; set; } = "";
+    [JsonPropertyName("action")] public string Action { get; set; } = "";
+    [JsonPropertyName("action_label")] public string ActionLabel { get; set; } = "";
+    [JsonPropertyName("state")] public string State { get; set; } = "";
+    [JsonPropertyName("passed")] public bool Passed { get; set; }
+    [JsonPropertyName("exit_code")] public int? ExitCode { get; set; }
+    [JsonPropertyName("runner_label")] public string RunnerLabel { get; set; } = "";
+    [JsonPropertyName("summary")] public string Summary { get; set; } = "";
+    [JsonPropertyName("output")] public string Output { get; set; } = "";
+    [JsonPropertyName("queued_at")] public string? QueuedAt { get; set; }
+    [JsonPropertyName("finished_at")] public string? FinishedAt { get; set; }
+}
+
+public sealed class WorkspaceActionStateDto
+{
+    [JsonPropertyName("found")] public bool? Found { get; set; }
+    [JsonPropertyName("available")] public bool? Available { get; set; }
+    [JsonPropertyName("status_available")] public bool? StatusAvailable { get; set; }
+    [JsonPropertyName("reason")] public string? Reason { get; set; }
+    [JsonPropertyName("sync_output")] public bool? SyncOutput { get; set; }
+    [JsonPropertyName("latest")] public WorkspaceActionRecordDto? Latest { get; set; }
+    [JsonPropertyName("id")] public string? Id { get; set; }
+    [JsonPropertyName("action")] public string? Action { get; set; }
+    [JsonPropertyName("action_label")] public string? ActionLabel { get; set; }
+    [JsonPropertyName("state")] public string? State { get; set; }
+    [JsonPropertyName("passed")] public bool? Passed { get; set; }
+    [JsonPropertyName("exit_code")] public int? ExitCode { get; set; }
+    [JsonPropertyName("runner_label")] public string? RunnerLabel { get; set; }
+    [JsonPropertyName("summary")] public string? Summary { get; set; }
+    [JsonPropertyName("output")] public string? Output { get; set; }
 }
 
 public sealed class TaskStartPayloadDto
@@ -576,6 +660,30 @@ public sealed class UsageProviderDto
     [JsonIgnore] public string Brand => MonitorTask.BrandFor(Tool);
 }
 
+public sealed class ProjectToolAttributionDto
+{
+    [JsonPropertyName("tool")] public string Tool { get; set; } = "";
+    [JsonPropertyName("week_tokens")] public long WeekTokens { get; set; }
+    [JsonPropertyName("today_tokens")] public long TodayTokens { get; set; }
+}
+
+public sealed class ProjectUsageItemDto
+{
+    [JsonPropertyName("project")] public string Project { get; set; } = "";
+    [JsonPropertyName("week_tokens")] public long WeekTokens { get; set; }
+    [JsonPropertyName("today_tokens")] public long TodayTokens { get; set; }
+    [JsonPropertyName("share_percent")] public double SharePercent { get; set; }
+    [JsonPropertyName("task_count")] public int TaskCount { get; set; }
+    [JsonPropertyName("by_tool")] public List<ProjectToolAttributionDto>? ByTool { get; set; }
+}
+
+public sealed class ProjectAttributionDto
+{
+    [JsonPropertyName("window_days")] public int WindowDays { get; set; } = 7;
+    [JsonPropertyName("attributed_week_tokens")] public long AttributedWeekTokens { get; set; }
+    [JsonPropertyName("projects")] public List<ProjectUsageItemDto>? Projects { get; set; }
+}
+
 public sealed class UsageSummaryDto
 {
     [JsonPropertyName("day")] public string? Day { get; set; }
@@ -584,6 +692,7 @@ public sealed class UsageSummaryDto
     [JsonPropertyName("history_included")] public bool HistoryIncluded { get; set; }
     [JsonPropertyName("providers")] public List<UsageProviderDto>? Providers { get; set; }
     [JsonPropertyName("quota_checks")] public List<UsageQuotaCheckDto>? QuotaChecks { get; set; }
+    [JsonPropertyName("project_attribution")] public ProjectAttributionDto? ProjectAttribution { get; set; }
 }
 
 // --- Session Controls DTOs ---

@@ -3,8 +3,10 @@ import Foundation
 enum Endpoint {
     case workbench, usage, account, profile, preferences, session, pairingStart, pairingPoll(String), pairingCode
     case qrPairingStart, qrPairingPoll(String)
-    case archive, result(String), resultTXT(String, String), file(String, String, String), reply(String, String?), sendReply, startTask
+    case archive, result(String), resultTXT(String, String), file(String, String, String), reply(String, String?), sendReply, cancelReply, handoff(String), startTask
+    case actions(String), runAction
     case controls(String), controlDecision
+    case events
 
     var path: String {
         switch self {
@@ -24,9 +26,13 @@ enum Endpoint {
         case .resultTXT: "/api/native/tasks/result.txt"
         case .file: "/api/native/tasks/result/file"
         case .reply, .sendReply: "/api/native/tasks/reply"
+        case .cancelReply: "/api/native/tasks/reply/cancel"
+        case .handoff: "/api/native/tasks/handoff"
         case .startTask: "/api/native/tasks/start"
+        case .actions, .runAction: "/api/native/tasks/actions"
         case .controls: "/api/native/tasks/controls"
         case .controlDecision: "/api/native/tasks/controls/decision"
+        case .events: "/api/native/events"
         }
     }
     func url(origin: String = MonitorAPI.origin) throws -> URL {
@@ -34,7 +40,8 @@ enum Endpoint {
         switch self {
         case let .pairingPoll(id), let .qrPairingPoll(id):
             guard MonitorSecurity.matches(id, "[A-Za-z0-9_-]{32}") else { throw MonitorError.invalidRoute }
-        case let .result(task), let .controls(task): query = [URLQueryItem(name: "task_id", value: task)]
+        case let .result(task), let .controls(task), let .handoff(task), let .actions(task):
+            query = [URLQueryItem(name: "task_id", value: task)]
         case let .resultTXT(task, result):
             guard MonitorSecurity.matches(result, "[0-9a-f]{64}") else { throw MonitorError.invalidRoute }
             query = [.init(name: "task_id", value: task), .init(name: "result_id", value: result)]
@@ -69,6 +76,7 @@ final class MonitorAPI {
     static var origin: String { ServerOrigin.current ?? "" }
     private let redirectDelegate: RejectRedirects
     private let session: URLSession
+    private let sseSession: URLSession
     init() {
         let delegate = RejectRedirects()
         redirectDelegate = delegate
@@ -81,6 +89,16 @@ final class MonitorAPI {
         config.timeoutIntervalForResource = 45
         config.waitsForConnectivity = false
         session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+
+        let sseConfig = URLSessionConfiguration.ephemeral
+        sseConfig.httpCookieStorage = nil
+        sseConfig.httpShouldSetCookies = false
+        sseConfig.urlCache = nil
+        sseConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        sseConfig.timeoutIntervalForRequest = 35
+        sseConfig.timeoutIntervalForResource = 3600
+        sseConfig.waitsForConnectivity = false
+        sseSession = URLSession(configuration: sseConfig, delegate: delegate, delegateQueue: nil)
     }
 
     func json<T: Decodable>(_ type: T.Type, _ endpoint: Endpoint, method: String = "GET", body: [String: Any]? = nil, token: String? = nil) async throws -> T {
@@ -134,5 +152,66 @@ final class MonitorAPI {
             throw MonitorError.service(response.statusCode, String((detail ?? fallback).prefix(300)), retry)
         }
         return data
+    }
+
+    func streamEvents(
+        token: String,
+        onConnected: @escaping (Bool) -> Void,
+        onEvent: @escaping (String, String) -> Void
+    ) async throws {
+        let activeOrigin = MonitorAPI.origin
+        guard MonitorSecurity.matches(token, "nrd_[A-Za-z0-9_-]{43}") else { throw MonitorError.invalidResponse }
+        var request = URLRequest(url: try Endpoint.events.url(origin: activeOrigin))
+        request.httpMethod = "GET"
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue(activeOrigin, forHTTPHeaderField: "Origin")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+
+        let (stream, rawResponse) = try await sseSession.bytes(for: request)
+        guard let response = rawResponse as? HTTPURLResponse, response.url == request.url else {
+            throw MonitorError.invalidResponse
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            let fallback = (response.statusCode == 401 || response.statusCode == 403) ? "连接已失效，请重新登录" : "事件流暂不可用"
+            throw MonitorError.service(response.statusCode, fallback, 5)
+        }
+
+        onConnected(true)
+        defer { onConnected(false) }
+
+        var lineBytes: [UInt8] = []
+        lineBytes.reserveCapacity(256)
+        var eventType = "message"
+        var dataLines: [String] = []
+
+        for try await byte in stream {
+            try Task.checkCancellation()
+            if byte == 0x0A {
+                if lineBytes.last == 0x0D { _ = lineBytes.popLast() }
+                let line = String(decoding: lineBytes, as: UTF8.self)
+                lineBytes.removeAll(keepingCapacity: true)
+
+                if line.isEmpty {
+                    if !dataLines.isEmpty {
+                        let payload = dataLines.joined(separator: "\n")
+                        dataLines.removeAll(keepingCapacity: true)
+                        onEvent(eventType, payload)
+                    }
+                    eventType = "message"
+                } else if line.first == ":" {
+                    continue
+                } else if line.hasPrefix("event:") {
+                    eventType = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("data:") {
+                    var val = String(line.dropFirst(5))
+                    if val.first == " " { val.removeFirst() }
+                    if dataLines.count < 16 { dataLines.append(val) }
+                }
+            } else if lineBytes.count < 8192 {
+                lineBytes.append(byte)
+            }
+        }
     }
 }
