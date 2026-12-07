@@ -116,12 +116,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test the native Swift package
-        run: |
-          MONITOR_UI_SNAPSHOT_DIR=/tmp/mac_ui_snapshots xcrun swift test --package-path macos
-          if [ -d /tmp/mac_ui_snapshots ]; then
-            tar -czf - -C /tmp/mac_ui_snapshots . | base64 | tr -d '\n' | sed 's/^/MAC_SNAP_TAR_B64:/'
-            echo ""
-          fi
+        run: xcrun swift test --package-path macos
 
   windows-desktop:
     name: Windows WPF desktop build and tests
