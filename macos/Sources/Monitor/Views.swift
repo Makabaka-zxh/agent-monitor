@@ -306,49 +306,7 @@ struct RootView: View {
                                 taskRowView(task, showProject: false)
                             }
                         } header: {
-                            HStack(spacing: 6) {
-                                Text(group.projectName)
-                                    .font(.custom("MiSans-Regular", size: 13))
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text("· \(group.deviceName)")
-                                    .font(.custom("MiSans-Regular", size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                if group.waitingCount > 0 {
-                                    Text("待处理 \(group.waitingCount)")
-                                        .font(.custom("MiSans-Regular", size: 11))
-                                        .foregroundStyle(.orange)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                                Spacer(minLength: 4)
-                                if let firstPreview = group.previewItems.first, let openURL = firstPreview.openURL {
-                                    Button(verbatim: ":\(firstPreview.port)") {
-                                        _ = store.openDevPreview(openURL, allowLoopback: firstPreview.localMachine)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(Color.accentColor)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                }
-                                if group.deviceOnline && !group.projectId.isEmpty {
-                                    Button {
-                                        newTaskPreferredDevice = group.deviceId
-                                        newTaskPreferredProject = group.projectId
-                                        showingNewTask = true
-                                    } label: {
-                                        Image(systemName: "plus.circle")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Color.accentColor)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .help("在 \(group.projectName) 新建远程任务")
-                                }
-                            }
+                            projectSectionHeader(group)
                         }
                     }
                 } else {
@@ -362,6 +320,54 @@ struct RootView: View {
         }
         .searchable(text: $search, placement: .toolbar, prompt: "搜索任务")
         .navigationTitle("工作台")
+    }
+
+    private func projectSectionHeader(_ group: ProjectGroupItem) -> some View {
+        HStack(spacing: 6) {
+            Text(group.projectName)
+                .font(.custom("MiSans-Regular", size: 13))
+                .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("· \(group.deviceName)")
+                .font(.custom("MiSans-Regular", size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            if group.waitingCount > 0 {
+                Text("待处理 \(group.waitingCount)")
+                    .font(.custom("MiSans-Regular", size: 11))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Spacer(minLength: 4)
+            if let firstPreview = group.previewItems.first, let openURL = firstPreview.openURL {
+                Button {
+                    _ = store.openDevPreview(openURL, allowLoopback: firstPreview.localMachine)
+                } label: {
+                    Text(verbatim: ":\(firstPreview.port)")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color.accentColor)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            if group.deviceOnline && !group.projectId.isEmpty {
+                Button {
+                    newTaskPreferredDevice = group.deviceId
+                    newTaskPreferredProject = group.projectId
+                    showingNewTask = true
+                } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("在 \(group.projectName) 新建远程任务")
+            }
+        }
     }
 }
 
