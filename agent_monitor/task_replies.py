@@ -483,7 +483,9 @@ class TaskReplies:
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)""", (data.request_id, reader["id"], device_id, source_id,
             data.task_id, task["tool"], data.text, prompt_hash, target_state, now, expires_at,
             data.selection.model_dump_json() if data.selection is not None else '', spawn_title, images_json))
-        return self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (data.request_id,)).fetchone())
+        pub = self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (data.request_id,)).fetchone())
+        self.store.notify_event("reply", task_id=data.task_id)
+        return pub
 
     def cancel_staged(self, reader, data: CancelReplyInput):
         row = self.store.db.execute(
@@ -501,7 +503,9 @@ class TaskReplies:
             "WHERE id=? AND state='staged'",
             (time.time(), data.request_id),
         )
-        return self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (data.request_id,)).fetchone())
+        pub = self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (data.request_id,)).fetchone())
+        self.store.notify_event("reply", task_id=data.task_id)
+        return pub
 
     def handoff_base(self, task_id: str) -> dict:
         device_id, source_id, device_row, task = self._task(task_id)
@@ -768,7 +772,11 @@ class TaskReplies:
                 )
             if state in FINAL:
                 self.controls.cancel_command(command_id)
-            return self._public(self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (command_id,)).fetchone())
+            updated_row = self.store.db.execute("SELECT * FROM task_replies WHERE id=?", (command_id,)).fetchone()
+            pub = self._public(updated_row)
+            target_tid = updated_row["created_task_id"] or updated_row["task_id"]
+        self.store.notify_event("reply", task_id=target_tid)
+        return pub
 
     def _emit(self, event):
         try:

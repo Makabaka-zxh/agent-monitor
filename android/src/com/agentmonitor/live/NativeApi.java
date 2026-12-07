@@ -101,7 +101,7 @@ public final class NativeApi {
     /** Method and path are checked together; no encoded path or arbitrary proxy. */
     public static boolean allowedRequest(String method, String path) {
         if (method == null || path == null) return false;
-        if ("GET".equals(method)) return path.matches("/api/native/(snapshot|session|workbench|usage|account|profile|computers/pairing/[A-Za-z0-9_-]{32})") || allowedTaskQuery(path);
+        if ("GET".equals(method)) return path.matches("/api/native/(snapshot|session|workbench|events|usage|account|profile|computers/pairing/[A-Za-z0-9_-]{32})") || allowedTaskQuery(path);
         if ("PATCH".equals(method)) return path.matches("/api/native/(profile|preferences|tasks/archive)");
         if ("POST".equals(method)) return path.matches("/api/native/(tasks/reply|tasks/reply/cancel|tasks/actions|tasks/start|tasks/controls/decision|web-session|pairing/start|pairing/[A-Za-z0-9_-]{32}/poll|computers/pairing|computers/pairing/[A-Za-z0-9_-]{32}/(approve|reject))");
         if ("DELETE".equals(method)) return path.matches("/api/native/(session|connections/[A-Za-z0-9_-]{32}|(computers|sessions)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})");
@@ -150,6 +150,24 @@ public final class NativeApi {
     }
     public static boolean allowedDownload(String path) {
         return path != null && (path.startsWith("/api/native/tasks/result.txt?") || path.startsWith("/api/native/tasks/result/file?")) && allowedTaskQuery(path);
+    }
+    /** Open an authenticated SSE connection to the fixed HTTPS origin without redirects. */
+    public static HttpsURLConnection openEventStream(String token) throws IOException, Failure {
+        String path = "/api/native/events";
+        if (!allowedRequest("GET", path) || !validToken(token)) {
+            throw new Failure(0, "实时连接参数无效");
+        }
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(ORIGIN + path).openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(32000);
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Accept", "text/event-stream");
+        connection.setRequestProperty("Accept-Encoding", "identity");
+        connection.setRequestProperty("Cache-Control", "no-store");
+        return connection;
     }
     /** Streaming only to an output chosen by the user; bearer credentials never leave this origin. */
     public static long download(String path, String token, OutputStream destination, long expectedSize, String expectedHash, Cancellation cancellation) throws Failure {

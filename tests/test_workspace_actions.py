@@ -30,7 +30,7 @@ def _init_git_repo(repo: Path) -> None:
     subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "Test Dev"], cwd=str(repo), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "dev@example.test"], cwd=str(repo), check=True, capture_output=True)
-    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\npythonpath = [\".\"]\n", encoding="utf-8")
     (repo / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
     tests_dir = repo / "tests"
     tests_dir.mkdir()

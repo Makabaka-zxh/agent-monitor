@@ -109,6 +109,22 @@ def install_workspace_routes(app, access, store, bearer, reader_gate, same_origi
     def read_workbench(request: Request):
         return perform(request, workbench)
 
+    @app.get("/api/native/events")
+    async def read_native_events(request: Request, max_events: int = 0, max_seconds: float = 180.0):
+        from .realtime_events import sse_response, stream_sse_events
+        reader = perform(request, lambda r: r)
+        reader_id = reader["id"]
+        bounded_events = max(0, min(100, int(max_events)))
+        return sse_response(
+            stream_sse_events(
+                request,
+                store.event_bus,
+                is_authorized=lambda: store.valid_full_reader(reader_id),
+                max_events=bounded_events,
+                max_seconds=max_seconds,
+            )
+        )
+
     @app.get("/api/native/account")
     def read_account(request: Request):
         return perform(request, account)

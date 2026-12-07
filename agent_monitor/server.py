@@ -592,6 +592,21 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
     def snapshot(session=Depends(authenticated)):
         return store.snapshot()
 
+    @app.get("/api/events")
+    async def web_events(request: Request, max_events: int = 0, max_seconds: float = 180.0, session=Depends(authenticated)):
+        from .realtime_events import sse_response, stream_sse_events
+        session_id = session["id"]
+        bounded_events = max(0, min(100, int(max_events)))
+        return sse_response(
+            stream_sse_events(
+                request,
+                store.event_bus,
+                is_authorized=lambda: store.valid_session_id(session_id),
+                max_events=bounded_events,
+                max_seconds=max_seconds,
+            )
+        )
+
     @app.patch("/api/tasks/{task_id:path}/archive")
     @app.post("/api/tasks/{task_id:path}/archive")
     def archive(task_id: str, changes: ArchiveChanges, session=Depends(authenticated)):

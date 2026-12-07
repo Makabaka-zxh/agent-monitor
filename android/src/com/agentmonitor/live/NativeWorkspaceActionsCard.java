@@ -207,6 +207,12 @@ public final class NativeWorkspaceActionsCard {
         }
     }
 
+    public void refreshNow() {
+        if (disposed || !host.connected()) return;
+        nextRefreshElapsed = 0;
+        fetchState(true);
+    }
+
     private boolean isRunningAction() {
         return !activeRequestId.isEmpty()
                 && ("queued".equals(latestState) || "dispatching".equals(latestState) || "running".equals(latestState));

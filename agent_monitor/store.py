@@ -86,7 +86,10 @@ def tighten_sqlite_sidecars(path: Path) -> None:
 
 class Store:
     def __init__(self, path: Path, *, existing_only=False):
+        from .realtime_events import EventBus
         self.lock = threading.RLock()
+        self.event_bus = EventBus()
+        self._device_task_digests: dict[str, tuple] = {}
         path = Path(path)
         if existing_only:
             if path.is_symlink():
@@ -176,7 +179,15 @@ class Store:
         self.db.commit()
         tighten_sqlite_sidecars(path)
 
+    def notify_event(self, kind: str = "snapshot", *, task_id: str = "") -> None:
+        bus = getattr(self, "event_bus", None)
+        if bus is not None:
+            bus.publish(kind, task_id=task_id)
+
     def close(self):
+        bus = getattr(self, "event_bus", None)
+        if bus is not None:
+            bus.close()
         with self.lock:
             self.db.close()
 
@@ -598,6 +609,28 @@ class Store:
                 self.db.execute("INSERT OR REPLACE INTO tasks VALUES (?,?,?)", (device_id, task["id"], json.dumps(task, ensure_ascii=False)))
             for sid, payload in preserved_rows:
                 self.db.execute("INSERT OR IGNORE INTO tasks VALUES (?,?,?)", (device_id, sid, payload))
+            next_sig = (
+                tuple(
+                    (
+                        item.get("id"),
+                        item.get("status"),
+                        item.get("final_result_id", ""),
+                        item.get("failure_code", ""),
+                        item.get("title", ""),
+                    )
+                    for item in tasks[:100]
+                    if isinstance(item, dict)
+                ),
+                tuple(
+                    (p.get("port"), p.get("bind_scope"))
+                    for p in (dev_ports or [])[:12]
+                    if isinstance(p, dict)
+                ),
+            )
+            changed = self._device_task_digests.get(device_id) != next_sig
+            self._device_task_digests[device_id] = next_sig
+        if changed:
+            self.notify_event("snapshot")
 
     def upsert_spawned_task(
         self,
@@ -631,6 +664,7 @@ class Store:
                     "INSERT OR IGNORE INTO tasks VALUES (?,?,?)",
                     (device_id, source_id, json.dumps(payload, ensure_ascii=False)),
                 )
+        self.notify_event("snapshot", task_id=f"{device_id}:{source_id}")
 
     def remove_device(self, device_id: str):
         with self.lock, self.db:
@@ -638,6 +672,8 @@ class Store:
             if row and row["local"]:
                 raise ValueError("本机采集器由服务管理，停止服务即可断开")
             self.db.execute("DELETE FROM devices WHERE id=?", (device_id,))
+            self._device_task_digests.pop(device_id, None)
+        self.notify_event("snapshot")
 
     def archive_task(self, task_id: str, archived: bool):
         device_id, separator, source_id = task_id.partition(":")
@@ -647,6 +683,7 @@ class Store:
             self.db.execute("""INSERT INTO task_archive VALUES (?,?,?)
                 ON CONFLICT(device_id,source_id) DO UPDATE SET archived=excluded.archived""",
                 (device_id, source_id, int(archived)))
+        self.notify_event("snapshot", task_id=task_id)
         return {"id": task_id, "archived": archived}
 
     def snapshot(self):

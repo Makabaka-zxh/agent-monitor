@@ -184,25 +184,33 @@ public final class NativeNewTaskSheet {
     private String activeSyntheticTaskId = "";
     private int pollAttempts;
 
-    public NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
+        public NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
                               String preferredDeviceId, String token, Host host) {
-        this(activity, ui, devices, preferredDeviceId, null, null, token, host);
+        this(activity, ui, devices, preferredDeviceId, "", null, null, token, host);
     }
 
     public NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
                               String preferredDeviceId, JSONObject usageSnapshot, String token, Host host) {
-        this(activity, ui, devices, preferredDeviceId, usageSnapshot, null, token, host);
+        this(activity, ui, devices, preferredDeviceId, "", usageSnapshot, null, token, host);
+    }
+
+    public NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
+                              String preferredDeviceId, String preferredProjectId, JSONObject usageSnapshot,
+                              String token, Host host) {
+        this(activity, ui, devices, preferredDeviceId, preferredProjectId, usageSnapshot, null, token, host);
     }
 
     public static NativeNewTaskSheet forHandoff(Activity activity, NativeUi ui, List<DeviceOption> devices,
                                                 JSONObject usageSnapshot, JSONObject handoffPayload,
                                                 String token, Host host) {
         String devId = handoffPayload == null ? "" : handoffPayload.optString("device_id", "");
-        return new NativeNewTaskSheet(activity, ui, devices, devId, usageSnapshot, handoffPayload, token, host);
+        String projId = handoffPayload == null ? "" : handoffPayload.optString("project_id", "");
+        return new NativeNewTaskSheet(activity, ui, devices, devId, projId, usageSnapshot, handoffPayload, token, host);
     }
 
     private NativeNewTaskSheet(Activity activity, NativeUi ui, List<DeviceOption> devices,
-                               String preferredDeviceId, JSONObject usageSnapshot, JSONObject handoffPayload,
+                               String preferredDeviceId, String preferredProjectId,
+                               JSONObject usageSnapshot, JSONObject handoffPayload,
                                String token, Host host) {
         this.activity = activity;
         this.ui = ui;
@@ -228,8 +236,10 @@ public final class NativeNewTaskSheet {
             }
         }
         selectedProject = selectedDevice.projects.get(0);
-        if (handoffPayload != null) {
-            String wantedProjId = handoffPayload.optString("project_id", "");
+        String wantedProjId = (preferredProjectId != null && !preferredProjectId.isEmpty())
+                ? preferredProjectId
+                : (handoffPayload == null ? "" : handoffPayload.optString("project_id", ""));
+        if (!wantedProjId.isEmpty()) {
             for (ProjectOption p : selectedDevice.projects) {
                 if (p.id.equals(wantedProjId)) {
                     selectedProject = p;

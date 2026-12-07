@@ -936,6 +936,7 @@ class TaskResults:
         for row in self.store.db.execute("SELECT file_id,length(content) AS received,ready FROM final_files WHERE device_id=? AND source_id=? AND wanted=1", (device, source)):
             if not row["ready"]:
                 requests.append({"id": row["file_id"], "offset": row["received"]})
+        self.store.notify_event("stream", task_id=f"{device}:{source}")
         return {"ok": True, "needed_files": requests}
 
     def status(self, device: str, payload: ResultStatus):
@@ -1160,6 +1161,7 @@ class TaskResults:
                 "SELECT COALESCE(SUM(length(CAST(payload AS BLOB))+length(CAST(details AS BLOB))),0) FROM session_streams"
             ).fetchone()[0]
             count -= 1
+        self.store.notify_event("stream", task_id=f"{device}:{source}")
         return {"ok": True}
 
 

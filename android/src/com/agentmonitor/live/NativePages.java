@@ -27,6 +27,11 @@ public final class NativePages {
     private NativePages() { }
     public interface OnChoice { void choose(String key); }
     public interface TaskCallbacks { void open(JSONObject task); void archive(JSONObject task); }
+    public interface ProjectCallbacks {
+        void openTask(JSONObject task);
+        void startInProject(String deviceId, String projectId);
+        void openDevPreview(NativeDevPreviewPolicy.PreviewItem item);
+    }
     public interface OnDevice { void open(JSONObject device); }
 
     /** Changing rows or counts never changes the selected filter. */
@@ -260,6 +265,244 @@ public final class NativePages {
                 String contDesc = continuation.getVisibility() == View.VISIBLE ? "，" + continuation.getText() : "";
                 card.setContentDescription(titleValue + "，" + toolName(tool) + "，" + deviceName + "，" + status.getText() + contDesc);
             }
+        }
+    }
+
+    public static final class ProjectGroupAdapter extends BaseAdapter {
+        private final NativeUi ui;
+        private final ProjectCallbacks callbacks;
+        private final List<NativeProjectGroupModel.ProjectGroup> groups = new ArrayList<>();
+        private final Map<String, JSONObject> devices = new HashMap<>();
+        private final java.util.Set<String> collapsedKeys = new java.util.HashSet<>();
+        private boolean stale;
+        private String signature = "";
+
+        public ProjectGroupAdapter(NativeUi ui, ProjectCallbacks callbacks) {
+            this.ui = ui;
+            this.callbacks = callbacks;
+        }
+
+        public void update(JSONArray selectedTasks, JSONArray computers, boolean stale) {
+            String next = "proj|" + NativeListPresentation.tasksKey(selectedTasks, computers, stale, System.currentTimeMillis() / 60000);
+            boolean changed = !next.equals(signature);
+            signature = next;
+            this.stale = stale;
+            groups.clear();
+            devices.clear();
+            if (computers != null) {
+                for (int i = 0; i < computers.length(); i++) {
+                    JSONObject item = computers.optJSONObject(i);
+                    if (item != null && !devices.containsKey(item.optString("id"))) {
+                        devices.put(item.optString("id"), item);
+                    }
+                }
+            }
+            groups.addAll(NativeProjectGroupModel.group(selectedTasks, computers, stale));
+            if (changed) notifyDataSetChanged();
+        }
+
+        @Override public int getCount() { return groups.size(); }
+        @Override public NativeProjectGroupModel.ProjectGroup getItem(int position) { return groups.get(position); }
+        @Override public long getItemId(int position) { return stableId(getItem(position).key); }
+        @Override public boolean hasStableIds() { return true; }
+
+        @Override
+        public View getView(int position, View recycled, ViewGroup parent) {
+            NativeProjectGroupModel.ProjectGroup group = getItem(position);
+            LinearLayout outer = ui.column();
+            outer.setPadding(0, 0, 0, ui.dp(12));
+
+            LinearLayout card = ui.column();
+            card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+            card.setClipToOutline(true);
+            outer.addView(card, matchWrap());
+
+            boolean collapsed = collapsedKeys.contains(group.key);
+
+            LinearLayout headerBox = ui.column();
+            headerBox.setPaddingRelative(ui.dp(18), ui.dp(15), ui.dp(16), ui.dp(13));
+            headerBox.setBackground(ui.ripple(Color.TRANSPARENT, NativeUi.CARD_RADIUS));
+            headerBox.setClickable(true);
+            headerBox.setFocusable(true);
+            headerBox.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            headerBox.setOnClickListener(v -> {
+                ui.tickHaptic(v);
+                if (collapsedKeys.contains(group.key)) collapsedKeys.remove(group.key);
+                else collapsedKeys.add(group.key);
+                notifyDataSetChanged();
+            });
+
+            LinearLayout topRow = ui.row();
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView projTitle = ui.heading(group.projectName, 17);
+            projTitle.setSingleLine(true);
+            projTitle.setEllipsize(TextUtils.TruncateAt.END);
+            topRow.addView(projTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            for (int i = 0; i < group.tools.size(); i++) {
+                View brandView = ui.brand(group.tools.get(i), 16);
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16));
+                bLp.setMarginStart(ui.dp(6));
+                topRow.addView(brandView, bLp);
+            }
+
+            if (group.deviceOnline && !group.projectId.isEmpty() && callbacks != null) {
+                TextView newBtn = ui.text("+ 新建", 11.5f, true);
+                newBtn.setSingleLine(true);
+                newBtn.setTextColor(ui.accent);
+                newBtn.setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4));
+                newBtn.setBackground(ui.borderedRipple(ui.soft, 10));
+                newBtn.setClickable(true);
+                newBtn.setFocusable(true);
+                newBtn.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+                newBtn.setOnClickListener(v -> {
+                    ui.tickHaptic(v);
+                    callbacks.startInProject(group.deviceId, group.projectId);
+                });
+                LinearLayout.LayoutParams nbLp = new LinearLayout.LayoutParams(-2, -2);
+                nbLp.setMarginStart(ui.dp(8));
+                topRow.addView(newBtn, nbLp);
+            }
+
+            NativeUi.Icon chevron = (NativeUi.Icon) ui.icon(collapsed ? "chevron-down" : "chevron-up", 17);
+            chevron.setInk(ui.muted);
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18));
+            chLp.setMarginStart(ui.dp(8));
+            topRow.addView(chevron, chLp);
+            headerBox.addView(topRow, matchWrap());
+
+            LinearLayout metaRow = ui.row();
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams mrLp = matchWrap();
+            mrLp.topMargin = ui.dp(8);
+
+            TextView devText = ui.text(group.deviceName + (group.deviceOnline ? " · 在线" : " · 离线"), 12f, false);
+            devText.setTextColor(ui.muted);
+            devText.setSingleLine(true);
+            devText.setEllipsize(TextUtils.TruncateAt.END);
+            metaRow.addView(devText, new LinearLayout.LayoutParams(0, -2, 1));
+
+            if (group.waitingCount > 0) {
+                addSummaryBadge(metaRow, "待批准 " + group.waitingCount, ui.gateAmber, true);
+            }
+            if (group.runningCount > 0) {
+                addSummaryBadge(metaRow, "运行中 " + group.runningCount, ui.liveCyan, true);
+            }
+            if (group.errorCount > 0) {
+                addSummaryBadge(metaRow, "异常 " + group.errorCount, ui.errCoral, true);
+            }
+            addSummaryBadge(metaRow, group.totalCount + " 会话", ui.muted, false);
+            headerBox.addView(metaRow, mrLp);
+
+            if (!group.devPreviews.isEmpty() && callbacks != null) {
+                LinearLayout portRow = ui.row();
+                portRow.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams prLp = matchWrap();
+                prLp.topMargin = ui.dp(8);
+                int maxPorts = Math.min(group.devPreviews.size(), 2);
+                for (int i = 0; i < maxPorts; i++) {
+                    final NativeDevPreviewPolicy.PreviewItem pItem = group.devPreviews.get(i);
+                    LinearLayout portPill = ui.row();
+                    portPill.setGravity(Gravity.CENTER_VERTICAL);
+                    portPill.setBackground(ui.borderedRipple(ui.soft, 10));
+                    portPill.setPaddingRelative(ui.dp(8), ui.dp(4), ui.dp(9), ui.dp(4));
+                    NativeUi.Icon globe = (NativeUi.Icon) ui.icon("globe", 13);
+                    globe.setInk(pItem.loopbackOnly() ? ui.warning : ui.accent);
+                    portPill.addView(globe, new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13)));
+                    String pLabel = "预览 " + pItem.badge + (pItem.loopbackOnly() ? " (仅本机)" : "");
+                    TextView pTxt = ui.text(pLabel, 11.2f, true);
+                    pTxt.setSingleLine(true);
+                    pTxt.setTextColor(pItem.loopbackOnly() ? ui.warning : ui.accent);
+                    LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(-2, -2);
+                    ptLp.setMarginStart(ui.dp(4));
+                    portPill.addView(pTxt, ptLp);
+                    portPill.setClickable(true);
+                    portPill.setFocusable(true);
+                    portPill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+                    portPill.setOnClickListener(v -> {
+                        ui.tickHaptic(v);
+                        callbacks.openDevPreview(pItem);
+                    });
+                    LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(-2, -2);
+                    if (i > 0) ppLp.setMarginStart(ui.dp(6));
+                    portRow.addView(portPill, ppLp);
+                }
+                headerBox.addView(portRow, prLp);
+            }
+            card.addView(headerBox, matchWrap());
+
+            if (!collapsed) {
+                JSONObject computer = devices.get(group.deviceId);
+                for (int i = 0; i < group.tasks.size(); i++) {
+                    final JSONObject task = group.tasks.get(i);
+                    View rule = new View(ui.activity);
+                    rule.setBackgroundColor(ui.line);
+                    card.addView(rule, new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.6f))));
+
+                    LinearLayout childRow = ui.column();
+                    childRow.setPaddingRelative(ui.dp(18), ui.dp(11), ui.dp(16), ui.dp(11));
+                    childRow.setBackground(ui.ripple(Color.TRANSPARENT, 0));
+                    childRow.setClickable(true);
+                    childRow.setFocusable(true);
+                    childRow.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+                    childRow.setOnClickListener(v -> {
+                        ui.tickHaptic(v);
+                        if (callbacks != null) callbacks.openTask(task);
+                    });
+
+                    LinearLayout line1 = ui.row();
+                    line1.setGravity(Gravity.CENTER_VERTICAL);
+                    String tool = task.optString("tool", "");
+                    line1.addView(ui.brand(tool, 15), new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15)));
+
+                    TextView childTitle = ui.text(value(task, "title", "未命名任务"), 14.2f, true);
+                    childTitle.setSingleLine(true);
+                    childTitle.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(0, -2, 1);
+                    ctLp.setMarginStart(ui.dp(8));
+                    ctLp.setMarginEnd(ui.dp(8));
+                    line1.addView(childTitle, ctLp);
+
+                    String rel = relative(task.optString("updated_at"));
+                    if (!"尚未更新".equals(rel)) {
+                        TextView timeView = ui.tabular(rel, 11.5f, false);
+                        timeView.setTextColor(ui.muted);
+                        line1.addView(timeView, new LinearLayout.LayoutParams(-2, -2));
+                    }
+                    childRow.addView(line1, matchWrap());
+
+                    LinearLayout line2 = ui.row();
+                    line2.setGravity(Gravity.CENTER_VERTICAL);
+                    LinearLayout.LayoutParams l2Lp = matchWrap();
+                    l2Lp.topMargin = ui.dp(6);
+                    TextView stView = ui.text("", 11.5f, false);
+                    bindStatus(ui, stView, status(task, computer, stale), task);
+                    line2.addView(stView, new LinearLayout.LayoutParams(-2, -2));
+
+                    line2.addView(new View(ui.activity), new LinearLayout.LayoutParams(0, 1, 1));
+                    TextView contView = ui.text("", 11.5f, false);
+                    bindInlineContinuation(ui, contView, NativeListPresentation.continuationState(task, computer, stale));
+                    line2.addView(contView, new LinearLayout.LayoutParams(-2, -2));
+                    childRow.addView(line2, l2Lp);
+
+                    card.addView(childRow, matchWrap());
+                }
+            }
+            return outer;
+        }
+
+        private void addSummaryBadge(LinearLayout row, String label, int color, boolean tintedBg) {
+            TextView tag = ui.text(label, 11.2f, tintedBg);
+            tag.setSingleLine(true);
+            tag.setTextColor(color);
+            if (tintedBg) {
+                tag.setBackground(ui.rounded(NativeUi.withAlpha(color, ui.dark ? 36 : 22), 8));
+                tag.setPadding(ui.dp(7), ui.dp(2.5f), ui.dp(7), ui.dp(2.5f));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginStart(ui.dp(6));
+            row.addView(tag, lp);
         }
     }
 

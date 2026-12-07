@@ -125,11 +125,12 @@ def detect_test_runner(cwd: Path) -> tuple[str, list[str]] | None:
         for py in venv_candidates:
             if py.is_file() and _unlinked(py):
                 return ("pytest -q", [str(py), "-m", "pytest", "-q", "--maxfail=5"])
+        import importlib.util
+        if sys.executable and Path(sys.executable).is_file() and importlib.util.find_spec("pytest") is not None:
+            return ("pytest -q", [sys.executable, "-m", "pytest", "-q", "--maxfail=5"])
         pytest_bin = shutil.which("pytest")
         if pytest_bin:
             return ("pytest -q", [pytest_bin, "-q", "--maxfail=5"])
-        if sys.executable and Path(sys.executable).is_file():
-            return ("pytest -q", [sys.executable, "-m", "pytest", "-q", "--maxfail=5"])
 
     # 2. Rust / Cargo
     if (cwd / "Cargo.toml").is_file():
@@ -792,7 +793,10 @@ class WorkspaceActions:
                     ),
                 )
             updated = self.store.db.execute("SELECT * FROM workspace_actions WHERE id=?", (action_id,)).fetchone()
-            return self._public(updated, include_output=True)
+            pub = self._public(updated, include_output=True)
+            tid = updated["task_id"]
+        self.store.notify_event("action", task_id=tid)
+        return pub
 
     def close(self) -> None:
         self.stopping.set()

@@ -139,11 +139,15 @@ public final class MainActivity extends Activity {
     private ListView list;
     private ScrollView scroll;
     private NativePages.TaskAdapter taskAdapter;
+    private NativePages.ProjectGroupAdapter projectAdapter;
     private NativePages.DeviceAdapter deviceAdapter;
     private static final String[] TASK_SOURCES = NativeScreenPolicy.toolFilters();
     private static final String[] TASK_SCOPES = {"active", "all", "archived"};
     private static final String[] TASK_SCOPE_LABELS = {"进行中", "全部任务", "已归档"};
-    private TextView taskScopeFilter, taskSourceFilter;
+    private TextView taskScopeFilter, taskSourceFilter, taskViewModePill;
+    private String viewMode = "sessions";
+    private NativeEventStream eventStream;
+    private boolean sseRefreshQueued;
     private int[] taskSourceCounts;
     private LivePresentationSheet taskFilterSheet;
     private NativePages.TaskDetail taskDetail;
@@ -212,6 +216,7 @@ public final class MainActivity extends Activity {
         taskResultsState = saved == null ? null : saved.getBundle("task_results");
         tool = NativeScreenPolicy.tool(getSharedPreferences("native_ui", MODE_PRIVATE).getString("tool", "all"));
         scope = NativeScreenPolicy.scope(getSharedPreferences("native_ui", MODE_PRIVATE).getString("scope", "active"));
+        viewMode = "projects".equals(getSharedPreferences("native_ui", MODE_PRIVATE).getString("view_mode", "sessions")) ? "projects" : "sessions";
         filterInitialized = getSharedPreferences("native_ui", MODE_PRIVATE).contains("tool");
         if (saved != null) {
             page = safePage(saved.getString("page", "tasks")); selectedId = saved.getString("id", "");
@@ -372,7 +377,47 @@ public final class MainActivity extends Activity {
         profileDraft = false; draftName = ""; draftAvatar = ""; pendingAvatarUri = ""; pairingCode = ""; pairingExpires = "";
         pickerToken = ""; pickerPage = ""; pickerEpoch = -1; taskResultsState = null;
         pendingDocumentResult = null; hasPendingDocumentResult = false;
+        syncEventStream();
         showPage(false); loadCurrentPage();
+    }
+    private boolean isProjectView() { return "projects".equals(viewMode) && page.equals("tasks"); }
+    private void syncEventStream() {
+        if (eventStream == null) {
+            eventStream = new NativeEventStream(new NativeEventStream.Listener() {
+                @Override public void onEvent(final String kind, final String taskId) {
+                    handler.post(() -> {
+                        if (!visible || isDestroyed() || isFinishing() || loadedToken.isEmpty()) return;
+                        if (!sseRefreshQueued) {
+                            sseRefreshQueued = true;
+                            handler.postDelayed(() -> {
+                                sseRefreshQueued = false;
+                                if (visible && !loadedToken.isEmpty() && !isDestroyed()) {
+                                    refreshWorkspaceNow();
+                                }
+                            }, 120);
+                        }
+                        if (page.equals("task") && (taskId == null || taskId.isEmpty() || taskId.equals(selectedId))) {
+                            if ("action".equals(kind)) {
+                                if (workspaceActionsCard != null) workspaceActionsCard.refreshNow();
+                            } else {
+                                if (taskStreamView != null) taskStreamView.refreshNow();
+                                if (taskResults != null) taskResults.refreshNow();
+                            }
+                        }
+                    });
+                }
+                @Override public void onRevoked() {
+                    handler.post(() -> {
+                        if (!loadedToken.isEmpty() && !isDestroyed()) invalidate(loadedToken);
+                    });
+                }
+            });
+        }
+        if (visible && !isDestroyed() && !isFinishing() && !loadedToken.isEmpty()) {
+            eventStream.start(loadedToken);
+        } else {
+            eventStream.stop();
+        }
     }
     private boolean request(String method, String path, JSONObject payload, Reply done) {
         final String token = loadedToken; final long epoch = sessionEpoch, revision = pageEpoch;
@@ -447,7 +492,10 @@ public final class MainActivity extends Activity {
             if (!dataRevision.accepts(requestedData)) {
                 logWorkbench("discard_epoch", value); updateConnection(); refreshWorkspaceNow(); return;
             }
-            nextSnapshot = NativeWorkbenchPolicy.nextSnapshot(started, SystemClock.elapsedRealtime(), value != null);
+            boolean sseLive = eventStream != null && eventStream.isConnected() && value != null;
+            nextSnapshot = sseLive
+                    ? Math.max(started + 12000L, SystemClock.elapsedRealtime() + 6000L)
+                    : NativeWorkbenchPolicy.nextSnapshot(started, SystemClock.elapsedRealtime(), value != null);
             if (value == null) { logWorkbench("failure", null); failed = true; }
             else {
                 snapshot = value; failed = false; lastSuccess = SystemClock.elapsedRealtime(); JSONObject preferences = value.optJSONObject("preferences");
@@ -616,7 +664,7 @@ public final class MainActivity extends Activity {
         if (!previousPage.equals("task") && page.equals("task")) { taskInfoExpanded = false; claudeTaskTab = "stream"; }
         taskPreviewSignature = ""; devicePreviewSignature = "";
         if (nativeUsage != null) usagePageState = nativeUsage.saveState(); nativeUsage = null; taskUsage = null;
-        list = null; scroll = null; fixedBottomAction = null; taskAdapter = null; deviceAdapter = null; taskScopeFilter = null; taskSourceFilter = null; taskPendingEntry = null; taskSourceCounts = null; taskDetail = null; trackingButton = null; trackingNote = null; trackingChip = null; trackingChipText = null; trackingChipIcon = null; archiveButton = null; emptyStateContainer = null; emptyLabel = null; emptyShowAllButton = null; syncDiagnosticsBody = null; deviceStatus = null; nameInput = null; avatarView = null; outputSwitch = null; profileSaveButton = null; avatarPickButton = null;
+        list = null; scroll = null; fixedBottomAction = null; taskAdapter = null; projectAdapter = null; deviceAdapter = null; taskScopeFilter = null; taskSourceFilter = null; taskViewModePill = null; taskPendingEntry = null; taskSourceCounts = null; taskDetail = null; trackingButton = null; trackingNote = null; trackingChip = null; trackingChipText = null; trackingChipIcon = null; archiveButton = null; emptyStateContainer = null; emptyLabel = null; emptyShowAllButton = null; syncDiagnosticsBody = null; deviceStatus = null; nameInput = null; avatarView = null; outputSwitch = null; profileSaveButton = null; avatarPickButton = null;
         loginStatus = null; loginNote = null; loginButton = null; loginCheckButton = null;
         accountCard = null; accountName = null; accountSubtitle = null; accountRetry = null; accountAvatar = null; accountChevron = null;
         accountDevicesValue = null; accountSyncValue = null; accountSessionsValue = null;
@@ -1037,6 +1085,21 @@ public final class MainActivity extends Activity {
         taskScopeFilter = taskFilterButton(false);
         strip.addView(taskScopeFilter, new LinearLayout.LayoutParams(-2, -2));
 
+        taskViewModePill = buildFilterPill(() -> {
+            ui.tickHaptic(strip);
+            viewMode = "projects".equals(viewMode) ? "sessions" : "projects";
+            saveFilters();
+            updateTaskFilterLabels();
+            if (list != null && taskAdapter != null && projectAdapter != null) {
+                list.setAdapter(isProjectView() ? projectAdapter : taskAdapter);
+                list.setSelection(0);
+            }
+            updateWorkspace();
+        });
+        LinearLayout.LayoutParams vmLp = new LinearLayout.LayoutParams(-2, -2);
+        vmLp.setMarginStart(ui.dp(4));
+        strip.addView(taskViewModePill, vmLp);
+
         stripScroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
         toolbarRow.addView(stripScroll, new LinearLayout.LayoutParams(0, -2, 1));
 
@@ -1058,11 +1121,20 @@ public final class MainActivity extends Activity {
         updateTaskFilterLabels();
         buildTaskSearch(filters);
         updateSearchToggle();
-        taskAdapter = new NativePages.TaskAdapter(ui, taskCallbacks()); list = NativePages.list(ui, null);
+        taskAdapter = new NativePages.TaskAdapter(ui, taskCallbacks());
+        projectAdapter = new NativePages.ProjectGroupAdapter(ui, new NativePages.ProjectCallbacks() {
+            @Override public void openTask(JSONObject task) { navigate("task", task.optString("id")); }
+            @Override public void startInProject(String deviceId, String projectId) { showNewTaskSheet(deviceId, projectId); }
+            @Override public void openDevPreview(NativeDevPreviewPolicy.PreviewItem item) {
+                if (item.networkReachable()) openDevPreviewUrl(item.primaryUrl);
+                else showDevPreviewOptions(item, false);
+            }
+        });
+        list = NativePages.list(ui, null);
         list.setItemsCanFocus(true);
         list.addHeaderView(filters, null, false);
         attachList(column);
-        list.setAdapter(taskAdapter);
+        list.setAdapter(isProjectView() ? projectAdapter : taskAdapter);
         final ListView workbench = list;
         workbench.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) { }
@@ -1151,6 +1223,21 @@ public final class MainActivity extends Activity {
             taskScopeFilter.setTextColor(narrowed ? ui.text : ui.muted);
             taskScopeFilter.setTypeface(narrowed ? ui.medium : ui.regular);
             taskScopeFilter.setBackground(ui.ripple(narrowed ? ui.soft : Color.TRANSPARENT, 17));
+        }
+        if (taskViewModePill != null) {
+            boolean byProject = isProjectView();
+            taskViewModePill.setText("按项目");
+            taskViewModePill.setSelected(byProject);
+            taskViewModePill.setContentDescription(byProject ? "当前按项目聚合视图，点按切换为平铺会话列表" : "切换为按项目聚合视图");
+            if (byProject) {
+                taskViewModePill.setTextColor(ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE));
+                taskViewModePill.setTypeface(ui.medium);
+                taskViewModePill.setBackground(ui.ripple(ui.isMaterial ? ui.accent : ui.text, 17));
+            } else {
+                taskViewModePill.setTextColor(ui.muted);
+                taskViewModePill.setTypeface(ui.regular);
+                taskViewModePill.setBackground(ui.ripple(ui.soft, 17));
+            }
         }
         if (taskSourcePills != null) {
             String activeTool = NativeScreenPolicy.tool(tool);
@@ -1442,6 +1529,9 @@ public final class MainActivity extends Activity {
         });
     }
     private void showNewTaskSheet(String preferredDeviceId) {
+        showNewTaskSheet(preferredDeviceId, "");
+    }
+    private void showNewTaskSheet(String preferredDeviceId, String preferredProjectId) {
         if (!visible || isFinishing() || isDestroyed() || loadedToken.isEmpty()) return;
         java.util.List<NativeNewTaskSheet.DeviceOption> eligible = NativeNewTaskSheet.eligibleDevices(snapshot, stale());
         if (eligible.isEmpty()) {
@@ -1452,7 +1542,7 @@ public final class MainActivity extends Activity {
         final String token = loadedToken;
         final long epoch = sessionEpoch;
         JSONObject usageObj = snapshot == null ? null : snapshot.optJSONObject("usage");
-        NativeNewTaskSheet dialog = new NativeNewTaskSheet(this, ui, eligible, preferredDeviceId, usageObj, token, new NativeNewTaskSheet.Host() {
+        NativeNewTaskSheet dialog = new NativeNewTaskSheet(this, ui, eligible, preferredDeviceId, preferredProjectId, usageObj, token, new NativeNewTaskSheet.Host() {
             @Override public boolean connected() { return valid(token, epoch) && visible; }
             @Override public void refreshNow() { nextSnapshot = 0; fetchSnapshot(); }
             @Override public void openCreatedTask(String taskId) {
@@ -2528,7 +2618,9 @@ public final class MainActivity extends Activity {
             NativeTaskListModel.Result selected = NativeTaskListModel.select(tasks(), devices(), tool, scope,
                     page.equals("device") ? selectedId : null, taskQuery, stale());
             uncertainSelectedTasks = selected.uncertainSelectedTasks;
-            taskAdapter.update(selected.tasks, devices(), stale()); taskSourceCounts = selected.toolCounts;
+            taskAdapter.update(selected.tasks, devices(), stale());
+            if (projectAdapter != null) projectAdapter.update(selected.tasks, devices(), stale());
+            taskSourceCounts = selected.toolCounts;
             updateTaskFilterLabels();
             if (taskSearchSummary != null) {
                 boolean searching = NativeTaskSearchPolicy.isSearching(taskQuery);
@@ -2542,6 +2634,8 @@ public final class MainActivity extends Activity {
         }
         if (deviceAdapter != null) deviceAdapter.update(devices(), stale());
         if (emptyLabel != null) {
+            int activeRowCount = isProjectView() && projectAdapter != null ? projectAdapter.getCount()
+                    : (taskAdapter == null ? 0 : taskAdapter.getCount());
             JSONArray computers = devices(); int online = 0;
             for (int i = 0; i < computers.length(); i++) { JSONObject computer = computers.optJSONObject(i); if (computer != null && computer.optBoolean("online")) online++; }
             NativeTaskListModel.HiddenSummary hidden = (page.equals("tasks") || page.equals("device")) && snapshot != null && taskAdapter != null
@@ -2550,7 +2644,7 @@ public final class MainActivity extends Activity {
                         page.equals("device") ? "all" : scope,
                         page.equals("device") ? selectedId : null,
                         page.equals("device") ? "" : taskQuery,
-                        stale(), taskAdapter.getCount())
+                        stale(), activeRowCount)
                     : null;
             boolean showHiddenSummary = hidden != null && hidden.hiddenTasks > 0
                     && page.equals("tasks")
@@ -2568,7 +2662,7 @@ public final class MainActivity extends Activity {
                 emptyLabel.setClickable(!searching);
             }
             if ((page.equals("tasks") || page.equals("device")) && emptyStateContainer != null) {
-                emptyStateContainer.setVisibility(taskAdapter.getCount() == 0 ? View.VISIBLE : View.GONE);
+                emptyStateContainer.setVisibility(activeRowCount == 0 ? View.VISIBLE : View.GONE);
             }
         }
     }
@@ -2595,7 +2689,7 @@ public final class MainActivity extends Activity {
             connection.setTextColor(coolingDown || failed && !snapshotBusy ? ui.warning : ui.muted);
         }
     }
-    private void saveFilters() { getSharedPreferences("native_ui", MODE_PRIVATE).edit().putString("tool", tool).putString("scope", scope).apply(); }
+    private void saveFilters() { getSharedPreferences("native_ui", MODE_PRIVATE).edit().putString("tool", tool).putString("scope", scope).putString("view_mode", viewMode).apply(); }
     private void persistFilter() { filterDirty = true; filterRetryAt = SystemClock.elapsedRealtime() + 350; }
     private void flushFilter() {
         if (!visible || loadedToken.isEmpty() || filterBusy || !filterDirty || SystemClock.elapsedRealtime() < apiCooldownUntil) return;
@@ -4131,7 +4225,7 @@ public final class MainActivity extends Activity {
         saved.putString("task_return_device", taskReturnDevice); saved.putString("avatar_uri", pendingAvatarUri); saved.putString("state_fingerprint", tokenFingerprint(loadedToken)); super.onSaveInstanceState(saved);
     }
     @Override protected void onResume() {
-        super.onResume(); visible = true; reconcileConnection(); updateLogin(); resumeNotificationRequest(); handler.removeCallbacks(heartbeat); loadCurrentPage(); handler.post(heartbeat);
+        super.onResume(); visible = true; reconcileConnection(); syncEventStream(); updateLogin(); resumeNotificationRequest(); handler.removeCallbacks(heartbeat); loadCurrentPage(); handler.post(heartbeat);
         refreshWallpaper();
         UsageAlerts.sync(this);
         if (!pendingAvatarUri.isEmpty() && !avatarBusy && !loadedToken.isEmpty() && page.equals("profile")) readAvatar(Uri.parse(pendingAvatarUri));
@@ -4142,8 +4236,9 @@ public final class MainActivity extends Activity {
         if (hasFocus && systemBars != null) updateHeaderSurface();
         if (hasFocus) restoreTaskSearchFocus();
     }
-    @Override protected void onPause() { pendingSettingsSheet = showingSettingsSheet(); visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); if (newTaskSheet != null && !newTaskSheet.isAwaitingExternalPicker()) dismissNewTaskSheet(); if (bingWallpaper != null) bingWallpaper.cancel(); if (taskResults != null) taskResults.pause(); if (taskStreamView != null) taskStreamView.pause(); captureDraft(); savePosition(); dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); handler.removeCallbacks(heartbeat); handler.removeCallbacks(refreshWorkspace); super.onPause(); }
+    @Override protected void onPause() { pendingSettingsSheet = showingSettingsSheet(); visible = false; if (eventStream != null) eventStream.stop(); dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); if (newTaskSheet != null && !newTaskSheet.isAwaitingExternalPicker()) dismissNewTaskSheet(); if (bingWallpaper != null) bingWallpaper.cancel(); if (taskResults != null) taskResults.pause(); if (taskStreamView != null) taskStreamView.pause(); captureDraft(); savePosition(); dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); handler.removeCallbacks(heartbeat); handler.removeCallbacks(refreshWorkspace); super.onPause(); }
     @Override protected void onDestroy() {
+        if (eventStream != null) eventStream.stop();
         if (bingWallpaper != null) bingWallpaper.close();
         visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet(); cancelSearchAnimation(); if (taskResults != null) { taskResults.dispose(); taskResults = null; } if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; } if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; } sessionEpoch++; pageEpoch++; actionRevision++; dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); clearNotificationRequest(); handler.removeCallbacksAndMessages(null); workbenchReader.shutdown(); worker.shutdown();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); super.onDestroy();

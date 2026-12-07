@@ -439,7 +439,9 @@ class TaskInteractions:
                 raise HTTPException(429, "待处理请求较多")
             self.store.db.execute("""INSERT INTO task_interactions(device_id,id,revision,command_id,reader_id,source_id,provider,kind,turn_id,payload,payload_hash,state,expires_at,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)""", (device_id, request.id, request.revision, command_id, command["reader_id"], source_id, request.provider, request.kind, request.turn_id, payload, digest, request.expires_at, time.time()))
-            return self._public(self._row(device_id, request.id, request.revision))
+            pub = self._public(self._row(device_id, request.id, request.revision))
+        self.store.notify_event("interaction", task_id=f"{device_id}:{source_id}")
+        return pub
 
     def pending_kinds(self, reader_id):
         """List badges for the authenticated workbench without reading question text."""
@@ -539,6 +541,7 @@ class TaskInteractions:
         except (ValueError, TypeError):
             raise HTTPException(422, "答案与当前请求不匹配") from None
         self.store.db.execute("UPDATE task_interactions SET state='submitted',decision_id=?,decision=?,decision_hash=?,decision_kind=?,submitted_at=? WHERE device_id=? AND id=? AND state='pending'", (data.decision_id, encoded, digest, data.decision, time.time(), device_id, row["id"]))
+        self.store.notify_event("interaction", task_id=data.task_id)
         return self._public(self._row(device_id, row["id"], row["revision"]))
 
     def poll_decision(self, device_id, request_id, revision):
@@ -572,7 +575,10 @@ class TaskInteractions:
             self.store.db.execute("""UPDATE task_interactions SET state=?,outcome=?,payload='',decision='',finished_at=?,
                 delivered_at=COALESCE(delivered_at,?) WHERE device_id=? AND id=?""",
                 (state, outcome, now, confirmed_at, device_id, request_id))
-            return self._public(self._row(device_id, request_id, revision))
+            resolved_pub = self._public(self._row(device_id, request_id, revision))
+            source_id = row["source_id"]
+        self.store.notify_event("interaction", task_id=f"{device_id}:{source_id}")
+        return resolved_pub
 
     def cancel_command(self, command_id):
         self.store.db.execute("UPDATE task_interactions SET state='cancelled',payload='',decision='',finished_at=? WHERE command_id=? AND state IN ('pending','submitted')", (time.time(), command_id))

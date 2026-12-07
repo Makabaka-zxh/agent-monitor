@@ -13,6 +13,9 @@ public final class NativeApiRequestTest {
         String digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         String task = uuid + ":claude:C:/project/session-一";
         check(NativeApi.allowedRequest("GET", "/api/native/workbench"), "native workbench accepted");
+        check(NativeApi.allowedRequest("GET", "/api/native/events"), "native SSE event stream accepted");
+        check(!NativeApi.allowedRequest("POST", "/api/native/events"), "SSE event stream is read-only");
+        check(!NativeApi.allowedDownload("/api/native/events"), "SSE stream is not a file download");
         check(NativeApi.allowedRequest("GET", "/api/native/usage"), "usage read accepted");
         check(!NativeApi.allowedRequest("POST", "/api/native/usage"), "usage cannot write");
         check(NativeApi.allowedRequest("GET", "/api/native/account"), "account accepted");
