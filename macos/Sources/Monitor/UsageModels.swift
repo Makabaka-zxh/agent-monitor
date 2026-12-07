@@ -728,7 +728,13 @@ enum UsageAdvisorPolicy {
         let best = candidates.max { (scores[$0.tool] ?? 0) < (scores[$1.tool] ?? 0) } ?? evaluations[0]
         let recTool = best.tool
         let recName = MonitorTask.brand(for: recTool)
-        let warned = evaluations.first { ($0.state == "exhausted" || $0.state == "overpace") && $0.tool != recTool }
+        let warned = evaluations
+            .filter { ($0.state == "exhausted" || $0.state == "overpace") && $0.tool != recTool }
+            .min { lhs, rhs in
+                let lScore = (lhs.tool == excludeTool ? 0 : 10) + (lhs.state == "exhausted" ? 0 : 1)
+                let rScore = (rhs.tool == excludeTool ? 0 : 10) + (rhs.state == "exhausted" ? 0 : 1)
+                return lScore < rScore
+            }
 
         let summary: String
         if best.state == "healthy" {

@@ -19,6 +19,49 @@ struct GlassCard<Content: View>: View {
             .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
     }
 }
+
+struct FlowWrapLayout: Layout {
+    var hSpacing: CGFloat = 7
+    var vSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowH: CGFloat = 0
+        var usedW: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + sz.width > maxW {
+                usedW = max(usedW, x - hSpacing)
+                x = 0
+                y += rowH + vSpacing
+                rowH = 0
+            }
+            x += sz.width + hSpacing
+            rowH = max(rowH, sz.height)
+        }
+        if x > 0 { usedW = max(usedW, x - hSpacing) }
+        return CGSize(width: proposal.width ?? usedW, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowH: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + sz.width > bounds.maxX {
+                x = bounds.minX
+                y += rowH + vSpacing
+                rowH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + hSpacing
+            rowH = max(rowH, sz.height)
+        }
+    }
+}
 struct BrandIcon: View {
     let tool: String
     var size: CGFloat = 32
@@ -283,7 +326,7 @@ struct RootView: View {
                                 }
                                 Spacer(minLength: 4)
                                 if let firstPreview = group.previewItems.first, let openURL = firstPreview.openURL {
-                                    Button(":\(firstPreview.port)") {
+                                    Button(verbatim: ":\(firstPreview.port)") {
                                         _ = store.openDevPreview(openURL, allowLoopback: firstPreview.localMachine)
                                     }
                                     .buttonStyle(.plain)
@@ -965,23 +1008,24 @@ struct TaskDetailView: View {
                 }
 
                 if !suggestions.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(suggestions) { item in
-                                Button {
-                                    model.draft = item.prompt
-                                } label: {
-                                    Text(item.label)
-                                        .font(.custom("MiSans-Regular", size: 11.5))
-                                        .foregroundStyle(Color.accentColor)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(Color.accentColor.opacity(0.11), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
+                    FlowWrapLayout(hSpacing: 7, vSpacing: 6) {
+                        ForEach(suggestions) { item in
+                            Button {
+                                model.draft = item.prompt
+                            } label: {
+                                Text(item.label)
+                                    .font(.custom("MiSans-Regular", size: 11.5))
+                                    .foregroundStyle(Color.accentColor)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.accentColor.opacity(0.11), in: Capsule())
                             }
+                            .buttonStyle(.plain)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if !model.draftImages.isEmpty {
@@ -1210,24 +1254,31 @@ private struct DiffSummaryCardView: View {
                     Label("代码变更", systemImage: "chevron.left.forwardslash.chevron.right")
                         .font(.custom("MiSans-Regular", size: 17))
                         .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text(diff.source == "last_commit" ? "本轮提交" : "未提交")
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .font(.custom("MiSans-Regular", size: 11))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(Color.primary.opacity(0.06), in: Capsule())
-                    Spacer()
+                    Spacer(minLength: 4)
                     Text("\(max(files.count, diff.totalFiles)) 文件")
                         .font(.custom("MiSans-Regular", size: 12))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     if diff.additions > 0 || diff.deletions > 0 {
-                        Text("+\(diff.additions)")
+                        Text(verbatim: "+\(diff.additions)")
                             .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.green)
-                        Text("-\(diff.deletions)")
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(verbatim: "-\(diff.deletions)")
                             .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.red)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
 
@@ -1615,48 +1666,72 @@ private struct DevPreviewRowsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(items) { item in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("端口 :\(item.port)")
-                            .font(.custom("MiSans-Regular", size: 13.5))
-                            .fontWeight(.medium)
-                        Text(item.subtitle)
-                            .font(.custom("MiSans-Regular", size: 12))
-                            .foregroundStyle(item.openURL == nil ? Color.orange : Color.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        previewInfoBlock(for: item)
+                            .frame(minWidth: 165, alignment: .leading)
+                        Spacer(minLength: 8)
+                        previewActionButtons(for: item, fixedHorizontal: true)
                     }
-                    Spacer()
-                    if let shareURL = item.shareURL, item.localMachine {
-                        Button("复制真机链接") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(shareURL, forType: .string)
-                            store.notice = "已复制真机预览地址：\(shareURL)"
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        previewInfoBlock(for: item)
+                        FlowWrapLayout(hSpacing: 6, vSpacing: 6) {
+                            previewActionButtons(for: item, fixedHorizontal: true)
                         }
-                        .controlSize(.small)
-                    }
-                    if let fixPrompt = item.loopbackFixPrompt {
-                        Button(onPrefillPrompt != nil ? "让 AI 改为 0.0.0.0" : "复制开放指令") {
-                            if let onPrefillPrompt {
-                                onPrefillPrompt(fixPrompt)
-                            } else {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(fixPrompt, forType: .string)
-                                store.notice = "已复制改为绑定 0.0.0.0 的提示指令"
-                            }
-                        }
-                        .controlSize(.small)
-                    }
-                    if let openURL = item.openURL {
-                        Button(item.buttonLabel) {
-                            _ = store.openDevPreview(openURL, allowLoopback: computer.local)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                     }
                 }
                 .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
+        }
+    }
+
+    private func previewInfoBlock(for item: DevPreviewItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: "端口 :\(item.port)")
+                .font(.custom("MiSans-Regular", size: 13.5))
+                .fontWeight(.medium)
+                .lineLimit(1)
+            Text(item.subtitle)
+                .font(.custom("MiSans-Regular", size: 12))
+                .foregroundStyle(item.openURL == nil ? Color.orange : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func previewActionButtons(for item: DevPreviewItem, fixedHorizontal: Bool) -> some View {
+        if let shareURL = item.shareURL, item.localMachine {
+            Button("复制真机链接") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(shareURL, forType: .string)
+                store.notice = "已复制真机预览地址：\(shareURL)"
+            }
+            .controlSize(.small)
+            .fixedSize(horizontal: fixedHorizontal, vertical: false)
+        }
+        if let fixPrompt = item.loopbackFixPrompt {
+            Button(onPrefillPrompt != nil ? "让 AI 改为 0.0.0.0" : "复制开放指令") {
+                if let onPrefillPrompt {
+                    onPrefillPrompt(fixPrompt)
+                } else {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(fixPrompt, forType: .string)
+                    store.notice = "已复制改为绑定 0.0.0.0 的提示指令"
+                }
+            }
+            .controlSize(.small)
+            .fixedSize(horizontal: fixedHorizontal, vertical: false)
+        }
+        if let openURL = item.openURL {
+            Button(item.buttonLabel) {
+                _ = store.openDevPreview(openURL, allowLoopback: computer.local)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .fixedSize(horizontal: fixedHorizontal, vertical: false)
         }
     }
 }
@@ -1806,7 +1881,7 @@ struct NewTaskSheet: View {
                     if !badges.isEmpty || !displayedAdvisorSummary.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             if !badges.isEmpty {
-                                HStack(spacing: 6) {
+                                FlowWrapLayout(hSpacing: 6, vSpacing: 6) {
                                     ForEach(badges, id: \.tool) { item in
                                         let tint = advisorTint(for: item.state)
                                         HStack(spacing: 4) {
@@ -1820,6 +1895,7 @@ struct NewTaskSheet: View {
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
                                         .background(tint.opacity(0.11), in: Capsule())
+                                        .fixedSize(horizontal: true, vertical: false)
                                     }
                                 }
                             }

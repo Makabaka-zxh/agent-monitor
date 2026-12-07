@@ -1583,7 +1583,11 @@ public static class UsageAdvisorPolicy
         var best = candidates.OrderByDescending(e => scores[e.Tool]).First();
         var recTool = best.Tool;
         var recName = MonitorTask.BrandFor(recTool);
-        var warned = evaluations.FirstOrDefault(e => e.State is "exhausted" or "overpace" && e.Tool != recTool);
+        var warned = evaluations
+            .Where(e => e.State is "exhausted" or "overpace" && e.Tool != recTool)
+            .OrderBy(e => e.Tool == excludeTool ? 0 : 1)
+            .ThenBy(e => e.State == "exhausted" ? 0 : 1)
+            .FirstOrDefault();
 
         string summary;
         if (best.State == "healthy")
