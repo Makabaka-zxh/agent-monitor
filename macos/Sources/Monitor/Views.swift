@@ -2084,10 +2084,11 @@ struct MenuBarQuickView: View {
     @Environment(\.openWindow) private var openWindow
 
     private var activeTasks: [MonitorTask] {
-        let candidates = store.tasks.filter { !$0.archived && $0.matches(tool: .all, scope: .active, fresh: store.fresh) }
+        let isFresh = store.fresh
+        let candidates = store.tasks.filter { !$0.archived && $0.matches(tool: .all, scope: .active, fresh: isFresh) }
         return candidates.sorted { lhs, rhs in
             func rank(_ t: MonitorTask) -> Int {
-                switch store.fresh && t.stale != true ? t.effectiveStatus : t.status {
+                switch isFresh && t.stale != true ? t.effectiveStatus : t.status {
                 case "waiting": return 0
                 case "error": return 1
                 case "running": return 2
