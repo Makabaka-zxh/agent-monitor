@@ -197,6 +197,11 @@ public final class NativeUsagePage {
         card.addView(subHeader, wrap());
 
         int limit = Math.min(projects.length(), 8);
+        long maxWeekTok = 1L;
+        for (int i = 0; i < limit; i++) {
+            JSONObject candidate = projects.optJSONObject(i);
+            if (candidate != null) maxWeekTok = Math.max(maxWeekTok, candidate.optLong("week_tokens", 0L));
+        }
         for (int i = 0; i < limit; i++) {
             JSONObject item = projects.optJSONObject(i);
             if (item == null) continue;
@@ -225,7 +230,8 @@ public final class NativeUsagePage {
 
             JSONArray byTool = item.optJSONArray("by_tool");
             card.addView(ui.space(7));
-            ProjectToolBar bar = new ProjectToolBar(byTool, sharePct);
+            double relativeBarPct = Math.max(4.0, Math.min(100.0, ((double) weekTok / (double) maxWeekTok) * 100.0));
+            ProjectToolBar bar = new ProjectToolBar(byTool, relativeBarPct);
             card.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(7)));
 
             card.addView(ui.space(6));

@@ -2039,9 +2039,14 @@ public static class UiKit
         };
     }
 
-    public static FrameworkElement FilterTabsRow(IReadOnlyList<(string Label, bool Selected, Action OnClick)> items)
+    public static FrameworkElement FilterTabsRow(
+        IReadOnlyList<(string Label, bool Selected, Action OnClick)> items,
+        bool compact = false)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var fontSize = compact ? 12.0 : 12.5;
+        var padX = compact ? 8.5 : 10.5;
+        var padY = compact ? 3.5 : 4.0;
         for (var i = 0; i < items.Count; i++)
         {
             var (label, selected, onClick) = items[i];
@@ -2049,9 +2054,10 @@ public static class UiKit
             {
                 Text = label,
                 FontFamily = AppFont,
-                FontSize = 12.5,
+                FontSize = fontSize,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium,
                 Foreground = selected ? TextBrush : MutedBrush,
+                TextWrapping = TextWrapping.NoWrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
             var pill = new Border
@@ -2060,8 +2066,8 @@ public static class UiKit
                 BorderBrush = selected ? GlassTrayRimBrush : Brushes.Transparent,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(ControlRadius - 1),
-                Padding = new Thickness(11, 4, 11, 4),
-                Margin = new Thickness(0, 0, i == items.Count - 1 ? 0 : 3, 0),
+                Padding = new Thickness(padX, padY, padX, padY),
+                Margin = new Thickness(0, 0, i == items.Count - 1 ? 0 : 2.5, 0),
                 SnapsToDevicePixels = true,
                 Child = txt
             };
@@ -2088,9 +2094,35 @@ public static class UiKit
             BorderBrush = GlassSubtleRimBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(ControlRadius),
-            Padding = new Thickness(3, 2.5, 3, 2.5),
+            Padding = new Thickness(compact ? 2.5 : 3.0, compact ? 2.0 : 2.5, compact ? 2.5 : 3.0, compact ? 2.0 : 2.5),
             SnapsToDevicePixels = true,
             Child = row
+        };
+    }
+
+    public static Border SectionCaptionPill(string text)
+    {
+        var txt = new TextBlock
+        {
+            Text = text,
+            FontFamily = AppFont,
+            FontSize = 11.4,
+            FontWeight = FontWeights.Medium,
+            Foreground = TextBrush,
+            Opacity = 0.86,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        return new Border
+        {
+            Background = GlassTrackBrush,
+            BorderBrush = GlassSubtleRimBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(9.5, 2.5, 9.5, 2.5),
+            SnapsToDevicePixels = true,
+            Child = txt
         };
     }
 

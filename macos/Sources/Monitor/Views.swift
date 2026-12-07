@@ -263,11 +263,13 @@ struct RootView: View {
                                 taskRowView(task, showProject: false)
                             }
                         } header: {
-                            HStack(spacing: 7) {
+                            HStack(spacing: 6) {
                                 Text(group.projectName)
                                     .font(.custom("MiSans-Regular", size: 13))
                                     .fontWeight(.semibold)
                                     .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                                 Text("· \(group.deviceName)")
                                     .font(.custom("MiSans-Regular", size: 11.5))
                                     .foregroundStyle(.secondary)
@@ -276,6 +278,8 @@ struct RootView: View {
                                     Text("待处理 \(group.waitingCount)")
                                         .font(.custom("MiSans-Regular", size: 11))
                                         .foregroundStyle(.orange)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                                 Spacer(minLength: 4)
                                 if let firstPreview = group.previewItems.first, let openURL = firstPreview.openURL {
@@ -285,6 +289,7 @@ struct RootView: View {
                                     .buttonStyle(.plain)
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(Color.accentColor)
+                                    .fixedSize(horizontal: true, vertical: false)
                                 }
                                 if group.deviceOnline && !group.projectId.isEmpty {
                                     Button {
@@ -297,6 +302,7 @@ struct RootView: View {
                                             .foregroundStyle(Color.accentColor)
                                     }
                                     .buttonStyle(.plain)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .help("在 \(group.projectName) 新建远程任务")
                                 }
                             }
@@ -534,7 +540,7 @@ private struct LoginView: View {
 }
 
 @MainActor
-private struct TaskDetailView: View {
+struct TaskDetailView: View {
     let task: MonitorTask
     @ObservedObject var store: MonitorStore
     var onViewComputer: (() -> Void)? = nil
@@ -549,13 +555,14 @@ private struct TaskDetailView: View {
         task: MonitorTask,
         store: MonitorStore,
         onViewComputer: (() -> Void)? = nil,
-        onStartHandoff: ((TaskHandoffPayload) -> Void)? = nil
+        onStartHandoff: ((TaskHandoffPayload) -> Void)? = nil,
+        initialModel: TaskDetailModel? = nil
     ) {
         self.task = task
         self.store = store
         self.onViewComputer = onViewComputer
         self.onStartHandoff = onStartHandoff
-        _model = StateObject(wrappedValue: TaskDetailModel(task: task, store: store))
+        _model = StateObject(wrappedValue: initialModel ?? TaskDetailModel(task: task, store: store))
     }
 
     private var liveTask: MonitorTask { store.task(task.id) ?? task }
@@ -1032,97 +1039,43 @@ private struct TaskDetailView: View {
                     .disabled(!model.canSend)
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        showingModelSettings = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 11))
-                            Text(model.replySettingsSummary)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .font(.custom("MiSans-Regular", size: 12))
-                        .foregroundStyle(model.canSendReplySelection ? Color.primary : Color.orange)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                let hasComposerFooterStatus = (model.recentUsedModelSummary != nil)
+                    || model.sending
+                    || (!model.unresolved && !model.canSendReplySelection)
+                    || !model.replyMessage.isEmpty
 
-                    Button {
-                        chooseReplyImages()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "photo.badge.plus")
-                                .font(.system(size: 11))
-                            Text(model.draftImages.isEmpty ? "附带图片" : "图片 \(model.draftImages.count)")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        composerFooterActionPills
+                        if let used = model.recentUsedModelSummary {
+                            Text("本轮：\(used)")
+                                .font(.custom("MiSans-Regular", size: 11.5))
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .font(.custom("MiSans-Regular", size: 12))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        Spacer(minLength: 10)
+                        composerFooterTrailingStatus
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(model.unresolved || model.sending || model.draftImages.count >= QuickReplySuggestionPolicy.maxAttachments)
 
-                    if onStartHandoff != nil && !liveTask.archived {
-                        Button {
-                            guard !handoffBusy else { return }
-                            handoffBusy = true
-                            Task {
-                                let res = await store.fetchHandoff(taskId: liveTask.id)
-                                handoffBusy = false
-                                if let payload = res.payload {
-                                    onStartHandoff?(payload)
-                                } else if let err = res.error, !err.isEmpty {
-                                    store.notice = err
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            composerFooterActionPills
+                            Spacer(minLength: 0)
+                        }
+                        if hasComposerFooterStatus {
+                            HStack(spacing: 8) {
+                                if let used = model.recentUsedModelSummary {
+                                    Text("本轮：\(used)")
+                                        .font(.custom("MiSans-Regular", size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
+                                Spacer(minLength: 6)
+                                composerFooterTrailingStatus
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.left.arrow.right")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(handoffBusy ? "准备中…" : "转交")
-                                    .lineLimit(1)
-                            }
-                            .font(.custom("MiSans-Regular", size: 12))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .disabled(handoffBusy || model.sending)
-                        .help("携带当前会话上下文与最新结果摘要，转交给其他工具继续")
-                    }
-
-                    if let used = model.recentUsedModelSummary {
-                        Text("本轮：\(used)")
-                            .font(.custom("MiSans-Regular", size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    if model.sending {
-                        ProgressView().controlSize(.small)
-                    }
-                    if !model.unresolved && !model.canSendReplySelection {
-                        Text("模型选项已变化，请重选")
-                            .font(.custom("MiSans-Regular", size: 11.5))
-                            .foregroundStyle(.orange)
-                            .lineLimit(1)
-                    } else if !model.replyMessage.isEmpty {
-                        Text(model.replyMessage)
-                            .font(.custom("MiSans-Regular", size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
                 }
             }
@@ -1130,6 +1083,100 @@ private struct TaskDetailView: View {
             .padding(.bottom, 12)
         }
         .background(.regularMaterial)
+    }
+
+    @ViewBuilder
+    private var composerFooterActionPills: some View {
+        Button {
+            showingModelSettings = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 11))
+                Text(model.replySettingsSummary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .font(.custom("MiSans-Regular", size: 12))
+            .foregroundStyle(model.canSendReplySelection ? Color.primary : Color.orange)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+
+        Button {
+            chooseReplyImages()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "photo.badge.plus")
+                    .font(.system(size: 11))
+                Text(model.draftImages.isEmpty ? "附带图片" : "图片 \(model.draftImages.count)")
+                    .lineLimit(1)
+            }
+            .font(.custom("MiSans-Regular", size: 12))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(model.unresolved || model.sending || model.draftImages.count >= QuickReplySuggestionPolicy.maxAttachments)
+
+        if onStartHandoff != nil && !liveTask.archived {
+            Button {
+                guard !handoffBusy else { return }
+                handoffBusy = true
+                Task {
+                    let res = await store.fetchHandoff(taskId: liveTask.id)
+                    handoffBusy = false
+                    if let payload = res.payload {
+                        onStartHandoff?(payload)
+                    } else if let err = res.error, !err.isEmpty {
+                        store.notice = err
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(handoffBusy ? "准备中…" : "转交")
+                        .lineLimit(1)
+                }
+                .font(.custom("MiSans-Regular", size: 12))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(handoffBusy || model.sending)
+            .help("携带当前会话上下文与最新结果摘要，转交给其他工具继续")
+        }
+    }
+
+    @ViewBuilder
+    private var composerFooterTrailingStatus: some View {
+        HStack(spacing: 6) {
+            if model.sending {
+                ProgressView().controlSize(.small)
+            }
+            if !model.unresolved && !model.canSendReplySelection {
+                Text("模型选项已变化，请重选")
+                    .font(.custom("MiSans-Regular", size: 11.5))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+            } else if !model.replyMessage.isEmpty {
+                Text(model.replyMessage)
+                    .font(.custom("MiSans-Regular", size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
     }
 
     private func chooseReplyImages() {
@@ -1615,7 +1662,7 @@ private struct DevPreviewRowsView: View {
 }
 
 @MainActor
-private struct NewTaskSheet: View {
+struct NewTaskSheet: View {
     @ObservedObject var store: MonitorStore
     let preferredDeviceId: String?
     var preferredProjectId: String? = nil
@@ -1667,15 +1714,25 @@ private struct NewTaskSheet: View {
         }
         return advisor.advisorSummary
     }
-    private func pickerLabel(for tool: String) -> String {
-        let brand = MonitorTask.brand(for: tool)
-        let badge: String? = (store.usage != nil)
-            ? advisor.tools.first(where: { $0.tool == tool })?.badge
-            : handoff?.toolAdvice?.first(where: { $0.tool == tool })?.badge
-        if let b = badge, !b.isEmpty, b != "就绪" {
-            return "\(brand) (\(b))"
+    private var displayedToolBadges: [(tool: String, state: String, badge: String)] {
+        if store.usage != nil {
+            return advisor.tools.compactMap { item in
+                guard !item.badge.isEmpty, !(item.state == "unobserved" && item.badge == "就绪") else { return nil }
+                return (item.tool, item.state, item.badge)
+            }
         }
-        return brand
+        return (handoff?.toolAdvice ?? []).compactMap { item in
+            guard !item.badge.isEmpty, !(item.state == "unobserved" && item.badge == "就绪") else { return nil }
+            return (item.tool, item.state, item.badge)
+        }
+    }
+    private func advisorTint(for state: String) -> Color {
+        switch state {
+        case "exhausted": return .red
+        case "overpace": return .orange
+        case "healthy": return .accentColor
+        default: return .secondary
+        }
     }
     private var canSubmit: Bool {
         !submitting
@@ -1739,24 +1796,47 @@ private struct NewTaskSheet: View {
                         }
                     )) {
                         ForEach(supportedTools, id: \.self) { t in
-                            Text(pickerLabel(for: t)).tag(t)
+                            Text(MonitorTask.brand(for: t)).tag(t)
                         }
                     }
                     .pickerStyle(.segmented)
                     .disabled(submitting)
 
-                    if !displayedAdvisorSummary.isEmpty {
-                        HStack(spacing: 7) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                            Text("调度参谋 · \(displayedAdvisorSummary)")
-                                .font(.custom("MiSans-Regular", size: 12))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                    let badges = displayedToolBadges
+                    if !badges.isEmpty || !displayedAdvisorSummary.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !badges.isEmpty {
+                                HStack(spacing: 6) {
+                                    ForEach(badges, id: \.tool) { item in
+                                        let tint = advisorTint(for: item.state)
+                                        HStack(spacing: 4) {
+                                            BrandIcon(tool: item.tool, size: 12)
+                                            Text("\(MonitorTask.brand(for: item.tool)) · \(item.badge)")
+                                                .font(.custom("MiSans-Regular", size: 11))
+                                                .fontWeight(.medium)
+                                                .foregroundStyle(tint)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(tint.opacity(0.11), in: Capsule())
+                                    }
+                                }
+                            }
+                            if !displayedAdvisorSummary.isEmpty {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                    Text("调度参谋 · \(displayedAdvisorSummary)")
+                                        .font(.custom("MiSans-Regular", size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                         }
                         .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
@@ -1926,7 +2006,7 @@ private struct NewTaskSheet: View {
 }
 
 @MainActor
-private struct WorkspaceActionsCardView: View {
+struct WorkspaceActionsCardView: View {
     @ObservedObject var model: TaskDetailModel
     @State private var confirmCheckpoint = false
     @State private var confirmStash = false
@@ -1967,45 +2047,31 @@ private struct WorkspaceActionsCardView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    Button {
-                        Task { await model.runWorkspaceAction("git_status") }
-                    } label: {
-                        Label("状态", systemImage: "arrow.triangle.branch")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        statusActionButton.fixedSize(horizontal: true, vertical: false)
+                        runTestsActionButton.fixedSize(horizontal: true, vertical: false)
+                        checkpointActionButton.fixedSize(horizontal: true, vertical: false)
+                        stashActionButton.fixedSize(horizontal: true, vertical: false)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!canStatus)
 
-                    Button {
-                        Task { await model.runWorkspaceAction("run_tests") }
-                    } label: {
-                        Label("一键跑测", systemImage: "play.fill")
+                    Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                        GridRow {
+                            statusActionButton
+                            runTestsActionButton
+                        }
+                        GridRow {
+                            checkpointActionButton
+                            stashActionButton
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(!canMutate)
-
-                    Button {
-                        confirmCheckpoint = true
-                    } label: {
-                        Label("本地检查点", systemImage: "checkmark.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!canMutate)
-
-                    Button {
-                        confirmStash = true
-                    } label: {
-                        Label("暂存回退", systemImage: "arrow.uturn.backward")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!canMutate)
                 }
 
-                if status?.available == false, let reason = status?.reason, !reason.isEmpty {
+                if status == nil {
+                    Text("正在同步工作区验证与 Git 状态…")
+                        .font(.custom("MiSans-Regular", size: 11.5))
+                        .foregroundStyle(.secondary)
+                } else if status?.available == false, let reason = status?.reason, !reason.isEmpty {
                     Text(reason)
                         .font(.custom("MiSans-Regular", size: 11.5))
                         .foregroundStyle(.secondary)
@@ -2075,6 +2141,50 @@ private struct WorkspaceActionsCardView: View {
         } message: {
             Text("将当前未提交变更安全收起至本地 git stash（随时可在电脑端 git stash pop 无损恢复）。")
         }
+    }
+
+    private var statusActionButton: some View {
+        Button {
+            Task { await model.runWorkspaceAction("git_status") }
+        } label: {
+            Label("状态", systemImage: "arrow.triangle.branch")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!canStatus)
+    }
+
+    private var runTestsActionButton: some View {
+        Button {
+            Task { await model.runWorkspaceAction("run_tests") }
+        } label: {
+            Label("一键跑测", systemImage: "play.fill")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .disabled(!canMutate)
+    }
+
+    private var checkpointActionButton: some View {
+        Button {
+            confirmCheckpoint = true
+        } label: {
+            Label("本地检查点", systemImage: "checkmark.circle")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!canMutate)
+    }
+
+    private var stashActionButton: some View {
+        Button {
+            confirmStash = true
+        } label: {
+            Label("暂存回退", systemImage: "arrow.uturn.backward")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!canMutate)
     }
 }
 

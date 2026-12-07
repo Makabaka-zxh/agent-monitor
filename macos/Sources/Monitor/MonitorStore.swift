@@ -852,4 +852,20 @@ final class MonitorStore: ObservableObject {
             return (nil, error is MonitorError ? error.localizedDescription : "读取跨工具转交上下文失败")
         }
     }
+
+    func applyPreviewSnapshotForTesting(
+        workbench: Workbench,
+        usage: UsageSummary? = nil,
+        pendingControls: [String: TaskControlsResponse] = [:],
+        syncOutput: Bool = true
+    ) {
+        connected = true
+        eventStreamConnected = true
+        lastSuccess = Date()
+        devices = workbench.devices
+        tasks = workbench.tasks
+        self.syncOutput = syncOutput
+        if let usage { self.usage = usage }
+        pendingControlsByTask = pendingControls
+    }
 }

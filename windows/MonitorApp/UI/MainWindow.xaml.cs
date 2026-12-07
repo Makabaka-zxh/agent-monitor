@@ -88,8 +88,7 @@ public partial class MainWindow : Window
     private StackPanel? _taskDetailInspectorHost;
     private ColumnDefinition? _taskDetailInspectorDivCol;
     private ColumnDefinition? _taskDetailInspectorCol;
-    private StackPanel? _replyQuickChipsHost;
-    private ScrollViewer? _replyQuickChipsScroll;
+    private WrapPanel? _replyQuickChipsHost;
     private WrapPanel? _replyAttachmentsHost;
     private StackPanel? _stagedQueueHost;
     private Button? _replyAttachImgBtn;
@@ -229,6 +228,18 @@ public partial class MainWindow : Window
 
             if (_controller.Connected)
             {
+                var savedScope = _controller.Scope;
+                var savedViewMode = _controller.ViewMode;
+                _controller.Scope = TaskScope.All;
+                _controller.SetViewMode(TaskViewMode.ByProject);
+                UpdateTasksPageInPlace(force: true);
+                await Task.Delay(320);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_01a_workbench_projects.png"), 1220, 780, applyWindowSize: true);
+                _controller.Scope = savedScope;
+                _controller.SetViewMode(savedViewMode);
+                UpdateTasksPageInPlace(force: true);
+                await Task.Delay(120);
+
                 var candidateTask = _controller.Tasks.FirstOrDefault(t => t.SupportsReply && !t.Archived && t.Project?.Contains("agent-monitor", StringComparison.OrdinalIgnoreCase) == true)
                     ?? _controller.Tasks.FirstOrDefault(t => t.SupportsReply && !t.Archived)
                     ?? _controller.Tasks.FirstOrDefault(t => !t.Archived)
@@ -247,8 +258,11 @@ public partial class MainWindow : Window
                     CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_01b_task_detail.png"), 1220, 780, applyWindowSize: true);
                 }
 
+                await _controller.RefreshUsageAsync();
                 SwitchPage(NavPage.Usage);
-                await Task.Delay(250);
+                await Task.Delay(450);
+                RenderAll(forceShell: false);
+                await Task.Delay(150);
                 CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_02_usage.png"), 1220, 780, applyWindowSize: true);
 
                 _accountScrollOffset = 9000;
@@ -264,7 +278,13 @@ public partial class MainWindow : Window
                 SwitchPage(NavPage.Tasks);
                 ToggleCompactMode();
                 await Task.Delay(200);
-                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_04_compact_mini.png"), Math.Max(360, Width), Math.Max(260, Height), applyWindowSize: true);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_04_compact_mini.png"), Width, Height, applyWindowSize: true);
+                _compactCardIndex = 1;
+                _compactSlideDirection = 0;
+                RootHost.Content = BuildCompactView();
+                await Task.Delay(100);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_04b_compact_task_card.png"), Width, Height, applyWindowSize: true);
+                _compactCardIndex = 0;
                 ToggleCompactMode();
             }
 
@@ -274,6 +294,11 @@ public partial class MainWindow : Window
             banner.Measure(new Size(364, double.PositiveInfinity));
             var bannerH = Math.Max(88, Math.Ceiling(banner.DesiredSize.Height));
             CaptureElementPng(banner, Path.Combine(outDir, "win_05_notification_banner.png"), 364, bannerH, applyWindowSize: false);
+
+            var newTaskPreview = Dialogs.BuildNewTaskSelfTestVisual();
+            newTaskPreview.Measure(new Size(486, double.PositiveInfinity));
+            var newTaskH = Math.Max(380, Math.Ceiling(newTaskPreview.DesiredSize.Height));
+            CaptureElementPng(newTaskPreview, Path.Combine(outDir, "win_06_new_task_handoff.png"), 486, newTaskH, applyWindowSize: false);
         }
         finally
         {
@@ -285,31 +310,42 @@ public partial class MainWindow : Window
 
     private void CaptureElementPng(FrameworkElement element, string filePath, double dipWidth, double dipHeight, bool applyWindowSize)
     {
+        double renderW = dipWidth;
+        double renderH = dipHeight;
         if (applyWindowSize)
         {
             WindowState = WindowState.Normal;
             Width = dipWidth;
             Height = dipHeight;
+            UpdateLayout();
+            Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            if (element.ActualWidth > 40 && element.ActualHeight > 40)
+            {
+                renderW = element.ActualWidth;
+                renderH = element.ActualHeight;
+            }
         }
-        element.Measure(new Size(dipWidth, dipHeight));
-        element.Arrange(new Rect(0, 0, dipWidth, dipHeight));
-        element.UpdateLayout();
-        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        else
+        {
+            element.Measure(new Size(dipWidth, dipHeight));
+            element.Arrange(new Rect(0, 0, dipWidth, dipHeight));
+            element.UpdateLayout();
+            Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        }
 
         const double dpi = 144.0;
         var scale = dpi / 96.0;
-        var pxW = Math.Max(1, (int)Math.Round(dipWidth * scale));
-        var pxH = Math.Max(1, (int)Math.Round(dipHeight * scale));
-
-        var dv = new DrawingVisual();
-        using (var dc = dv.RenderOpen())
-        {
-            dc.DrawRectangle(UiKit.CanvasBrush, null, new Rect(0, 0, dipWidth, dipHeight));
-            dc.DrawRectangle(new VisualBrush(element) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, dipWidth, dipHeight));
-        }
+        var pxW = Math.Max(1, (int)Math.Round(renderW * scale));
+        var pxH = Math.Max(1, (int)Math.Round(renderH * scale));
 
         var rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
-        rtb.Render(dv);
+        var bgVisual = new DrawingVisual();
+        using (var dc = bgVisual.RenderOpen())
+        {
+            dc.DrawRectangle(UiKit.CanvasBrush, null, new Rect(0, 0, renderW, renderH));
+        }
+        rtb.Render(bgVisual);
+        rtb.Render(element);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(rtb));
         using var fs = File.Create(filePath);
@@ -4653,9 +4689,26 @@ public partial class MainWindow : Window
             }).ToList();
             _taskFilterHost.Children.Add(UiKit.SegmentedControl(toolItems, equalColumns: false));
 
-            var scopeRow = new DockPanel { Margin = new Thickness(2, 9, 0, 2), LastChildFill = true };
+            var scopeRow = new Grid { Margin = new Thickness(0, 9, 0, 2) };
+            scopeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            scopeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var scopeItems = Enum.GetValues<TaskScope>().Select(sc =>
+            {
+                var target = sc;
+                return (sc.Title(), _controller.Scope == sc, (Action)(() =>
+                {
+                    _controller.Scope = target;
+                    UpdateTasksPageInPlace();
+                }));
+            }).ToList();
+            var scopeTabs = UiKit.FilterTabsRow(scopeItems, compact: narrowList);
+            scopeTabs.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(scopeTabs, 0);
+            scopeRow.Children.Add(scopeTabs);
+
             var activeViewMode = _controller.ViewMode;
-            var viewToggle = UiKit.SegmentedControl(
+            var viewToggle = UiKit.FilterTabsRow(
                 new[]
                 {
                     ("列表", activeViewMode == TaskViewMode.List, (Action)(() =>
@@ -4669,25 +4722,12 @@ public partial class MainWindow : Window
                         UpdateTasksPageInPlace(force: true);
                     }))
                 },
-                equalColumns: false,
                 compact: true);
-            DockPanel.SetDock(viewToggle, Dock.Right);
             viewToggle.HorizontalAlignment = HorizontalAlignment.Right;
             viewToggle.VerticalAlignment = VerticalAlignment.Center;
+            viewToggle.Margin = new Thickness(6, 0, 0, 0);
+            Grid.SetColumn(viewToggle, 1);
             scopeRow.Children.Add(viewToggle);
-
-            var scopeItems = Enum.GetValues<TaskScope>().Select(sc =>
-            {
-                var target = sc;
-                return (sc.Title(), _controller.Scope == sc, (Action)(() =>
-                {
-                    _controller.Scope = target;
-                    UpdateTasksPageInPlace();
-                }));
-            }).ToList();
-            var scopeTabs = UiKit.FilterTabsRow(scopeItems);
-            scopeTabs.VerticalAlignment = VerticalAlignment.Center;
-            scopeRow.Children.Add(scopeTabs);
             _taskFilterHost.Children.Add(scopeRow);
         }
 
@@ -4708,8 +4748,9 @@ public partial class MainWindow : Window
                     _controller.SearchQuery, _controller.IsFresh, visible.Count);
                 if (hidden.ShowResetAction && hidden.HiddenCount > 0)
                 {
-                    var hiddenStack = new StackPanel { Margin = new Thickness(8, 34, 8, 0), HorizontalAlignment = HorizontalAlignment.Center };
-                    var hiddenMsg = UiKit.Body(hidden.Message, 13.5, UiKit.MutedBrush);
+                    var hiddenStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                    var hiddenMsg = UiKit.Body(hidden.Message, 13.0, UiKit.TextBrush);
+                    hiddenMsg.Opacity = 0.88;
                     hiddenMsg.TextAlignment = TextAlignment.Center;
                     hiddenStack.Children.Add(hiddenMsg);
 
@@ -4725,7 +4766,9 @@ public partial class MainWindow : Window
                     showAllBtn.HorizontalAlignment = HorizontalAlignment.Center;
                     showAllBtn.Margin = new Thickness(0, 12, 0, 0);
                     hiddenStack.Children.Add(showAllBtn);
-                    _taskListHost.Children.Add(hiddenStack);
+                    var hiddenCard = UiKit.Card(hiddenStack, 18, UiKit.CardRadius);
+                    hiddenCard.Margin = new Thickness(0, 10, 0, 0);
+                    _taskListHost.Children.Add(hiddenCard);
                 }
                 else
                 {
@@ -4734,10 +4777,11 @@ public partial class MainWindow : Window
                         : _controller.Scope == TaskScope.Archived
                         ? "暂无归档任务"
                         : "这里很清爽\n切换「全部任务」可查看历史记录";
-                    var empty = UiKit.Body(emptyText, 13.5, UiKit.MutedBrush);
-                    empty.Margin = new Thickness(8, 36, 8, 0);
+                    var empty = UiKit.Body(emptyText, 13.0, UiKit.MutedBrush);
                     empty.TextAlignment = TextAlignment.Center;
-                    _taskListHost.Children.Add(empty);
+                    var emptyCard = UiKit.Card(empty, 20, UiKit.CardRadius);
+                    emptyCard.Margin = new Thickness(0, 10, 0, 0);
+                    _taskListHost.Children.Add(emptyCard);
                 }
             }
             else
@@ -4890,15 +4934,23 @@ public partial class MainWindow : Window
                         headDock.Children.Add(rightCluster);
 
                         var leftInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                        foreach (var toolKey in grp.ActiveTools.Take(3))
+                        var titleRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 8, 0) };
+                        if (grp.ActiveTools.Count > 0)
                         {
-                            var ico = UiKit.BrandImage(toolKey, 14.5);
-                            ico.Margin = new Thickness(0, 0, 5, 0);
-                            titleRow.Children.Add(ico);
+                            var iconRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                            foreach (var toolKey in grp.ActiveTools.Take(3))
+                            {
+                                var ico = UiKit.BrandImage(toolKey, 14.5);
+                                ico.Margin = new Thickness(0, 0, 5, 0);
+                                iconRow.Children.Add(ico);
+                            }
+                            DockPanel.SetDock(iconRow, Dock.Left);
+                            titleRow.Children.Add(iconRow);
                         }
                         var pTitle = UiKit.Heading(grp.ProjectName, 15.0);
+                        pTitle.TextWrapping = TextWrapping.NoWrap;
                         pTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+                        pTitle.VerticalAlignment = VerticalAlignment.Center;
                         titleRow.Children.Add(pTitle);
                         leftInfo.Children.Add(titleRow);
 
@@ -5250,25 +5302,14 @@ public partial class MainWindow : Window
         {
             var dockStack = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Stretch };
 
-            // Reserved Row 1: Single-Line Horizontal Quick-Action Suggestion Chips (#5)
-            _replyQuickChipsHost = new StackPanel { Orientation = Orientation.Horizontal };
-            _replyQuickChipsScroll = new ScrollViewer
+            // Reserved Row 1: Wrapping Quick-Action Suggestion Chips (#5) — never slices characters mid-word
+            _replyQuickChipsHost = new WrapPanel
             {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Margin = new Thickness(0, 0, 0, 8),
-                Visibility = Visibility.Collapsed,
-                Content = _replyQuickChipsHost
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 4),
+                Visibility = Visibility.Collapsed
             };
-            _replyQuickChipsScroll.PreviewMouseWheel += (s, e) =>
-            {
-                if (s is ScrollViewer sv)
-                {
-                    sv.ScrollToHorizontalOffset(sv.HorizontalOffset - e.Delta * 0.45);
-                    e.Handled = true;
-                }
-            };
-            dockStack.Children.Add(_replyQuickChipsScroll);
+            dockStack.Children.Add(_replyQuickChipsHost);
 
             // Row 1.2: Staged Relay Queue (up to 2 queued follow-up commands while busy)
             _stagedQueueHost = new StackPanel
@@ -5340,6 +5381,11 @@ public partial class MainWindow : Window
             dockStack.Children.Add(inputGrid);
 
             // Row 3: Bottom-Left Model Selection Capsule + Attach Image + Right Receipt / Live Status
+            static void CompactFooterCapsule(Button btn)
+            {
+                if (btn.Content is Border bd)
+                    bd.Padding = new Thickness(10, 5.5, 10, 5.5);
+            }
             var footer = new DockPanel { Margin = new Thickness(0, 8, 0, 0), LastChildFill = true };
             var leftControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _replyModelCapsuleBtn = UiKit.SecondaryButton(
@@ -5350,6 +5396,7 @@ public partial class MainWindow : Window
                     Dialogs.ShowModelSettings(this, currentTask, detail);
                 },
                 glyph: "settings");
+            CompactFooterCapsule(_replyModelCapsuleBtn);
             _replyModelCapsuleBtn.VerticalAlignment = VerticalAlignment.Center;
             leftControls.Children.Add(_replyModelCapsuleBtn);
 
@@ -5357,8 +5404,9 @@ public partial class MainWindow : Window
                 "图片",
                 () => PickReplyImages(detail),
                 glyph: "image");
+            CompactFooterCapsule(_replyAttachImgBtn);
             _replyAttachImgBtn.ToolTip = "选择截图或图片直传电脑会话（也支持在输入框按 Ctrl + V 直接粘贴截图）";
-            _replyAttachImgBtn.Margin = new Thickness(7, 0, 0, 0);
+            _replyAttachImgBtn.Margin = new Thickness(6, 0, 0, 0);
             _replyAttachImgBtn.VerticalAlignment = VerticalAlignment.Center;
             leftControls.Children.Add(_replyAttachImgBtn);
 
@@ -5369,8 +5417,9 @@ public partial class MainWindow : Window
                     var currentTask = _controller.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task;
                     await OpenHandoffFlowAsync(currentTask);
                 });
+            CompactFooterCapsule(handoffBtn);
             handoffBtn.ToolTip = "提取当前进展与代码差异，结合额度参谋跨工具接力启动新会话";
-            handoffBtn.Margin = new Thickness(7, 0, 0, 0);
+            handoffBtn.Margin = new Thickness(6, 0, 0, 0);
             handoffBtn.VerticalAlignment = VerticalAlignment.Center;
             leftControls.Children.Add(handoffBtn);
 
@@ -5441,7 +5490,7 @@ public partial class MainWindow : Window
                 Background = UiKit.GlassHeaderBrush,
                 BorderBrush = UiKit.GlassSubtleRimBrush,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(30, 13, 30, 15),
+                Padding = new Thickness(22, 12, 22, 14),
                 SnapsToDevicePixels = true,
                 Child = dockStack
             };
@@ -5655,7 +5704,7 @@ public partial class MainWindow : Window
         _replyQuickChipsHost.Children.Clear();
         if (chips.Count == 0)
         {
-            if (_replyQuickChipsScroll is not null) _replyQuickChipsScroll.Visibility = Visibility.Collapsed;
+            _replyQuickChipsHost.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -5679,7 +5728,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(UiKit.ControlRadius),
                 Padding = new Thickness(9, 4, 10, 4),
-                Margin = new Thickness(0, 0, 7, 0),
+                Margin = new Thickness(0, 0, 7, 4),
                 SnapsToDevicePixels = true,
                 Child = row
             };
@@ -5688,7 +5737,7 @@ public partial class MainWindow : Window
             chipBtn.MouseLeave += (_, _) => { pillBorder.Background = UiKit.GlassTrackBrush; pillBorder.BorderBrush = UiKit.GlassSubtleRimBrush; };
             _replyQuickChipsHost.Children.Add(chipBtn);
         }
-        if (_replyQuickChipsScroll is not null) _replyQuickChipsScroll.Visibility = Visibility.Visible;
+        _replyQuickChipsHost.Visibility = Visibility.Visible;
     }
 
     private string ComputeTaskDetailSignature(MonitorTask task, TaskDetailController detail, bool showInspector)
@@ -7399,9 +7448,9 @@ public partial class MainWindow : Window
         var topBar = new DockPanel { Margin = new Thickness(2, 0, 2, 18) };
         var titleLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         titleLeft.Children.Add(UiKit.Heading("用量", 23));
-        var subCaption = UiKit.Body("官方额度与本地 Token 统计", 12.5, UiKit.MutedBrush);
-        subCaption.VerticalAlignment = VerticalAlignment.Bottom;
-        subCaption.Margin = new Thickness(12, 0, 0, 3);
+        var subCaption = UiKit.SectionCaptionPill("官方额度与本地 Token 统计");
+        subCaption.VerticalAlignment = VerticalAlignment.Center;
+        subCaption.Margin = new Thickness(12, 1, 0, 0);
         titleLeft.Children.Add(subCaption);
         topBar.Children.Add(titleLeft);
 
@@ -7441,12 +7490,12 @@ public partial class MainWindow : Window
         if (officialTools.Count > 0)
         {
             var qSecHeader = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
-            qSecHeader.Children.Add(UiKit.Heading("官方额度", 16.5));
-            var qSecHint = UiKit.Body("按各工具登录账号独立展示真实剩余比例", 11.8, UiKit.MutedBrush);
+            var qSecHint = UiKit.SectionCaptionPill("按各工具登录账号独立展示真实剩余比例");
             DockPanel.SetDock(qSecHint, Dock.Right);
             qSecHint.HorizontalAlignment = HorizontalAlignment.Right;
             qSecHint.VerticalAlignment = VerticalAlignment.Center;
             qSecHeader.Children.Add(qSecHint);
+            qSecHeader.Children.Add(UiKit.Heading("官方额度", 16.5));
             stack.Children.Add(qSecHeader);
 
             var qCards = new List<(FrameworkElement Card, int Weight)>();
@@ -7468,14 +7517,13 @@ public partial class MainWindow : Window
         if (_controller.Usage?.ProjectAttribution?.Projects is { Count: > 0 } projItems)
         {
             var pSecHeader = new DockPanel { Margin = new Thickness(2, 0, 2, 10) };
-            pSecHeader.Children.Add(UiKit.Heading("项目消耗归因", 16.5));
-            var pSecHint = UiKit.Body(
-                $"最近 {_controller.Usage.ProjectAttribution.WindowDays} 天已归因 {UsageFormatting.CompactTokens(_controller.Usage.ProjectAttribution.AttributedWeekTokens)} Token",
-                11.8, UiKit.MutedBrush);
+            var pSecHint = UiKit.SectionCaptionPill(
+                $"最近 {_controller.Usage.ProjectAttribution.WindowDays} 天已归因 {UsageFormatting.CompactTokens(_controller.Usage.ProjectAttribution.AttributedWeekTokens)} Token");
             DockPanel.SetDock(pSecHint, Dock.Right);
             pSecHint.HorizontalAlignment = HorizontalAlignment.Right;
             pSecHint.VerticalAlignment = VerticalAlignment.Center;
             pSecHeader.Children.Add(pSecHint);
+            pSecHeader.Children.Add(UiKit.Heading("项目消耗归因", 16.5));
             stack.Children.Add(pSecHeader);
 
             var pCard = BuildProjectAttributionCard(projItems);
@@ -7485,12 +7533,12 @@ public partial class MainWindow : Window
 
         // Section 2: Local Tokens (Matching 3-Lane Mon-Sun 90-Day Cards)
         var lSecHeader = new DockPanel { Margin = new Thickness(2, 2, 2, 10) };
-        lSecHeader.Children.Add(UiKit.Heading("本地 Token", 16.5));
-        var lSecHint = UiKit.Body("北京时间周一至周日 · 最近 90 天去重统计", 11.8, UiKit.MutedBrush);
+        var lSecHint = UiKit.SectionCaptionPill("北京时间周一至周日 · 最近 90 天去重统计");
         DockPanel.SetDock(lSecHint, Dock.Right);
         lSecHint.HorizontalAlignment = HorizontalAlignment.Right;
         lSecHint.VerticalAlignment = VerticalAlignment.Center;
         lSecHeader.Children.Add(lSecHint);
+        lSecHeader.Children.Add(UiKit.Heading("本地 Token", 16.5));
         stack.Children.Add(lSecHeader);
 
         var lCards = new List<(FrameworkElement Card, int Weight)>();
@@ -8659,19 +8707,23 @@ public partial class MainWindow : Window
         var canStatus = !busy && (wa?.StatusAvailable == true || wa?.Available == true);
 
         var stack = new StackPanel();
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var head = new DockPanel { LastChildFill = true };
         var refBtn = UiKit.IconButton("refresh", "刷新工作区验证状态", async () => await detail.RefreshWorkspaceActionsAsync(), enabled: !busy);
         DockPanel.SetDock(refBtn, Dock.Right);
         refBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        refBtn.VerticalAlignment = VerticalAlignment.Center;
         head.Children.Add(refBtn);
 
-        var titleStack = new StackPanel();
-        titleStack.Children.Add(UiKit.Heading("工作区验证与 Git 检查点", 15.5));
-        titleStack.Children.Add(UiKit.Body("白名单安全跑测与仅本地 Git 检查点（自动跳过敏感凭证文件，绝不自动 push）", 12, UiKit.MutedBrush));
-        head.Children.Add(titleStack);
+        var headTitle = UiKit.Heading("工作区验证与 Git 检查点", 15.5);
+        headTitle.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(headTitle);
         stack.Children.Add(head);
 
-        var btnRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        var subDesc = UiKit.Body("白名单安全跑测与仅本地 Git 检查点（自动跳过敏感凭证文件，绝不自动 push）", 12, UiKit.MutedBrush);
+        subDesc.Margin = new Thickness(0, 3, 0, 10);
+        stack.Children.Add(subDesc);
+
+        var btnRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         var statusBtn = UiKit.SecondaryButton("状态", async () => await detail.RunWorkspaceActionAsync("git_status"), canStatus);
         statusBtn.Margin = new Thickness(0, 0, 8, 6);
         btnRow.Children.Add(statusBtn);
@@ -8715,7 +8767,13 @@ public partial class MainWindow : Window
             fb.Margin = new Thickness(0, 0, 0, 6);
             stack.Children.Add(fb);
         }
-        else if (wa is not null && wa.Available != true && !string.IsNullOrEmpty(wa.Reason))
+        else if (wa is null)
+        {
+            var syncHint = UiKit.Body("正在同步工作区验证与 Git 状态…", 11.8, UiKit.MutedBrush);
+            syncHint.Margin = new Thickness(0, 0, 0, 4);
+            stack.Children.Add(syncHint);
+        }
+        else if (wa.Available != true && !string.IsNullOrEmpty(wa.Reason))
         {
             var reasonTxt = UiKit.Body(wa.Reason!, 12.0, UiKit.MutedBrush);
             reasonTxt.Margin = new Thickness(0, 0, 0, 6);
@@ -8781,6 +8839,7 @@ public partial class MainWindow : Window
     private Border BuildProjectAttributionCard(IReadOnlyList<ProjectUsageItemDto> projects)
     {
         var stack = new StackPanel();
+        var maxWeekTokens = Math.Max(1L, projects.Max(p => p.WeekTokens));
         for (var i = 0; i < projects.Count; i++)
         {
             var item = projects[i];
@@ -8790,27 +8849,41 @@ public partial class MainWindow : Window
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var leftTitle = new DockPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                LastChildFill = true
+            };
             if (item.ByTool is { Count: > 0 } byTools)
             {
+                var iconRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 foreach (var bt in byTools.Take(3))
                 {
                     var ico = UiKit.BrandImage(bt.Tool, 14);
                     ico.Margin = new Thickness(0, 0, 5, 0);
-                    leftTitle.Children.Add(ico);
+                    iconRow.Children.Add(ico);
                 }
+                DockPanel.SetDock(iconRow, Dock.Left);
+                leftTitle.Children.Add(iconRow);
             }
-            var pName = UiKit.Heading(item.Project, 13.8);
-            pName.TextTrimming = TextTrimming.CharacterEllipsis;
-            leftTitle.Children.Add(pName);
-            leftTitle.Children.Add(new TextBlock
+            var sessCountTxt = new TextBlock
             {
                 Text = $" · {item.TaskCount} 会话",
                 FontFamily = UiKit.AppFont,
                 FontSize = 11.5,
                 Foreground = UiKit.MutedBrush,
+                TextWrapping = TextWrapping.NoWrap,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            DockPanel.SetDock(sessCountTxt, Dock.Right);
+            leftTitle.Children.Add(sessCountTxt);
+
+            var pName = UiKit.Heading(item.Project, 13.8);
+            pName.TextWrapping = TextWrapping.NoWrap;
+            pName.TextTrimming = TextTrimming.CharacterEllipsis;
+            pName.VerticalAlignment = VerticalAlignment.Center;
+            leftTitle.Children.Add(pName);
             Grid.SetColumn(leftTitle, 0);
             topGrid.Children.Add(leftTitle);
 
@@ -8828,9 +8901,10 @@ public partial class MainWindow : Window
             topGrid.Children.Add(rightStats);
             rowWrap.Children.Add(topGrid);
 
+            var relFillPct = Math.Clamp((double)item.WeekTokens / maxWeekTokens * 100.0, 4.0, 100.0);
             var barOuter = new Grid { Height = 6.5 };
-            barOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(item.SharePercent, 2.0, 100.0), GridUnitType.Star) });
-            barOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 100.0 - Math.Clamp(item.SharePercent, 2.0, 100.0)), GridUnitType.Star) });
+            barOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(relFillPct, GridUnitType.Star) });
+            barOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 100.0 - relFillPct), GridUnitType.Star) });
 
             var segBar = new Grid();
             var toolsList = item.ByTool is { Count: > 0 } bts ? bts : [];

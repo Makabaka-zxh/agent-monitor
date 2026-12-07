@@ -25,7 +25,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 import java.util.function.Consumer;
 
 /**
@@ -48,7 +47,6 @@ public final class NativeGlassNavigation extends FrameLayout {
     private final LinearLayout choices;
     private final View[] slots = new View[3];
     private final NativeUi.Icon[] items = new NativeUi.Icon[3];
-    private final TextView[] labels = new TextView[3];
     private final Paint materialPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bar = new RectF();
@@ -88,10 +86,10 @@ public final class NativeGlassNavigation extends FrameLayout {
         super(ui.activity);
         this.ui = ui; this.backdrop = backdrop; this.backgroundHost = backgroundHost;
         setWillNotDraw(false); setClipChildren(false); setClipToPadding(false);
-        setMinimumWidth(ui.dp(168)); setMinimumHeight(ui.dp(72));
+        setMinimumWidth(ui.dp(168)); setMinimumHeight(ui.dp(ui.isMaterial ? 62 : 64));
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         choices = ui.row(); choices.setGravity(Gravity.CENTER);
-        choices.setPadding(ui.dp(ui.isMaterial ? 10 : 12), ui.dp(ui.isMaterial ? 4 : 8), ui.dp(ui.isMaterial ? 10 : 12), ui.dp(ui.isMaterial ? 4 : 8));
+        choices.setPadding(ui.dp(ui.isMaterial ? 10 : 12), ui.dp(6), ui.dp(ui.isMaterial ? 10 : 12), ui.dp(6));
         addView(choices, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         for (int index = 0; index < KEYS.length; index++) {
             final int position = index;
@@ -115,28 +113,18 @@ public final class NativeGlassNavigation extends FrameLayout {
                 slot.setFocusable(true); slot.setClickable(true);
                 slot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
                 slot.setContentDescription(LABELS[index]); slot.setTooltipText(LABELS[index]);
-                slot.setBackground(ui.ripple(Color.TRANSPARENT, 26));
+                slot.setBackground(ui.ripple(Color.TRANSPARENT, 24));
                 slot.setAccessibilityDelegate(delegate);
                 slot.setOnClickListener(click);
                 ui.pressFeedback(slot, .95f);
 
-                NativeUi.Icon item = (NativeUi.Icon) ui.icon(KEYS[index], 21);
-                item.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(56), ui.dp(28)));
+                NativeUi.Icon item = (NativeUi.Icon) ui.icon(KEYS[index], 23);
+                item.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(56), ui.dp(34)));
                 slot.addView(item);
-
-                TextView label = ui.text(LABELS[index], 11.5f, false);
-                ui.applyControlSpacing(label);
-                label.setSingleLine(true);
-                label.setGravity(Gravity.CENTER);
-                label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-                labelLp.topMargin = ui.dp(2);
-                slot.addView(label, labelLp);
 
                 choices.addView(slot, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
                 slots[index] = slot;
                 items[index] = item;
-                labels[index] = label;
             } else {
                 NativeUi.Icon item = (NativeUi.Icon) ui.icon(KEYS[index], 24);
                 item.setMinimumWidth(ui.dp(48)); item.setMinimumHeight(ui.dp(48));
@@ -197,10 +185,6 @@ public final class NativeGlassNavigation extends FrameLayout {
                 items[i].setInk(ui.isMaterial
                         ? (active ? (highContrast ? ui.text : ui.onSoft) : (highContrast ? ui.text : ui.muted))
                         : (active || highContrast ? ui.text : ui.muted));
-            }
-            if (labels[i] != null) {
-                labels[i].setTextColor(active || highContrast ? ui.text : ui.muted);
-                labels[i].setTypeface(active ? ui.strong : ui.medium);
             }
         }
     }
@@ -320,11 +304,9 @@ public final class NativeGlassNavigation extends FrameLayout {
             float cx = startX + slotW * (visualIndex + 0.5f);
             float frac = Math.abs(visualIndex - Math.round(visualIndex));
             float pillHalfW = ui.dp(28) + ui.dp(6) * (float) Math.sin(frac * Math.PI);
-            float iconTop = (slots[0] != null && items[0] != null && items[0].getHeight() > 0)
-                    ? (choices.getTop() + slots[0].getTop() + items[0].getTop())
-                    : (bar.top + ui.dp(8));
-            float iconH = (items[0] != null && items[0].getHeight() > 0) ? items[0].getHeight() : ui.dp(28);
-            tray.set(cx - pillHalfW, iconTop, cx + pillHalfW, iconTop + iconH);
+            float pillH = (items[0] != null && items[0].getHeight() > 0) ? items[0].getHeight() : ui.dp(34);
+            float pillTop = bar.centerY() - pillH / 2f;
+            tray.set(cx - pillHalfW, pillTop, cx + pillHalfW, pillTop + pillH);
             materialPaint.setColor(NativeUi.blendColor(ui.soft, ui.accent, ui.dark ? 0.22f : 0.14f));
             canvas.drawRoundRect(tray, tray.height() / 2f, tray.height() / 2f, materialPaint);
             if (highContrast) {

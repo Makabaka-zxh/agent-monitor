@@ -979,4 +979,24 @@ final class TaskDetailModel: ObservableObject {
             store.handle(error, token: token)
         }
     }
+
+    func applyPreviewSnapshotForTesting(
+        result: TaskResult? = nil,
+        replyAvailable: Bool = false,
+        canStageReply: Bool = true,
+        stagedQueue: [StagedReplyItem] = [],
+        replyMessage: String = "会话正在执行，输入指令可排入接力队列",
+        workspaceActions: WorkspaceActionStatus? = nil,
+        controls: TaskControlsResponse? = nil
+    ) {
+        self.result = result
+        self.initialResult = result != nil
+        self.resultMarker = store.task(taskId)?.finalResultId ?? result?.resultId ?? ""
+        self.replyAvailable = replyAvailable
+        self.canStageReply = canStageReply
+        self.stagedQueue = stagedQueue
+        self.replyMessage = replyMessage
+        self.workspaceActions = workspaceActions
+        self.controls = controls
+    }
 }

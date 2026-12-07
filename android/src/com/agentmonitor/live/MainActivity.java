@@ -929,7 +929,7 @@ public final class MainActivity extends Activity {
     private int navigationClearance() {
         if (loadedToken.isEmpty() || imeVisible) return 0;
         int bottomSafe = navInsetBottom;
-        return hidesBottomNavigation() ? bottomSafe : (bottomSafe + ui.dp(92));
+        return hidesBottomNavigation() ? bottomSafe : (bottomSafe + ui.dp(82));
     }
     private void updateNavigationInsets() {
         if (bottomBar == null) return;
@@ -937,7 +937,7 @@ public final class MainActivity extends Activity {
         bottomBar.setVisibility(show ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bottomBar.getLayoutParams();
         int available = stage.getWidth() > 0 ? stage.getWidth() : getResources().getDisplayMetrics().widthPixels;
-        int width = Math.min(ui.dp(320), Math.max(ui.dp(168), available - ui.dp(48)));
+        int width = Math.min(ui.dp(272), Math.max(ui.dp(168), available - ui.dp(64)));
         int bottomMargin = (imeVisible ? 0 : navInsetBottom) + ui.dp(8);
         if (params.width != width || params.bottomMargin != bottomMargin) {
             params.width = width;

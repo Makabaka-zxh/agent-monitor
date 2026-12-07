@@ -1093,17 +1093,26 @@ public static class Dialogs
         var toolHost = new ContentControl { Margin = new Thickness(0, 6, 0, 8) };
         root.Children.Add(toolHost);
 
+        var advisorPillsHost = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 5),
+            Visibility = Visibility.Collapsed
+        };
         var advisorBannerText = UiKit.Body("", 12.0, UiKit.AccentBrush);
+        var advisorBannerStack = new StackPanel();
+        advisorBannerStack.Children.Add(advisorPillsHost);
+        advisorBannerStack.Children.Add(advisorBannerText);
         var advisorBannerBox = new Border
         {
             Background = UiKit.GlassTrackBrush,
             BorderBrush = UiKit.GlassSubtleRimBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(UiKit.PodRadius),
-            Padding = new Thickness(10, 6.5, 10, 6.5),
+            Padding = new Thickness(10, 7.5, 10, 7.5),
             Margin = new Thickness(0, 0, 0, 12),
             Visibility = Visibility.Collapsed,
-            Child = advisorBannerText
+            Child = advisorBannerStack
         };
         root.Children.Add(advisorBannerBox);
 
@@ -1248,15 +1257,11 @@ public static class Dialogs
                     ? advice.RecommendedTool
                     : tools[0];
 
-            var badgeByTool = advice?.Tools.ToDictionary(x => x.Tool, x => x.Badge, StringComparer.Ordinal)
-                              ?? new Dictionary<string, string>(StringComparer.Ordinal);
             var seg = UiKit.SegmentedControl(
                 tools.Select(t =>
                 {
                     var key = t;
                     var label = MonitorTask.BrandFor(key);
-                    if (badgeByTool.TryGetValue(key, out var b) && !string.IsNullOrWhiteSpace(b) && b != "就绪")
-                        label += $" · {b}";
                     return (label, selectedTool == key, (Action)(() =>
                     {
                         if (submitting) return;
@@ -1269,21 +1274,10 @@ public static class Dialogs
                 equalColumns: false);
             toolHost.Content = seg;
 
-            var summaryLine = !string.IsNullOrWhiteSpace(handoff?.AdvisorSummary) && SelectedComputer().Id == handoff!.DeviceId
-                ? handoff.AdvisorSummary
-                : (advice?.AdvisorSummary ?? "");
-            if (!string.IsNullOrWhiteSpace(summaryLine))
-            {
-                advisorBannerText.Text = "调度参谋 · " + summaryLine;
-                var hasWarn = advice?.Tools.Any(x => x.State is "exhausted" or "overpace") == true;
-                advisorBannerText.Foreground = hasWarn ? UiKit.WarningBrush : UiKit.AccentBrush;
-                advisorBannerBox.BorderBrush = hasWarn ? UiKit.WarningBrush : UiKit.GlassSubtleRimBrush;
-                advisorBannerBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                advisorBannerBox.Visibility = Visibility.Collapsed;
-            }
+            PopulateAdvisorBanner(advisorPillsHost, advisorBannerText, advisorBannerBox, advice,
+                !string.IsNullOrWhiteSpace(handoff?.AdvisorSummary) && SelectedComputer().Id == handoff!.DeviceId
+                    ? handoff.AdvisorSummary
+                    : (advice?.AdvisorSummary ?? ""));
         }
 
         void RebuildComputerContext()
@@ -1433,6 +1427,139 @@ public static class Dialogs
 
         RebuildComputerContext();
         PresentModal(win, root);
+    }
+
+    private static void PopulateAdvisorBanner(
+        WrapPanel pillsHost,
+        TextBlock bannerText,
+        Border bannerBox,
+        ToolAdvisorRecommendation? advice,
+        string summaryLine)
+    {
+        pillsHost.Children.Clear();
+        if (advice?.Tools is { Count: > 0 } toolItems)
+        {
+            foreach (var item in toolItems)
+            {
+                if (string.IsNullOrWhiteSpace(item.Badge) || (item.State == "unobserved" && item.Badge == "就绪"))
+                    continue;
+                var fg = item.State switch
+                {
+                    "exhausted" => UiKit.DangerBrush,
+                    "overpace" => UiKit.WarningBrush,
+                    "healthy" => UiKit.AccentBrush,
+                    _ => UiKit.MutedBrush
+                };
+                var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var ico = UiKit.BrandImage(item.Tool, 12.5);
+                ico.Margin = new Thickness(0, 0, 4.5, 0);
+                pillRow.Children.Add(ico);
+                pillRow.Children.Add(new TextBlock
+                {
+                    Text = $"{MonitorTask.BrandFor(item.Tool)} · {item.Badge}",
+                    FontFamily = UiKit.AppFont,
+                    FontSize = 11.2,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = fg,
+                    TextWrapping = TextWrapping.NoWrap,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                pillsHost.Children.Add(new Border
+                {
+                    Background = UiKit.SoftBrush,
+                    BorderBrush = item.State is "exhausted" or "overpace" ? fg : UiKit.GlassSubtleRimBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(8, 2.5, 8.5, 2.5),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    SnapsToDevicePixels = true,
+                    Child = pillRow
+                });
+            }
+        }
+
+        var hasPills = pillsHost.Children.Count > 0;
+        pillsHost.Visibility = hasPills ? Visibility.Visible : Visibility.Collapsed;
+        pillsHost.Margin = new Thickness(0, 0, 0, !string.IsNullOrWhiteSpace(summaryLine) ? 4 : 0);
+
+        if (!string.IsNullOrWhiteSpace(summaryLine))
+        {
+            bannerText.Text = "调度参谋 · " + summaryLine;
+            var hasWarn = advice?.Tools.Any(x => x.State is "exhausted" or "overpace") == true;
+            bannerText.Foreground = hasWarn ? UiKit.WarningBrush : UiKit.AccentBrush;
+            bannerText.Visibility = Visibility.Visible;
+            bannerBox.BorderBrush = hasWarn ? UiKit.WarningBrush : UiKit.GlassSubtleRimBrush;
+            bannerBox.Visibility = Visibility.Visible;
+        }
+        else if (hasPills)
+        {
+            bannerText.Visibility = Visibility.Collapsed;
+            bannerBox.BorderBrush = UiKit.GlassSubtleRimBrush;
+            bannerBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            bannerBox.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    internal static FrameworkElement BuildNewTaskSelfTestVisual()
+    {
+        var root = new StackPanel { Margin = new Thickness(26, 24, 26, 24) };
+        root.Children.Add(UiKit.Heading("跨工具接力转交", 20.5));
+        var desc = UiKit.Body("从 Antigravity 提取脱敏进展与变更上下文，无缝切换至额度更充裕的工具继续推进。", 12.8, UiKit.MutedBrush);
+        desc.Margin = new Thickness(0, 7, 0, 14);
+        root.Children.Add(desc);
+
+        root.Children.Add(UiKit.Body("编程工具与额度调度参谋", 12.8, UiKit.MutedBrush));
+        var tools = new[] { "codex", "claude", "antigravity" };
+        var seg = UiKit.SegmentedControl(
+            tools.Select(t => (MonitorTask.BrandFor(t), t == "codex", (Action)(() => { }))).ToList(),
+            equalColumns: false);
+        seg.Margin = new Thickness(0, 6, 0, 8);
+        root.Children.Add(seg);
+
+        var pills = new WrapPanel { Orientation = Orientation.Horizontal };
+        var txt = UiKit.Body("", 12.0, UiKit.AccentBrush);
+        var stack = new StackPanel();
+        stack.Children.Add(pills);
+        stack.Children.Add(txt);
+        var box = new Border
+        {
+            Background = UiKit.GlassTrackBrush,
+            BorderBrush = UiKit.GlassSubtleRimBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(UiKit.PodRadius),
+            Padding = new Thickness(10, 7.5, 10, 7.5),
+            Margin = new Thickness(0, 0, 0, 12),
+            Child = stack
+        };
+        var sampleAdvice = new ToolAdvisorRecommendation(
+            "codex",
+            "Antigravity 额度已耗尽，推荐优先调度 Codex（5 小时额度余 84%）",
+            new List<ToolAdvisorItem>
+            {
+                new("codex", "healthy", 84, "5 小时额度", "余 84%"),
+                new("claude", "overpace", 25, "5 小时额度", "超速 · 余 25%"),
+                new("antigravity", "exhausted", 0, "周额度", "额度耗尽")
+            });
+        PopulateAdvisorBanner(pills, txt, box, sampleAdvice, sampleAdvice.AdvisorSummary);
+        root.Children.Add(box);
+
+        var prompt = UiKit.StyledTextBox("【跨工具接力】接手刚才的跨端界面实测与布局修复，继续执行自动化测试并验证全部通过。", "", multiline: true);
+        prompt.MinHeight = 84;
+        prompt.Margin = new Thickness(0, 0, 0, 14);
+        root.Children.Add(prompt);
+
+        var actions = new DockPanel();
+        actions.Children.Add(UiKit.SecondaryButton("取消", () => { }, textBrush: UiKit.MutedBrush));
+        var okBtn = UiKit.PrimaryButton("接力启动新会话", () => { });
+        DockPanel.SetDock(okBtn, Dock.Right);
+        okBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        actions.Children.Add(okBtn);
+        root.Children.Add(actions);
+
+        return UiKit.ElevatedGlass(root, padding: 0, radius: UiKit.CardRadius);
     }
 
     public static void OpenBundledMiSansLicense()

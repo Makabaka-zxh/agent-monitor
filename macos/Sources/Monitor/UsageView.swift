@@ -625,8 +625,10 @@ private struct UsageProjectAttributionSection: View {
                     .monospacedDigit()
             }
 
+            let shownProjects = Array(projects.prefix(8))
+            let maxWeekTokens = max(Int64(1), shownProjects.map(\.weekTokens).max() ?? 1)
             VStack(alignment: .leading, spacing: 16) {
-                ForEach(Array(projects.prefix(8).enumerated()), id: \.element.id) { idx, item in
+                ForEach(Array(shownProjects.enumerated()), id: \.element.id) { idx, item in
                     if idx > 0 { Divider() }
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -634,6 +636,7 @@ private struct UsageProjectAttributionSection: View {
                                 .font(.custom("MiSans-Regular", size: 14.5))
                                 .fontWeight(.semibold)
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                             Spacer(minLength: 8)
                             Text("\(UsageFormat.compact(item.weekTokens)) Token")
                                 .font(.custom("MiSans-Regular", size: 13.5))
@@ -648,9 +651,11 @@ private struct UsageProjectAttributionSection: View {
 
                         GeometryReader { geo in
                             let totalW = max(0, geo.size.width)
-                            let barW = totalW * CGFloat(min(1.0, max(0.03, item.sharePercent / 100.0)))
+                            let relRatio = Double(item.weekTokens) / Double(maxWeekTokens)
+                            let barW = totalW * CGFloat(min(1.0, max(0.04, relRatio)))
                             let tools = (item.byTool ?? []).filter { $0.weekTokens > 0 }
                             let toolSum = max(1, tools.reduce(Int64(0)) { $0 + $1.weekTokens })
+                            let availBarW = max(4, barW - CGFloat(max(0, tools.count - 1)))
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.primary.opacity(0.07)).frame(height: 7)
                                 if tools.isEmpty {
@@ -661,7 +666,7 @@ private struct UsageProjectAttributionSection: View {
                                         ForEach(tools) { t in
                                             Rectangle()
                                                 .fill(toolTint(t.tool))
-                                                .frame(width: max(3, barW * CGFloat(Double(t.weekTokens) / Double(toolSum))), height: 7)
+                                                .frame(width: max(3, availBarW * CGFloat(Double(t.weekTokens) / Double(toolSum))), height: 7)
                                         }
                                     }
                                     .clipShape(Capsule())
