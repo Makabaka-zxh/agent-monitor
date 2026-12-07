@@ -34,7 +34,7 @@ final class UsageNotifications: ObservableObject {
     var onOpenUsage: ((String) -> Void)?
 
     private let defaults: UserDefaults
-    private let center: UNUserNotificationCenter
+    private let center: UNUserNotificationCenter?
     private let delegate = UsageNotificationDelegate()
     private var account: String?
     private var receipts = UsageAlertReceipts()
@@ -46,18 +46,34 @@ final class UsageNotifications: ObservableObject {
     private var pendingOpen: [AnyHashable: Any]?
     private static let receiptsKey = "usageAlerts.receipts.v1"
 
+    private static var notificationCenterIfBundledApp: UNUserNotificationCenter? {
+        guard Bundle.main.bundleURL.pathExtension.lowercased() == "app",
+              let bid = Bundle.main.bundleIdentifier,
+              !bid.isEmpty else {
+            return nil
+        }
+        return .current()
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        center = .current()
+        center = Self.notificationCenterIfBundledApp
         enabled = defaults.bool(forKey: "usageAlerts.enabled")
         let low = defaults.object(forKey: "usageAlerts.low") as? Int ?? 10
         let reset = defaults.object(forKey: "usageAlerts.reset") as? Int ?? 15
         lowThreshold = [0, 5, 10, 20].contains(low) ? low : 10
         resetMinutes = [0, 5, 15, 30].contains(reset) ? reset : 15
+        if center == nil {
+            permission = "系统通知不可用"
+        }
     }
     func start() {
         guard !registered else { return }
         registered = true
+        guard let center else {
+            permission = "系统通知不可用"
+            return
+        }
         delegate.opened = { [weak self] info in self?.open(info) }
         center.delegate = delegate
         Task { await refreshPermission() }
@@ -82,6 +98,10 @@ final class UsageNotifications: ObservableObject {
         } else if let pendingOpen { open(pendingOpen) }
     }
     func refreshPermission() async {
+        guard let center else {
+            permission = "系统通知不可用"
+            return
+        }
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {
         case .authorized, .provisional: permission = "已允许"
@@ -91,6 +111,10 @@ final class UsageNotifications: ObservableObject {
         }
     }
     private func authorize() async -> Bool {
+        guard let center else {
+            permission = "系统通知不可用"
+            return false
+        }
         let settings = await center.notificationSettings()
         if settings.authorizationStatus == .notDetermined {
             do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
@@ -127,7 +151,7 @@ final class UsageNotifications: ObservableObject {
         resetMinutes = value; defaults.set(value, forKey: "usageAlerts.reset")
     }
     func process(_ summary: UsageSummary, account expected: String) async {
-        guard enabled, account == expected, !checking, !busy, !suspended else { return }
+        guard let center, enabled, account == expected, !checking, !busy, !suspended else { return }
         checking = true
         let generation = epoch
         defer { checking = false }
@@ -155,7 +179,7 @@ final class UsageNotifications: ObservableObject {
         }
     }
     func sendTest() async {
-        guard let expected = account, !busy, !checking, !suspended else { return }
+        guard let center, let expected = account, !busy, !checking, !suspended else { return }
         busy = true; message = ""
         let generation = epoch
         defer { busy = false }
@@ -174,6 +198,7 @@ final class UsageNotifications: ObservableObject {
         } catch { message = "测试提醒未能发送，请稍后重试" }
     }
     private func deliver(_ payload: UsageNotificationPayload, identifier: String) async throws {
+        guard let center else { throw CancellationError() }
         let content = UNMutableNotificationContent()
         content.title = payload.title; content.body = payload.body
         content.userInfo = payload.userInfo; content.sound = .default
@@ -186,6 +211,7 @@ final class UsageNotifications: ObservableObject {
         defaults.set(data, forKey: Self.receiptsKey)
     }
     private func removeNotifications(account: String) {
+        guard let center else { return }
         let prefix = "monitor.usage.\(account)."
         let previous = cleanupTask
         cleanupTask = Task { [center] in

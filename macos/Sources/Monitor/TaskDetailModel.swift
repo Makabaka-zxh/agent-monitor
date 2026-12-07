@@ -80,7 +80,7 @@ final class TaskDetailModel: ObservableObject {
         ledgerKey = "reply:" + scopedHash
         controlsKey = "controls:" + scopedHash
         decisionsKey = "decisions:" + scopedHash
-        if supportsReply {
+        if supportsReply && !token.isEmpty {
             do {
                 pending = try Keychain.read(PendingReply.self, key: ledgerKey)
                 if let pending, pending.unresolved { draft = pending.text }
@@ -268,7 +268,7 @@ final class TaskDetailModel: ObservableObject {
                 }
             } else { result = nil; initialResult = false; resultError = "最终结果同步未开启" }
             guard !Task.isCancelled && current else { return }
-            if supportsReply {
+            if supportsReply && !token.isEmpty {
                 await refreshReply()
                 guard !Task.isCancelled && current else { return }
                 await refreshControls()
