@@ -213,6 +213,7 @@ public partial class MainWindow : Window
 
     private async Task RunUiSelfTestAsync(string outDir)
     {
+        var originalUi = _controller.ReadUiSettings();
         try
         {
             Directory.CreateDirectory(outDir);
@@ -256,6 +257,25 @@ public partial class MainWindow : Window
                     await Task.Delay(180);
                     RenderAll(forceShell: false);
                     CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_01b_task_detail.png"), 1220, 780, applyWindowSize: true);
+
+                    // Narrow responsive desktop layout (collapsed icon-only sidebar rail + narrow split detail)
+                    CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_07_narrow_collapsed_rail.png"), 740, 620, applyWindowSize: true);
+                    CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_01b_task_detail.png"), 1220, 780, applyWindowSize: true);
+
+                    // Live end-to-end WorkspaceActions git_status round-trip against real local collector
+                    if (_taskDetail is not null && (_taskDetail.WorkspaceActions?.StatusAvailable == true || _taskDetail.WorkspaceActions?.Available == true))
+                    {
+                        await _taskDetail.RunWorkspaceActionAsync("git_status");
+                        for (var gw = 0; gw < 18; gw++)
+                        {
+                            await Task.Delay(250);
+                            if (_taskDetail.WorkspaceActions?.Latest?.State is "succeeded" or "failed" or "blocked")
+                                break;
+                        }
+                        RenderAll(forceShell: false);
+                        await Task.Delay(120);
+                        CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_01c_task_detail_live_git.png"), 1220, 780, applyWindowSize: true);
+                    }
                 }
 
                 await _controller.RefreshUsageAsync();
@@ -285,6 +305,35 @@ public partial class MainWindow : Window
                 await Task.Delay(100);
                 CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_04b_compact_task_card.png"), Width, Height, applyWindowSize: true);
                 _compactCardIndex = 0;
+
+                // Large Compact WideBento 2-column preset (648 x 436)
+                var bentoUi = _controller.ReadUiSettings();
+                bentoUi.CompactSizePreset = "large";
+                _controller.SaveUiSettings(bentoUi);
+                ApplyCompactSettingsLive();
+                await Task.Delay(180);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_08_compact_wide_bento.png"), Width, Height, applyWindowSize: true);
+                ToggleCompactMode();
+
+                // Dark Mode end-to-end visual verification (Workbench + Usage + Compact Nano)
+                var darkUi = _controller.ReadUiSettings();
+                darkUi.ThemeMode = "dark";
+                darkUi.CompactSizePreset = "nano";
+                _controller.SaveUiSettings(darkUi);
+                SyncTheme(applyDwm: true);
+                SwitchPage(NavPage.Tasks);
+                RenderAll(forceShell: true);
+                await Task.Delay(220);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_09_dark_workbench.png"), 1220, 780, applyWindowSize: true);
+
+                SwitchPage(NavPage.Usage);
+                await Task.Delay(220);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_10_dark_usage.png"), 1220, 780, applyWindowSize: true);
+
+                SwitchPage(NavPage.Tasks);
+                ToggleCompactMode();
+                await Task.Delay(180);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_11_dark_compact_nano.png"), Width, Height, applyWindowSize: true);
                 ToggleCompactMode();
             }
 
@@ -302,6 +351,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            try { _controller.SaveUiSettings(originalUi); } catch { }
             _allowExit = true;
             Close();
             Application.Current?.Shutdown(0);
@@ -5134,42 +5184,57 @@ public partial class MainWindow : Window
         if (items.Count == 0 || computer is null) return null;
 
         var stack = new StackPanel();
-        var headerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var leftHead = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        leftHead.Children.Add(new MonitorIcon("globe", UiKit.AccentBrush, 17) { Margin = new Thickness(0, 0, 7, 0) });
-        leftHead.Children.Add(UiKit.Heading("本地开发预览", 16.5));
-        headerRow.Children.Add(leftHead);
-
+        var headerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
         var scopeHint = task is not null && items[0].MatchedProject
             ? "当前项目监听端口"
             : "电脑活跃开发端口";
         var hintLbl = UiKit.Body(scopeHint, 12, UiKit.MutedBrush);
         DockPanel.SetDock(hintLbl, Dock.Right);
+        hintLbl.Margin = new Thickness(8, 0, 0, 0);
         hintLbl.HorizontalAlignment = HorizontalAlignment.Right;
         hintLbl.VerticalAlignment = VerticalAlignment.Center;
         headerRow.Children.Add(hintLbl);
+
+        var leftHead = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        leftHead.Children.Add(new MonitorIcon("globe", UiKit.AccentBrush, 17) { Margin = new Thickness(0, 0, 7, 0) });
+        leftHead.Children.Add(UiKit.Heading("本地开发预览", 16.5));
+        headerRow.Children.Add(leftHead);
         stack.Children.Add(headerRow);
 
         foreach (var item in items)
         {
             var captured = item;
-            var podRow = new DockPanel { LastChildFill = true };
-            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-
-            if (!string.IsNullOrEmpty(captured.ShareUrl) && captured.LocalMachine)
+            var podCol = new StackPanel();
+            var portHeadline = string.IsNullOrWhiteSpace(captured.Process)
+                ? $"端口 :{captured.Port}"
+                : $"端口 :{captured.Port} ({captured.Process})";
+            podCol.Children.Add(new TextBlock
             {
-                var copyBtn = UiKit.SecondaryButton("复制真机链接", () =>
+                Text = portHeadline,
+                FontFamily = UiKit.AppFont,
+                FontSize = 13.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = UiKit.TextBrush
+            });
+            podCol.Children.Add(new TextBlock
+            {
+                Text = captured.Subtitle,
+                FontFamily = UiKit.AppFont,
+                FontSize = 12,
+                Foreground = captured.OpenUrl is null ? UiKit.WarningBrush : UiKit.MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+
+            var actionBtns = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, -4) };
+            if (!string.IsNullOrEmpty(captured.OpenUrl))
+            {
+                var openBtn = UiKit.PrimaryButton(captured.ButtonLabel, () =>
                 {
-                    try
-                    {
-                        Clipboard.SetText(captured.ShareUrl!);
-                        _controller.Notice = $"已复制真机预览地址：{captured.ShareUrl}";
-                        RenderAll(false);
-                    }
-                    catch { }
-                }, glyph: "copy");
-                copyBtn.Margin = new Thickness(0, 0, 8, 0);
-                rightBtns.Children.Add(copyBtn);
+                    MonitorController.OpenDevPreviewUrl(captured.OpenUrl, allowLoopback: computer.Local);
+                });
+                openBtn.Margin = new Thickness(0, 0, 8, 4);
+                actionBtns.Children.Add(openBtn);
             }
 
             if (!string.IsNullOrEmpty(captured.LoopbackFixPrompt))
@@ -5192,45 +5257,28 @@ public partial class MainWindow : Window
                         catch { }
                     }
                 });
-                if (!string.IsNullOrEmpty(captured.OpenUrl))
-                    fixBtn.Margin = new Thickness(0, 0, 8, 0);
-                rightBtns.Children.Add(fixBtn);
+                fixBtn.Margin = new Thickness(0, 0, 8, 4);
+                actionBtns.Children.Add(fixBtn);
             }
 
-            if (!string.IsNullOrEmpty(captured.OpenUrl))
+            if (!string.IsNullOrEmpty(captured.ShareUrl) && captured.LocalMachine)
             {
-                var openBtn = UiKit.PrimaryButton(captured.ButtonLabel, () =>
+                var copyBtn = UiKit.SecondaryButton("复制真机链接", () =>
                 {
-                    MonitorController.OpenDevPreviewUrl(captured.OpenUrl, allowLoopback: computer.Local);
-                });
-                rightBtns.Children.Add(openBtn);
+                    try
+                    {
+                        Clipboard.SetText(captured.ShareUrl!);
+                        _controller.Notice = $"已复制真机预览地址：{captured.ShareUrl}";
+                        RenderAll(false);
+                    }
+                    catch { }
+                }, glyph: "copy");
+                copyBtn.Margin = new Thickness(0, 0, 8, 4);
+                actionBtns.Children.Add(copyBtn);
             }
 
-            if (rightBtns.Children.Count > 0)
-            {
-                DockPanel.SetDock(rightBtns, Dock.Right);
-                podRow.Children.Add(rightBtns);
-            }
-
-            var leftInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            leftInfo.Children.Add(new TextBlock
-            {
-                Text = $"端口 :{captured.Port}",
-                FontFamily = UiKit.AppFont,
-                FontSize = 13.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = UiKit.TextBrush
-            });
-            leftInfo.Children.Add(new TextBlock
-            {
-                Text = captured.Subtitle,
-                FontFamily = UiKit.AppFont,
-                FontSize = 12,
-                Foreground = captured.OpenUrl is null ? UiKit.WarningBrush : UiKit.MutedBrush,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 2, 0, 0)
-            });
-            podRow.Children.Add(leftInfo);
+            if (actionBtns.Children.Count > 0)
+                podCol.Children.Add(actionBtns);
 
             stack.Children.Add(new Border
             {
@@ -5241,7 +5289,7 @@ public partial class MainWindow : Window
                 Padding = new Thickness(13, 9.5, 13, 9.5),
                 Margin = new Thickness(0, 6, 0, 0),
                 SnapsToDevicePixels = true,
-                Child = podRow
+                Child = podCol
             });
         }
 
@@ -5386,8 +5434,7 @@ public partial class MainWindow : Window
                 if (btn.Content is Border bd)
                     bd.Padding = new Thickness(10, 5.5, 10, 5.5);
             }
-            var footer = new DockPanel { Margin = new Thickness(0, 8, 0, 0), LastChildFill = true };
-            var leftControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var footerControls = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, -4) };
             _replyModelCapsuleBtn = UiKit.SecondaryButton(
                 detail.ModelSettingsSummary + " ▾",
                 () =>
@@ -5397,8 +5444,9 @@ public partial class MainWindow : Window
                 },
                 glyph: "settings");
             CompactFooterCapsule(_replyModelCapsuleBtn);
+            _replyModelCapsuleBtn.Margin = new Thickness(0, 0, 6, 4);
             _replyModelCapsuleBtn.VerticalAlignment = VerticalAlignment.Center;
-            leftControls.Children.Add(_replyModelCapsuleBtn);
+            footerControls.Children.Add(_replyModelCapsuleBtn);
 
             _replyAttachImgBtn = UiKit.SecondaryButton(
                 "图片",
@@ -5406,9 +5454,9 @@ public partial class MainWindow : Window
                 glyph: "image");
             CompactFooterCapsule(_replyAttachImgBtn);
             _replyAttachImgBtn.ToolTip = "选择截图或图片直传电脑会话（也支持在输入框按 Ctrl + V 直接粘贴截图）";
-            _replyAttachImgBtn.Margin = new Thickness(6, 0, 0, 0);
+            _replyAttachImgBtn.Margin = new Thickness(0, 0, 6, 4);
             _replyAttachImgBtn.VerticalAlignment = VerticalAlignment.Center;
-            leftControls.Children.Add(_replyAttachImgBtn);
+            footerControls.Children.Add(_replyAttachImgBtn);
 
             var handoffBtn = UiKit.SecondaryButton(
                 "⇄ 转交",
@@ -5419,21 +5467,9 @@ public partial class MainWindow : Window
                 });
             CompactFooterCapsule(handoffBtn);
             handoffBtn.ToolTip = "提取当前进展与代码差异，结合额度参谋跨工具接力启动新会话";
-            handoffBtn.Margin = new Thickness(6, 0, 0, 0);
+            handoffBtn.Margin = new Thickness(0, 0, 8, 4);
             handoffBtn.VerticalAlignment = VerticalAlignment.Center;
-            leftControls.Children.Add(handoffBtn);
-
-            DockPanel.SetDock(leftControls, Dock.Left);
-            footer.Children.Add(leftControls);
-
-            var rightStatusGrid = new Grid
-            {
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0)
-            };
-            rightStatusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rightStatusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rightStatusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footerControls.Children.Add(handoffBtn);
 
             _replyReceiptText = new TextBlock
             {
@@ -5449,41 +5485,36 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(UiKit.ControlRadius),
                 Padding = new Thickness(9, 3.5, 9, 3.5),
-                Margin = new Thickness(0, 0, 8, 0),
+                Margin = new Thickness(0, 0, 8, 4),
                 VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed,
                 Child = _replyReceiptText
             };
-            Grid.SetColumn(_replyReceiptBadge, 0);
-            rightStatusGrid.Children.Add(_replyReceiptBadge);
+            footerControls.Children.Add(_replyReceiptBadge);
 
             _replyAppliedText = UiKit.Body("", 11.8, UiKit.AccentBrush);
             _replyAppliedText.FontWeight = FontWeights.SemiBold;
             _replyAppliedText.TextWrapping = TextWrapping.NoWrap;
             _replyAppliedText.TextTrimming = TextTrimming.CharacterEllipsis;
             _replyAppliedText.VerticalAlignment = VerticalAlignment.Center;
-            _replyAppliedText.Margin = new Thickness(0, 0, 8, 0);
+            _replyAppliedText.Margin = new Thickness(0, 0, 4, 4);
             _replyAppliedText.Visibility = Visibility.Collapsed;
-            Grid.SetColumn(_replyAppliedText, 1);
-            rightStatusGrid.Children.Add(_replyAppliedText);
+            footerControls.Children.Add(_replyAppliedText);
+
+            dockStack.Children.Add(footerControls);
 
             _replyStatusText = new TextBlock
             {
                 Text = detail.ReplyMessage,
                 FontFamily = UiKit.AppFont,
-                FontSize = 12,
+                FontSize = 11.8,
                 Foreground = UiKit.MutedBrush,
                 TextWrapping = TextWrapping.NoWrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                TextAlignment = TextAlignment.Right,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(2, 5, 2, 0),
+                Visibility = string.IsNullOrWhiteSpace(detail.ReplyMessage) ? Visibility.Collapsed : Visibility.Visible
             };
-            Grid.SetColumn(_replyStatusText, 2);
-            rightStatusGrid.Children.Add(_replyStatusText);
-
-            footer.Children.Add(rightStatusGrid);
-            dockStack.Children.Add(footer);
+            dockStack.Children.Add(_replyStatusText);
 
             var composerDock = new Border
             {
@@ -5642,11 +5673,13 @@ public partial class MainWindow : Window
         if (_replyStatusText is not null)
         {
             var fallback = detail.ReplyAvailable && string.IsNullOrEmpty(detail.ReplyReceiptTrail) && string.IsNullOrEmpty(detail.ReplyMessage)
-                ? "电脑在线可直达"
+                ? ""
                 : detail.CanStageReply && !detail.ReplyAvailable && string.IsNullOrEmpty(detail.ReplyReceiptTrail)
                 ? "运行中可排入接力队列"
                 : detail.ReplyMessage;
             _replyStatusText.Text = fallback;
+            _replyStatusText.ToolTip = string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+            _replyStatusText.Visibility = string.IsNullOrWhiteSpace(fallback) ? Visibility.Collapsed : Visibility.Visible;
         }
         if (_replyReceiptBadge is not null && _replyReceiptText is not null)
         {
@@ -5852,8 +5885,23 @@ public partial class MainWindow : Window
         if (_taskDetailHeaderHost is not null)
         {
             _taskDetailHeaderHost.Children.Clear();
-            var topIdentityRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            var leftMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var topIdentityRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = true };
+            if (!showInspector)
+            {
+                var archiveBtn = UiKit.SecondaryButton(
+                    liveTask.Archived ? "取消归档" : "归档",
+                    async () => await _controller.ArchiveTaskAsync(liveTask),
+                    !_controller.Mutating,
+                    glyph: liveTask.Archived ? "restore" : "archive");
+                DockPanel.SetDock(archiveBtn, Dock.Right);
+                archiveBtn.Margin = new Thickness(10, 0, 0, 0);
+                archiveBtn.HorizontalAlignment = HorizontalAlignment.Right;
+                topIdentityRow.Children.Add(archiveBtn);
+            }
+
+            var leftMeta = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            leftMeta.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            leftMeta.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var idBadge = UiKit.TaskIdentityBadge(liveTask.Tool, liveTask.DeviceName ?? "电脑", 16);
             var idBtn = UiKit.BareButton(idBadge, () =>
             {
@@ -5865,35 +5913,28 @@ public partial class MainWindow : Window
                 }
             });
             idBtn.ToolTip = "查看所属电脑详情";
+            Grid.SetColumn(idBtn, 0);
             leftMeta.Children.Add(idBtn);
 
             if (!string.IsNullOrWhiteSpace(liveTask.Project))
             {
                 var shortProj = Path.GetFileName(liveTask.Project!.TrimEnd('/', '\\'));
                 if (string.IsNullOrWhiteSpace(shortProj)) shortProj = liveTask.Project.Trim();
-                leftMeta.Children.Add(new TextBlock
+                var projText = new TextBlock
                 {
                     Text = " · " + shortProj,
                     ToolTip = liveTask.Project,
                     FontFamily = UiKit.AppFont,
                     FontSize = 12,
                     Foreground = UiKit.MutedBrush,
+                    TextWrapping = TextWrapping.NoWrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
+                Grid.SetColumn(projText, 1);
+                leftMeta.Children.Add(projText);
             }
             topIdentityRow.Children.Add(leftMeta);
-
-            if (!showInspector)
-            {
-                var archiveBtn = UiKit.SecondaryButton(
-                    liveTask.Archived ? "取消归档" : "归档",
-                    async () => await _controller.ArchiveTaskAsync(liveTask),
-                    !_controller.Mutating,
-                    glyph: liveTask.Archived ? "restore" : "archive");
-                DockPanel.SetDock(archiveBtn, Dock.Right);
-                archiveBtn.HorizontalAlignment = HorizontalAlignment.Right;
-                topIdentityRow.Children.Add(archiveBtn);
-            }
             _taskDetailHeaderHost.Children.Add(topIdentityRow);
 
             var titleBlock = UiKit.Heading(liveTask.Title, 21);
@@ -5945,13 +5986,14 @@ public partial class MainWindow : Window
         else if (liveTask.SupportsReply && (!string.IsNullOrEmpty(liveTask.EffectivePendingKind) || liveTask.EffectiveStatus == "waiting"))
         {
             var waitStack = new StackPanel();
-            var waitHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var headTitle = liveTask.EffectivePendingKind == "question" ? "等待回答" : "待你处理";
-            waitHead.Children.Add(UiKit.Heading(headTitle, 16));
+            var waitHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
             var refreshWaitBtn = UiKit.IconButton("refresh", "刷新提问和批准状态", async () => await _taskDetail.RefreshControlsAsync(), enabled: !_taskDetail.DecisionSending);
             DockPanel.SetDock(refreshWaitBtn, Dock.Right);
+            refreshWaitBtn.Margin = new Thickness(8, 0, 0, 0);
             refreshWaitBtn.HorizontalAlignment = HorizontalAlignment.Right;
             waitHead.Children.Add(refreshWaitBtn);
+            var headTitle = liveTask.EffectivePendingKind == "question" ? "等待回答" : "待你处理";
+            waitHead.Children.Add(UiKit.Heading(headTitle, 16));
             waitStack.Children.Add(waitHead);
 
             var waitMsg = _taskDetail.Controls is null
@@ -8451,12 +8493,13 @@ public partial class MainWindow : Window
 
         // 2b. Compact Mini-Window Size & Content Customization Card
         var miniStack = new StackPanel();
-        var miniHeadRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        miniHeadRow.Children.Add(UiKit.Heading("精简小窗尺寸与显示内容", 17));
+        var miniHeadRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = true };
         var previewMiniBtn = UiKit.SecondaryButton(bento ? "小窗预览" : "立即切换小窗预览", ToggleCompactMode, glyph: "mini");
         DockPanel.SetDock(previewMiniBtn, Dock.Right);
+        previewMiniBtn.Margin = new Thickness(10, 0, 0, 0);
         previewMiniBtn.HorizontalAlignment = HorizontalAlignment.Right;
         miniHeadRow.Children.Add(previewMiniBtn);
+        miniHeadRow.Children.Add(UiKit.Heading("精简小窗尺寸与显示内容", 17));
         miniStack.Children.Add(miniHeadRow);
 
         miniStack.Children.Add(UiKit.Body("小窗尺寸预设（支持手动拖拽窗口边缘，布局随宽高自动重排）", 12.5, UiKit.MutedBrush));
@@ -8541,16 +8584,17 @@ public partial class MainWindow : Window
         // 2c. Sync Diagnostics Card (First-screen duration + 3 timestamps)
         var diagSample = _controller.SyncDiagnostics;
         var diagStack = new StackPanel();
-        var diagHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        diagHead.Children.Add(UiKit.Heading("同步诊断", 17));
+        var diagHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = true };
         var probeSyncBtn = UiKit.SecondaryButton(
             _controller.Refreshing ? "测速中…" : "立即测速同步",
             async () => await _controller.RefreshWorkbenchAsync(),
             !_controller.Refreshing,
             glyph: "refresh");
         DockPanel.SetDock(probeSyncBtn, Dock.Right);
+        probeSyncBtn.Margin = new Thickness(10, 0, 0, 0);
         probeSyncBtn.HorizontalAlignment = HorizontalAlignment.Right;
         diagHead.Children.Add(probeSyncBtn);
+        diagHead.Children.Add(UiKit.Heading("同步诊断", 17));
         diagStack.Children.Add(diagHead);
 
         void AddDiagRow(string keyLabel, string valLabel, bool highlight = false)
@@ -8588,13 +8632,14 @@ public partial class MainWindow : Window
         if (nativeDevs.Count > 0 || webSessions.Count > 0)
         {
             var devStack = new StackPanel();
-            var devHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            devHead.Children.Add(UiKit.Heading("登录设备管理", 17));
+            var devHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = true };
             var refAcc = UiKit.IconButton("refresh", "刷新设备列表", async () => await _controller.RefreshAccountAsync());
             refAcc.Width = 28; refAcc.Height = 28;
             DockPanel.SetDock(refAcc, Dock.Right);
+            refAcc.Margin = new Thickness(8, 0, 0, 0);
             refAcc.HorizontalAlignment = HorizontalAlignment.Right;
             devHead.Children.Add(refAcc);
+            devHead.Children.Add(UiKit.Heading("登录设备管理", 17));
             devStack.Children.Add(devHead);
 
             foreach (var nd in nativeDevs)

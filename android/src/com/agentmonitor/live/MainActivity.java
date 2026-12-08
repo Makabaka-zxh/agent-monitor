@@ -1161,7 +1161,7 @@ public final class MainActivity extends Activity {
     private static String shortToolFilterName(String key) {
         if ("claude".equals(key)) return "Claude";
         if ("codex".equals(key)) return "Codex";
-        if ("antigravity".equals(key)) return "Antigravity";
+        if ("antigravity".equals(key)) return "AGY";
         return "全部";
     }
     private void addTaskSearchAffordance(LinearLayout filters) {
@@ -1216,16 +1216,22 @@ public final class MainActivity extends Activity {
         return button;
     }
     private void updateTaskFilterLabels() {
+        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
+        boolean byProject = isProjectView();
         if (taskScopeFilter != null) {
-            String scopeLabel = TASK_SCOPE_LABELS[filterIndex(TASK_SCOPES, scope)];
-            bindTaskFilterLabel(taskScopeFilter, scopeLabel);
-            boolean narrowed = !"active".equals(scope);
-            taskScopeFilter.setTextColor(narrowed ? ui.text : ui.muted);
-            taskScopeFilter.setTypeface(narrowed ? ui.medium : ui.regular);
-            taskScopeFilter.setBackground(ui.ripple(narrowed ? ui.soft : Color.TRANSPARENT, 17));
+            int scopeIdx = filterIndex(TASK_SCOPES, scope);
+            String fullScopeLabel = TASK_SCOPE_LABELS[scopeIdx];
+            String compactScope = "all".equals(scope) && !wideToolbar ? "全部" : fullScopeLabel;
+            String pillLabel = (!wideToolbar && byProject) ? (compactScope + "·项目") : compactScope;
+            taskScopeFilter.setText(pillLabel + "\u00a0▾");
+            taskScopeFilter.setContentDescription(byProject ? (fullScopeLabel + "，按项目聚合视图") : fullScopeLabel);
+            boolean highlighted = !"active".equals(scope) || (!wideToolbar && byProject);
+            taskScopeFilter.setTextColor(highlighted ? ui.text : ui.muted);
+            taskScopeFilter.setTypeface(highlighted ? ui.medium : ui.regular);
+            taskScopeFilter.setBackground(ui.ripple(highlighted ? ui.soft : Color.TRANSPARENT, 17));
         }
         if (taskViewModePill != null) {
-            boolean byProject = isProjectView();
+            taskViewModePill.setVisibility(wideToolbar ? View.VISIBLE : View.GONE);
             taskViewModePill.setText("按项目");
             taskViewModePill.setSelected(byProject);
             taskViewModePill.setContentDescription(byProject ? "当前按项目聚合视图，点按切换为平铺会话列表" : "切换为按项目聚合视图");

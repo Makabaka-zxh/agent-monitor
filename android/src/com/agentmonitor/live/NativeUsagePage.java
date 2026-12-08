@@ -189,8 +189,8 @@ public final class NativeUsagePage {
         Long totalWeek = number(attr, "total_week_tokens");
         Long totalToday = number(attr, "total_today_tokens");
         TextView subHeader = ui.text(
-                "近 7 天总计 " + NativeUsageFormat.compact(totalWeek) + " Token"
-                        + (totalToday != null && totalToday > 0 ? " · 今日 " + NativeUsageFormat.compact(totalToday) : ""),
+                "近 7 天总计 " + nbspCompact(totalWeek) + "\u00a0Token"
+                        + (totalToday != null && totalToday > 0 ? " · 今日 " + nbspCompact(totalToday) : ""),
                 12.5f);
         ui.applyTabular(subHeader);
         subHeader.setTextColor(ui.muted);
@@ -236,9 +236,9 @@ public final class NativeUsagePage {
 
             card.addView(ui.space(6));
             StringBuilder meta = new StringBuilder();
-            meta.append("近 7 天 ").append(NativeUsageFormat.compact(Long.valueOf(weekTok)));
-            if (todayTok > 0) meta.append(" · 今日 ").append(NativeUsageFormat.compact(Long.valueOf(todayTok)));
-            if (taskCount > 0) meta.append(" · ").append(taskCount).append(" 个对话");
+            meta.append("近 7 天 ").append(nbspCompact(Long.valueOf(weekTok)));
+            if (todayTok > 0) meta.append(" · 今日 ").append(nbspCompact(Long.valueOf(todayTok)));
+            if (taskCount > 0) meta.append(" · ").append(taskCount).append("\u00a0个对话");
             if (byTool != null && byTool.length() > 0) {
                 meta.append("  (");
                 int shownTools = 0;
@@ -250,7 +250,7 @@ public final class NativeUsagePage {
                     if (tWeek <= 0) continue;
                     if (shownTools > 0) meta.append(" / ");
                     String shortLabel = "codex".equals(tName) ? "Codex" : "antigravity".equals(tName) ? "AGY" : "Claude";
-                    meta.append(shortLabel).append(' ').append(NativeUsageFormat.compact(Long.valueOf(tWeek)));
+                    meta.append(shortLabel).append('\u00a0').append(nbspCompact(Long.valueOf(tWeek)));
                     shownTools++;
                 }
                 meta.append(')');
@@ -261,6 +261,10 @@ public final class NativeUsagePage {
             card.addView(metaView, wrap());
         }
         projectSection.addView(card, cardLp);
+    }
+
+    private static String nbspCompact(Long value) {
+        return NativeUsageFormat.compact(value).replace(' ', '\u00a0');
     }
 
     private final class ProjectToolBar extends View {
