@@ -782,6 +782,8 @@ public final class MainActivity extends Activity {
         updateCollapsingTitle(0);
     }
     private View buildThumbIconAction(String iconName, String contentDesc, Runnable action) {
+        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
+        int box = ui.dp(wideToolbar ? 38 : 34);
         View btn = ui.iconButton(iconName, contentDesc, () -> {
             ui.tickHaptic(stage);
             if (action != null) action.run();
@@ -789,10 +791,10 @@ public final class MainActivity extends Activity {
         if (btn instanceof NativeUi.Icon) {
             ((NativeUi.Icon) btn).setInk(ui.text);
         }
-        btn.setMinimumWidth(ui.dp(38));
-        btn.setMinimumHeight(ui.dp(38));
-        btn.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
-        btn.setBackground(ui.ripple(Color.TRANSPARENT, 19));
+        btn.setMinimumWidth(box);
+        btn.setMinimumHeight(box);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(box, box));
+        btn.setBackground(ui.ripple(Color.TRANSPARENT, wideToolbar ? 19 : 17));
         return btn;
     }
     private void updateExpandedRootSpacing(boolean pinned) {
@@ -1055,6 +1057,7 @@ public final class MainActivity extends Activity {
         pendingParams.setMarginEnd(ui.dp(6));
         strip.addView(taskPendingEntry, pendingParams);
 
+        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
         taskSourcePills = new TextView[TASK_SOURCES.length];
         for (int i = 0; i < TASK_SOURCES.length; i++) {
             final String key = TASK_SOURCES[i];
@@ -1070,7 +1073,7 @@ public final class MainActivity extends Activity {
                 persistFilter();
             });
             LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-            pillLp.setMarginEnd(ui.dp(1));
+            pillLp.setMarginEnd(wideToolbar ? ui.dp(1) : 0);
             strip.addView(pill, pillLp);
             taskSourcePills[i] = pill;
         }
@@ -1078,8 +1081,8 @@ public final class MainActivity extends Activity {
         View sep = new View(this);
         sep.setBackgroundColor(ui.line);
         LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(1)), ui.dp(14));
-        sepLp.setMarginStart(ui.dp(4));
-        sepLp.setMarginEnd(ui.dp(6));
+        sepLp.setMarginStart(ui.dp(wideToolbar ? 4 : 3));
+        sepLp.setMarginEnd(ui.dp(wideToolbar ? 6 : 4));
         strip.addView(sep, sepLp);
 
         taskScopeFilter = taskFilterButton(false);
@@ -1108,11 +1111,12 @@ public final class MainActivity extends Activity {
         heroSearchButton = buildThumbIconAction("search", "展开搜索", () -> setTaskSearchExpanded(!taskSearchExpanded, true));
         thumbActions.addView(heroSearchButton);
         View newTaskBtn = buildThumbIconAction("plus", "新建远程任务", () -> showNewTaskSheet(""));
-        LinearLayout.LayoutParams plusLp = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38));
-        plusLp.setMarginStart(ui.dp(2));
+        int actionBox = ui.dp(wideToolbar ? 38 : 34);
+        LinearLayout.LayoutParams plusLp = new LinearLayout.LayoutParams(actionBox, actionBox);
+        plusLp.setMarginStart(wideToolbar ? ui.dp(2) : 0);
         thumbActions.addView(newTaskBtn, plusLp);
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-2, -2);
-        actionsLp.setMarginStart(ui.dp(6));
+        actionsLp.setMarginStart(ui.dp(wideToolbar ? 6 : 4));
         toolbarRow.addView(thumbActions, actionsLp);
         expandedRootActions = thumbActions;
 
@@ -1144,13 +1148,15 @@ public final class MainActivity extends Activity {
         column.requestFocus();
     }
     private TextView buildFilterPill(Runnable onTap) {
-        TextView pill = ui.text("", 13f, false);
+        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
+        TextView pill = ui.text("", wideToolbar ? 13f : 12.5f, false);
         ui.applyControlSpacing(pill);
         ui.applyTabular(pill);
         pill.setSingleLine(true);
         pill.setMinHeight(ui.dp(34));
         pill.setGravity(Gravity.CENTER);
-        pill.setPaddingRelative(ui.dp(8f), ui.dp(6), ui.dp(8f), ui.dp(6));
+        int hPad = ui.dp(wideToolbar ? 8f : 6.5f);
+        pill.setPaddingRelative(hPad, ui.dp(6), hPad, ui.dp(6));
         pill.setFocusable(true);
         pill.setClickable(true);
         pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
@@ -1198,7 +1204,8 @@ public final class MainActivity extends Activity {
         updateSearchToggle();
     }
     private TextView taskFilterButton(boolean source) {
-        TextView button = ui.text("", 12.5f, false);
+        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
+        TextView button = ui.text("", wideToolbar ? 12.5f : 12f, false);
         button.setTypeface(ui.medium);
         ui.applyControlSpacing(button);
         button.setSingleLine(true);
@@ -1206,7 +1213,8 @@ public final class MainActivity extends Activity {
         button.setTextColor(ui.muted);
         button.setMinHeight(ui.dp(34));
         button.setGravity(Gravity.CENTER);
-        button.setPaddingRelative(ui.dp(11), ui.dp(7), ui.dp(11), ui.dp(7));
+        int hPad = ui.dp(wideToolbar ? 11f : 8.5f);
+        button.setPaddingRelative(hPad, ui.dp(6.5f), hPad, ui.dp(6.5f));
         button.setBackground(ui.ripple(ui.soft, 17));
         button.setFocusable(true);
         button.setClickable(true);
@@ -1221,8 +1229,14 @@ public final class MainActivity extends Activity {
         if (taskScopeFilter != null) {
             int scopeIdx = filterIndex(TASK_SCOPES, scope);
             String fullScopeLabel = TASK_SCOPE_LABELS[scopeIdx];
-            String compactScope = "all".equals(scope) && !wideToolbar ? "全部" : fullScopeLabel;
-            String pillLabel = (!wideToolbar && byProject) ? (compactScope + "·项目") : compactScope;
+            String pillLabel;
+            if (wideToolbar) {
+                pillLabel = fullScopeLabel;
+            } else if (byProject) {
+                pillLabel = "all".equals(scope) ? "全项目" : ("archived".equals(scope) ? "归档项目" : "项目");
+            } else {
+                pillLabel = "all".equals(scope) ? "全部" : fullScopeLabel;
+            }
             taskScopeFilter.setText(pillLabel + "\u00a0▾");
             taskScopeFilter.setContentDescription(byProject ? (fullScopeLabel + "，按项目聚合视图") : fullScopeLabel);
             boolean highlighted = !"active".equals(scope) || (!wideToolbar && byProject);
