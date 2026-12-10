@@ -170,12 +170,15 @@ final class MacUIRenderTests: XCTestCase {
                 "project": "agent-monitor-cross-platform-suite",
                 "week_tokens": 490000000,
                 "today_tokens": 38800000,
+                "week_usd": 84.6,
+                "today_usd": 7.2,
+                "cache_hit_percent": 89.4,
                 "share_percent": 10.3,
                 "task_count": 4,
                 "by_tool": [
-                  {"tool": "codex", "week_tokens": 260000000, "today_tokens": 21000000},
-                  {"tool": "antigravity", "week_tokens": 140000000, "today_tokens": 11000000},
-                  {"tool": "claude", "week_tokens": 90000000, "today_tokens": 6800000}
+                  {"tool": "codex", "week_tokens": 260000000, "today_tokens": 21000000, "week_usd": 38.2, "cache_hit_percent": 91.5},
+                  {"tool": "antigravity", "week_tokens": 140000000, "today_tokens": 11000000, "week_usd": 22.0, "cache_hit_percent": 86.0},
+                  {"tool": "claude", "week_tokens": 90000000, "today_tokens": 6800000, "week_usd": 24.4, "cache_hit_percent": 88.2}
                 ]
               },
               {
@@ -199,6 +202,34 @@ final class MacUIRenderTests: XCTestCase {
                   {"tool": "codex", "week_tokens": 180000000, "today_tokens": 6400000}
                 ]
               }
+            ]
+          },
+          "token_analytics": {
+            "window_days": 7,
+            "today": {
+              "total_tokens": 69750000,
+              "total_input_tokens": 65400000,
+              "cached_input_tokens": 58100000,
+              "output_tokens": 4350000,
+              "cache_hit_percent": 88.8,
+              "estimated_usd": 21.85,
+              "uncached_usd": 94.3,
+              "cache_saved_usd": 72.45
+            },
+            "week": {
+              "total_tokens": 980000000,
+              "total_input_tokens": 925000000,
+              "cached_input_tokens": 822000000,
+              "output_tokens": 55000000,
+              "cache_hit_percent": 88.9,
+              "estimated_usd": 286.4,
+              "uncached_usd": 1240.8,
+              "cache_saved_usd": 954.4
+            },
+            "by_tool": [
+              {"tool": "codex", "week": {"total_tokens": 540000000, "cache_hit_percent": 91.2, "estimated_usd": 142.0, "cache_saved_usd": 538.2}},
+              {"tool": "claude", "week": {"total_tokens": 300000000, "cache_hit_percent": 86.4, "estimated_usd": 102.4, "cache_saved_usd": 298.0}},
+              {"tool": "antigravity", "week": {"total_tokens": 140000000, "cache_hit_percent": 85.1, "estimated_usd": 42.0, "cache_saved_usd": 118.2}}
             ]
           }
         }
@@ -320,6 +351,25 @@ final class MacUIRenderTests: XCTestCase {
           "recent_used_effort": "high"
         }
         """
+        let streamJSON = """
+        {
+          "task_id": "\(task.id)",
+          "available": true,
+          "supported": true,
+          "stream_id": "stream-1",
+          "depth": "light",
+          "model": "gpt-5.2-codex",
+          "live_activity": "正在校验跨端桌面布局与按钮自适应折行…",
+          "items": [
+            {"id": "s-1", "seq": 1, "kind": "user", "text": "升级桌面端清爽三栏工作台、实时对话流与双栏等值 API 折算用量页", "image_count": 0},
+            {"id": "s-2", "seq": 2, "kind": "reasoning", "summary": "梳理三栏布局断点与按钮流式折行约束"},
+            {"id": "s-3", "seq": 3, "kind": "explore", "read_count": 4, "search_count": 2, "steps": [{"id": "e-1", "is_read": true, "label": "Views.swift"}]},
+            {"id": "s-4", "seq": 4, "kind": "edit", "path": "macos/Sources/Monitor/Views.swift", "additions": 48, "deletions": 17},
+            {"id": "s-5", "seq": 5, "kind": "command", "command": "swift test", "status": "completed", "total_lines": 24, "has_full": true},
+            {"id": "s-6", "seq": 6, "kind": "assistant", "text": "已完成桌面端三栏对话流与双栏用量页同步升级。"}
+          ]
+        }
+        """
 
         let detail = TaskDetailModel(task: task, store: store)
         detail.applyPreviewSnapshotForTesting(
@@ -329,7 +379,8 @@ final class MacUIRenderTests: XCTestCase {
             stagedQueue: try decodeWire([StagedReplyItem].self, stagedJSON),
             replyMessage: "运行中可排入接力队列",
             workspaceActions: try decodeWire(WorkspaceActionStatus.self, wsJSON),
-            controls: try decodeWire(TaskControlsResponse.self, controlsJSON)
+            controls: try decodeWire(TaskControlsResponse.self, controlsJSON),
+            stream: try decodeWire(TaskStreamResponse.self, streamJSON)
         )
         return detail
     }
@@ -416,10 +467,10 @@ final class MacUIRenderTests: XCTestCase {
         store.viewMode = .projects
         _ = try renderOffscreen(RootView().environmentObject(store), name: "mac_01a_root_projects", size: NSSize(width: 1140, height: 760))
 
-        // 2. TaskDetailView at narrow split threshold (636pt with 268pt Inspector open) & wide desktop width (920pt)
+        // 2. TaskDetailView at narrow split threshold (636pt both 3-col default and with 268pt Inspector open) & wide desktop width (920pt)
         let detailNarrowModel = try buildPopulatedDetailModel(task: runningTask, store: store)
         let narrowRender = try renderOffscreen(
-            TaskDetailView(task: runningTask, store: store, onStartHandoff: { _ in }, initialModel: detailNarrowModel),
+            TaskDetailView(task: runningTask, store: store, onStartHandoff: { _ in }, initialModel: detailNarrowModel, initialInspectorOpen: true),
             name: "mac_01b_task_detail_narrow",
             size: NSSize(width: 636, height: 780)
         )
@@ -435,11 +486,16 @@ final class MacUIRenderTests: XCTestCase {
             size: NSSize(width: 920, height: 780)
         )
 
-        // 3. UsageView with 3 Official Quota providers + 7-Day Project Attribution + Local Tokens
+        // 3. UsageView across both top halves: Official Quota + Token Analytics & Equivalent API Pricing
         _ = try renderOffscreen(
-            UsageView(store: store),
-            name: "mac_02_usage_attribution",
+            UsageView(store: store, initialTopTab: "quota"),
+            name: "mac_02_usage_quota",
             size: NSSize(width: 1040, height: 840)
+        )
+        _ = try renderOffscreen(
+            UsageView(store: store, initialTopTab: "tokens"),
+            name: "mac_02b_usage_tokens_pricing",
+            size: NSSize(width: 1040, height: 880)
         )
 
         // 4. NewTaskSheet in Cross-Agent Handoff mode with 3 tools & UsageAdvisorPolicy

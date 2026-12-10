@@ -6,6 +6,13 @@ import SwiftUI
 struct UsageView: View {
     @ObservedObject var store: MonitorStore
     @State private var showingAlerts = false
+    @State private var usageTopTab: String
+    @State private var analyticsWindow: String = "week"
+
+    init(store: MonitorStore, initialTopTab: String = "quota") {
+        self.store = store
+        _usageTopTab = State(initialValue: initialTopTab == "tokens" ? "tokens" : "quota")
+    }
 
     private var displayedTools: [String] {
         var tools = ["codex", "claude"]
@@ -24,11 +31,52 @@ struct UsageView: View {
         }
     }
 
+    private var quotaHalfSummary: String {
+        guard let usage = store.usage else { return "等待同步套餐额度窗口" }
+        let now = Date()
+        var lowest: Double? = nil
+        var activeCount = 0
+        for tool in officialTools {
+            let sources = usage.provider(tool: tool)?.visibleSources(now: now) ?? []
+            if !sources.isEmpty { activeCount += 1 }
+            for src in sources {
+                for q in src.visibleQuotas(now: now) {
+                    if let rem = q.remaining, !q.isStale(now: now) {
+                        lowest = min(lowest ?? rem, rem)
+                    }
+                }
+            }
+        }
+        if activeCount == 0 { return "暂未收到官方窗口读数" }
+        if let lowest {
+            return "\(activeCount) 个工具在线 · 最低余 \(UsageFormat.percentage(lowest))"
+        }
+        return "\(activeCount) 个工具已记录额度"
+    }
+
+    private var tokenHalfSummary: String {
+        if let week = store.usage?.tokenAnalytics?.week, (week.totalTokens ?? 0) > 0 {
+            var parts = ["7 天 \(UsageFormat.compact(week.totalTokens))"]
+            if let usd = week.estimatedUsd, usd > 0 {
+                parts.append("等值 \(UsageFormat.usd(usd))")
+            }
+            if let hit = week.cacheHitPercent {
+                parts.append("缓存 \(UsageFormat.percentage(hit))")
+            }
+            return parts.joined(separator: " · ")
+        }
+        let todaySum = displayedTools.compactMap { store.usage?.provider(tool: $0)?.todayTokens }.reduce(Int64(0), +)
+        if todaySum > 0 {
+            return "今日 \(UsageFormat.compact(todaySum)) Token"
+        }
+        return "等值 API 价格 · 缓存命中率 · 项目归因"
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 12) {
-                    Text("用量").font(.custom("MiSans-Regular", size: 24)).fontWeight(.semibold)
+                    Text("用量").font(.custom("MiSans-Regular", size: 22)).fontWeight(.semibold)
                     Spacer()
                     Button { showingAlerts = true } label: { Label("提醒", systemImage: "bell") }
                     if store.usageRefreshing { ProgressView().controlSize(.small) }
@@ -45,45 +93,81 @@ struct UsageView: View {
                     Text(store.usageRefreshing ? "正在读取用量…" : "等待用量记录").foregroundStyle(.secondary)
                 }
 
-                if !officialTools.isEmpty {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("官方额度")
-                            .font(.custom("MiSans-Regular", size: 20))
-                            .fontWeight(.semibold)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 18, alignment: .top)], alignment: .leading, spacing: 18) {
-                            ForEach(officialTools, id: \.self) { tool in
-                                UsageOfficialQuotaCard(
-                                    tool: tool,
-                                    provider: store.usage?.provider(tool: tool),
-                                    checks: store.usage?.quotaChecks ?? [],
-                                    failed: !store.usageError.isEmpty
-                                )
-                                .id(store.tokenFingerprint + ":quota:" + tool)
+                UsageTopSplitSwitcher(
+                    activeTab: $usageTopTab,
+                    quotaSummary: quotaHalfSummary,
+                    tokenSummary: tokenHalfSummary
+                )
+
+                if usageTopTab == "quota" {
+                    if !officialTools.isEmpty {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("官方额度")
+                                    .font(.custom("MiSans-Regular", size: 18))
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Text("真实窗口读数 · 不同电脑账号独立展示")
+                                    .font(.custom("MiSans-Regular", size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
+                                ForEach(officialTools, id: \.self) { tool in
+                                    UsageOfficialQuotaCard(
+                                        tool: tool,
+                                        provider: store.usage?.provider(tool: tool),
+                                        checks: store.usage?.quotaChecks ?? [],
+                                        failed: !store.usageError.isEmpty
+                                    )
+                                    .id(store.tokenFingerprint + ":quota:" + tool)
+                                }
                             }
                         }
+                    } else if store.usage != nil {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("暂未收到官方额度窗口")
+                                .font(.custom("MiSans-Regular", size: 15))
+                                .fontWeight(.semibold)
+                            Text("当已连接电脑上的 Codex、Claude Code 或 Antigravity 上报套餐额度后将在此展示；你也可以切换到右侧查看本地 Token 与等值 API 折算。")
+                                .font(.custom("MiSans-Regular", size: 13))
+                                .foregroundStyle(.secondary)
+                            Button("查看 Token 统计与 API 折算") {
+                                usageTopTab = "tokens"
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
                     }
-                }
+                } else {
+                    if let analytics = store.usage?.tokenAnalytics {
+                        UsageTokenAnalyticsSection(analytics: analytics, window: $analyticsWindow)
+                    }
 
-                if let attr = store.usage?.projectAttribution,
-                   let projects = attr.projects,
-                   !projects.isEmpty {
-                    UsageProjectAttributionSection(attribution: attr, projects: projects)
-                }
+                    if let attr = store.usage?.projectAttribution,
+                       let projects = attr.projects,
+                       !projects.isEmpty {
+                        UsageProjectAttributionSection(attribution: attr, projects: projects)
+                    }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("本地 Token")
-                        .font(.custom("MiSans-Regular", size: 20))
-                        .fontWeight(.semibold)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 18, alignment: .top)], alignment: .leading, spacing: 18) {
-                        ForEach(displayedTools, id: \.self) { tool in
-                            UsageProviderCard(
-                                tool: tool,
-                                provider: store.usage?.provider(tool: tool),
-                                reportDay: store.usage?.day,
-                                failed: !store.usageError.isEmpty,
-                                loading: store.usageRefreshing || store.usage?.loading == true
-                            )
-                            .id(store.tokenFingerprint + ":local:" + tool)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("本地 Token 历史")
+                            .font(.custom("MiSans-Regular", size: 18))
+                            .fontWeight(.semibold)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
+                            ForEach(displayedTools, id: \.self) { tool in
+                                UsageProviderCard(
+                                    tool: tool,
+                                    provider: store.usage?.provider(tool: tool),
+                                    reportDay: store.usage?.day,
+                                    failed: !store.usageError.isEmpty,
+                                    loading: store.usageRefreshing || store.usage?.loading == true
+                                )
+                                .id(store.tokenFingerprint + ":local:" + tool)
+                            }
                         }
                     }
                 }
@@ -600,6 +684,216 @@ struct UsageHelpSheet: View {
 }
 
 @MainActor
+private struct UsageTopSplitSwitcher: View {
+    @Binding var activeTab: String
+    let quotaSummary: String
+    let tokenSummary: String
+
+    private func splitCard(
+        key: String,
+        title: String,
+        symbol: String,
+        summary: String
+    ) -> some View {
+        let selected = activeTab == key
+        return Button {
+            activeTab = key
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    Text(title)
+                        .font(.custom("MiSans-Regular", size: 14.5))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if selected {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                Text(summary)
+                    .font(.custom("MiSans-Regular", size: 12))
+                    .foregroundStyle(selected ? Color.primary.opacity(0.82) : Color.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                selected ? AnyShapeStyle(Color.accentColor.opacity(0.11)) : AnyShapeStyle(.regularMaterial),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(selected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: selected ? 1.2 : 0.7)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            splitCard(
+                key: "quota",
+                title: "官方额度",
+                symbol: "gauge.with.dots.needle.33percent",
+                summary: quotaSummary
+            )
+            splitCard(
+                key: "tokens",
+                title: "Token 统计与 API 折算",
+                symbol: "dollarsign.circle",
+                summary: tokenSummary
+            )
+        }
+    }
+}
+
+@MainActor
+private struct UsageTokenAnalyticsSection: View {
+    let analytics: TokenAnalytics
+    @Binding var window: String
+
+    private var activeBucket: TokenAnalyticsBucket? {
+        window == "today" ? analytics.today : analytics.week
+    }
+
+    private func metricTile(title: String, value: String, subtitle: String, tint: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.custom("MiSans-Regular", size: 12))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.custom("MiSans-Regular", size: 22))
+                .fontWeight(.semibold)
+                .foregroundStyle(tint)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(subtitle)
+                .font(.custom("MiSans-Regular", size: 11.5))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+
+    var body: some View {
+        let bucket = activeBucket
+        let totalTokens = bucket?.totalTokens ?? 0
+        let totalIn = bucket?.totalInputTokens ?? 0
+        let outTokens = bucket?.outputTokens ?? 0
+        let cachedIn = bucket?.cachedInputTokens ?? 0
+        let estUsd = bucket?.estimatedUsd ?? 0
+        let uncachedUsd = bucket?.uncachedUsd ?? 0
+        let savedUsd = bucket?.cacheSavedUsd ?? 0
+        let savedRatio = uncachedUsd > 0.001 ? min(100.0, max(0.0, savedUsd / uncachedUsd * 100.0)) : nil
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Token 消耗与等值 API 折算")
+                        .font(.custom("MiSans-Regular", size: 18))
+                        .fontWeight(.semibold)
+                    Text("按公开标准 API 定价折算本地采集的输入、输出与缓存命中明细（仅供参考）")
+                        .font(.custom("MiSans-Regular", size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("统计窗口", selection: $window) {
+                    Text("近 \(analytics.windowDays ?? 7) 天").tag("week")
+                    Text("今日").tag("today")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .frame(width: 146)
+            }
+
+            VStack(alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    metricTile(
+                        title: "总 Token 消耗",
+                        value: UsageFormat.compact(totalTokens),
+                        subtitle: "输入 \(UsageFormat.compact(totalIn)) · 输出 \(UsageFormat.compact(outTokens))"
+                    )
+                    metricTile(
+                        title: "等值 API 价格",
+                        value: UsageFormat.usd(estUsd),
+                        subtitle: "无缓存原价 \(UsageFormat.usd(uncachedUsd))",
+                        tint: Color.accentColor
+                    )
+                    metricTile(
+                        title: "缓存命中率",
+                        value: bucket?.cacheHitPercent.map { UsageFormat.percentage($0) } ?? "—",
+                        subtitle: "命中 \(UsageFormat.compact(cachedIn)) / 总输入 \(UsageFormat.compact(totalIn))"
+                    )
+                    metricTile(
+                        title: "缓存节省 API 费",
+                        value: UsageFormat.usd(savedUsd),
+                        subtitle: savedRatio.map { "已抵扣 \(UsageFormat.percentage($0)) 输入成本" } ?? "等待缓存命中记录",
+                        tint: savedUsd > 0 ? .green : .primary
+                    )
+                }
+
+                let toolRows = (analytics.byTool ?? []).filter { row in
+                    let b = window == "today" ? row.today : row.week
+                    return (b?.totalTokens ?? 0) > 0
+                }
+                if !toolRows.isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(toolRows) { row in
+                            let tb = window == "today" ? row.today : row.week
+                            HStack(spacing: 10) {
+                                UsageBrand(tool: row.tool)
+                                Text(MonitorTask.brand(for: row.tool))
+                                    .font(.custom("MiSans-Regular", size: 13.5))
+                                    .fontWeight(.medium)
+                                Spacer(minLength: 8)
+                                Text("\(UsageFormat.compact(tb?.totalTokens)) Token")
+                                    .font(.custom("MiSans-Regular", size: 13))
+                                    .monospacedDigit()
+                                Text("· 等值 \(UsageFormat.usd(tb?.estimatedUsd))")
+                                    .font(.custom("MiSans-Regular", size: 12.5))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                if let hit = tb?.cacheHitPercent {
+                                    Text("· 命中 \(UsageFormat.percentage(hit))")
+                                        .font(.custom("MiSans-Regular", size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                                if let saved = tb?.cacheSavedUsd, saved >= 0.01 {
+                                    Text("省 \(UsageFormat.usd(saved))")
+                                        .font(.custom("MiSans-Regular", size: 11.5))
+                                        .foregroundStyle(.green)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
+        }
+    }
+}
+
+@MainActor
 private struct UsageProjectAttributionSection: View {
     let attribution: ProjectAttribution
     let projects: [ProjectAttributionItem]
@@ -616,7 +910,7 @@ private struct UsageProjectAttributionSection: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("项目消耗归因")
-                    .font(.custom("MiSans-Regular", size: 20))
+                    .font(.custom("MiSans-Regular", size: 18))
                     .fontWeight(.semibold)
                 Spacer()
                 Text("近 \(attribution.windowDays ?? 7) 天 · 已归因 \(UsageFormat.compact(attribution.attributedWeekTokens)) Token")
@@ -627,7 +921,7 @@ private struct UsageProjectAttributionSection: View {
 
             let shownProjects = Array(projects.prefix(8))
             let maxWeekTokens = max(Int64(1), shownProjects.map(\.weekTokens).max() ?? 1)
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 15) {
                 ForEach(Array(shownProjects.enumerated()), id: \.element.id) { idx, item in
                     if idx > 0 { Divider() }
                     VStack(alignment: .leading, spacing: 7) {
@@ -638,6 +932,12 @@ private struct UsageProjectAttributionSection: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer(minLength: 8)
+                            if let weekUsd = item.weekUsd, weekUsd > 0 {
+                                Text("≈ \(UsageFormat.usd(weekUsd))")
+                                    .font(.custom("MiSans-Regular", size: 12.5))
+                                    .foregroundStyle(Color.accentColor)
+                                    .monospacedDigit()
+                            }
                             Text("\(UsageFormat.compact(item.weekTokens)) Token")
                                 .font(.custom("MiSans-Regular", size: 13.5))
                                 .fontWeight(.medium)
@@ -678,6 +978,10 @@ private struct UsageProjectAttributionSection: View {
                         HStack(spacing: 10) {
                             Text("今日 \(UsageFormat.compact(item.todayTokens))")
                                 .monospacedDigit()
+                            if let hit = item.cacheHitPercent {
+                                Text("· 命中 \(UsageFormat.percentage(hit))")
+                                    .monospacedDigit()
+                            }
                             Text("· \(item.taskCount) 个对话")
                             if let tools = item.byTool, !tools.isEmpty {
                                 ForEach(tools.prefix(3)) { t in
@@ -695,10 +999,10 @@ private struct UsageProjectAttributionSection: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(18)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
         }
     }
 }

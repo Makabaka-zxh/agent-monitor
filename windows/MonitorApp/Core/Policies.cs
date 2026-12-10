@@ -106,6 +106,31 @@ public static class UsageFormatting
             : $"{rounded:0.0}%";
     }
 
+    public static string Usd(double? value)
+    {
+        if (value is null || double.IsNaN(value.Value) || double.IsInfinity(value.Value) || value.Value < 0.0)
+            return "—";
+        var v = value.Value;
+        if (v < 0.005) return "$0.00";
+        if (v < 10.0) return $"${v.ToString("0.00", CultureInfo.InvariantCulture)}";
+        if (v < 1000.0) return $"${v.ToString("N2", CultureInfo.InvariantCulture)}";
+        return $"${Math.Round(v).ToString("N0", CultureInfo.InvariantCulture)}";
+    }
+
+    public static double? TaskCacheHitPercent(string? tool, long? input, long? cached, long? cacheWrite)
+    {
+        var inp = Math.Max(0L, input ?? 0L);
+        var hit = Math.Max(0L, cached ?? 0L);
+        var write = Math.Max(0L, cacheWrite ?? 0L);
+        long totalPrompt;
+        if (string.Equals(tool, "claude", StringComparison.OrdinalIgnoreCase))
+            totalPrompt = inp + hit + write;
+        else
+            totalPrompt = Math.Max(inp, hit) + write;
+        if (totalPrompt <= 0) return null;
+        return Math.Round(Math.Clamp((hit * 100.0) / totalPrompt, 0.0, 100.0), 1);
+    }
+
     public static string RelativeTime(string? isoText, DateTimeOffset? now = null)
     {
         if (MonitorDate.Parse(isoText) is not { } stamp) return "尚无记录";
@@ -840,7 +865,7 @@ public static class ResponsiveLayoutPolicy
                     ShowVisualToolTiles: false,
                     TasksPerPage: canTwoRows ? 2 : 1,
                     QuotasPerPage: canTwoRows ? 2 : 1,
-                    OverviewTaskCount: 0,
+                    OverviewTaskCount: canTwoRows ? 1 : 0,
                     OverviewQuotaCount: 1);
             }
         }

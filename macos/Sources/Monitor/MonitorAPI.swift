@@ -4,6 +4,7 @@ enum Endpoint {
     case workbench, usage, account, profile, preferences, session, pairingStart, pairingPoll(String), pairingCode
     case qrPairingStart, qrPairingPoll(String)
     case archive, result(String), resultTXT(String, String), file(String, String, String), reply(String, String?), sendReply, cancelReply, handoff(String), startTask
+    case taskStream(String, Int, String, String), taskStreamItem(String, String)
     case actions(String), runAction
     case controls(String), controlDecision
     case events
@@ -25,6 +26,8 @@ enum Endpoint {
         case .result: "/api/native/tasks/result"
         case .resultTXT: "/api/native/tasks/result.txt"
         case .file: "/api/native/tasks/result/file"
+        case .taskStream: "/api/native/tasks/stream"
+        case .taskStreamItem: "/api/native/tasks/stream/item"
         case .reply, .sendReply: "/api/native/tasks/reply"
         case .cancelReply: "/api/native/tasks/reply/cancel"
         case .handoff: "/api/native/tasks/handoff"
@@ -42,6 +45,19 @@ enum Endpoint {
             guard MonitorSecurity.matches(id, "[A-Za-z0-9_-]{32}") else { throw MonitorError.invalidRoute }
         case let .result(task), let .controls(task), let .handoff(task), let .actions(task):
             query = [URLQueryItem(name: "task_id", value: task)]
+        case let .taskStream(task, afterSeq, streamId, depth):
+            guard afterSeq >= 0, streamId.count <= 200 else { throw MonitorError.invalidRoute }
+            query = [
+                .init(name: "task_id", value: task),
+                .init(name: "after_seq", value: String(afterSeq)),
+                .init(name: "depth", value: depth == "full" ? "full" : "light")
+            ]
+            if !streamId.isEmpty {
+                query.append(.init(name: "stream_id", value: streamId))
+            }
+        case let .taskStreamItem(task, itemId):
+            guard !itemId.isEmpty, itemId.count <= 200 else { throw MonitorError.invalidRoute }
+            query = [.init(name: "task_id", value: task), .init(name: "item_id", value: itemId)]
         case let .resultTXT(task, result):
             guard MonitorSecurity.matches(result, "[0-9a-f]{64}") else { throw MonitorError.invalidRoute }
             query = [.init(name: "task_id", value: task), .init(name: "result_id", value: result)]
@@ -102,9 +118,17 @@ final class MonitorAPI {
     }
 
     func json<T: Decodable>(_ type: T.Type, _ endpoint: Endpoint, method: String = "GET", body: [String: Any]? = nil, token: String? = nil) async throws -> T {
-        let limit = endpoint.path == "/api/native/workbench"
-            ? 8 * 1024 * 1024
-            : endpoint.path == "/api/native/tasks/result" ? 2 * 1024 * 1024 : 1024 * 1024
+        let limit: Int
+        switch endpoint.path {
+        case "/api/native/workbench":
+            limit = 8 * 1024 * 1024
+        case "/api/native/tasks/stream", "/api/native/tasks/stream/item":
+            limit = 4 * 1024 * 1024
+        case "/api/native/tasks/result":
+            limit = 2 * 1024 * 1024
+        default:
+            limit = 1024 * 1024
+        }
         let data = try await bytes(endpoint, method: method, body: body, token: token, maximum: limit)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

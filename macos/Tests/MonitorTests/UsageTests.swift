@@ -359,4 +359,34 @@ final class UsageTests: XCTestCase {
         )
         XCTAssertEqual(handoffRec.recommendedTool, "antigravity")
     }
+
+    func testTokenAnalyticsUsdAndCacheHitFormatting() throws {
+        XCTAssertEqual(UsageFormat.usd(nil), "—")
+        XCTAssertEqual(UsageFormat.usd(0), "$0.00")
+        XCTAssertEqual(UsageFormat.usd(0.004), "<$0.01")
+        XCTAssertEqual(UsageFormat.usd(18.426), "$18.43")
+        XCTAssertEqual(UsageFormat.usd(245.84), "$245.8")
+
+        let codexHit = try XCTUnwrap(UsageFormat.taskCacheHitPercent(tool: "codex", input: 100_000, cached: 80_000, cacheWrite: nil))
+        XCTAssertEqual(codexHit, 80.0, accuracy: 0.01)
+        let claudeHit = try XCTUnwrap(UsageFormat.taskCacheHitPercent(tool: "claude", input: 20_000, cached: 70_000, cacheWrite: 10_000))
+        XCTAssertEqual(claudeHit, 70.0, accuracy: 0.01)
+
+        let withAnalytics = try decode(UsageSummary.self, #"""
+        {"day":"2026-11-24","timezone":"Asia/Shanghai","loading":false,"history_included":false,"providers":[],
+         "token_analytics":{
+           "window_days":7,
+           "today":{"total_tokens":38800000,"total_input_tokens":36000000,"cached_input_tokens":31200000,"output_tokens":2800000,"cache_hit_percent":86.7,"estimated_usd":14.25,"uncached_usd":56.8,"cache_saved_usd":42.55},
+           "week":{"total_tokens":490000000,"total_input_tokens":462000000,"cached_input_tokens":410000000,"output_tokens":28000000,"cache_hit_percent":88.7,"estimated_usd":162.4,"uncached_usd":684.9,"cache_saved_usd":522.5},
+           "by_tool":[{"tool":"codex","week":{"total_tokens":260000000,"cache_hit_percent":91.2,"estimated_usd":78.5,"cache_saved_usd":290.1}}]
+         }}
+        """#)
+        XCTAssertEqual(withAnalytics.tokenAnalytics?.week?.totalTokens, 490_000_000)
+        XCTAssertEqual(withAnalytics.tokenAnalytics?.week?.estimatedUsd, 162.4)
+        XCTAssertEqual(withAnalytics.tokenAnalytics?.byTool?.first?.tool, "codex")
+
+        let compact = try decode(UsageSummary.self, #"{"day":"2026-11-24","timezone":"Asia/Shanghai","loading":false,"history_included":false,"providers":[]}"#)
+        let merged = compact.merging(previous: withAnalytics)
+        XCTAssertEqual(merged.tokenAnalytics?.week?.cacheSavedUsd, 522.5)
+    }
 }

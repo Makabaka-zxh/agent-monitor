@@ -32,6 +32,30 @@ final class TaskDetailModel: ObservableObject {
     @Published private(set) var workspaceActionBusy = false
     @Published private(set) var workspaceActionFeedback = ""
 
+    @Published private(set) var streamAvailable = false
+    @Published private(set) var streamSupported = true
+    @Published private(set) var streamLoading = false
+    @Published private(set) var streamReason = ""
+    @Published private(set) var streamId = ""
+    @Published private(set) var streamMaxSeq = 0
+    @Published private(set) var streamDepth = "light"
+    @Published private(set) var streamModel = ""
+    @Published private(set) var liveActivity = ""
+    @Published private(set) var historyTruncated = false
+    @Published private(set) var sessionDiff: DiffSummary?
+    @Published private(set) var streamItems: [StreamItem] = []
+    @Published var streamCollapsed = false
+    @Published var expandedStreamIds: Set<String> = []
+    @Published private(set) var loadedStreamDetails: [String: StreamItemDetail] = [:]
+    @Published private(set) var loadingStreamDetailIds: Set<String> = []
+
+    var effectiveDiff: DiffSummary? {
+        if let sd = sessionDiff, (sd.totalFiles > 0 || (sd.files?.isEmpty == false)) {
+            return sd
+        }
+        return result?.diff
+    }
+
     @Published private(set) var controls: TaskControlsResponse?
     @Published private(set) var controlsRefreshing = false
     @Published private(set) var decisionSending = false
@@ -129,7 +153,10 @@ final class TaskDetailModel: ObservableObject {
             }
             Task { @MainActor [weak self] in
                 guard let self, self.current else { return }
-                if self.store.syncOutput { await self.loadResult(force: evt == "stream") }
+                if self.store.syncOutput {
+                    await self.loadStream()
+                    await self.loadResult(force: evt == "stream")
+                }
                 if self.supportsReply {
                     await self.refreshReply()
                     if evt == "interaction" || payload.contains("\"interaction\"") {
@@ -261,12 +288,16 @@ final class TaskDetailModel: ObservableObject {
         defer { active = false; resultGeneration = UUID() }
         while !Task.isCancelled && current {
             if store.syncOutput {
+                await loadStream()
                 let marker = store.task(taskId)?.finalResultId ?? ""
                 if TaskResultPolicy.needsRefresh(initial: initialResult, loadedMarker: resultMarker, currentMarker: marker,
                                                   available: result?.available, hasPendingFiles: result?.files?.contains(where: { $0.ready == false }) == true) {
                     await loadResult()
                 }
-            } else { result = nil; initialResult = false; resultError = "最终结果同步未开启" }
+            } else {
+                result = nil; initialResult = false; resultError = "最终结果同步未开启"
+                streamAvailable = false; streamReason = "尚未开启账号结果同步"
+            }
             guard !Task.isCancelled && current else { return }
             if supportsReply && !token.isEmpty {
                 await refreshReply()
@@ -275,11 +306,12 @@ final class TaskDetailModel: ObservableObject {
                 guard !Task.isCancelled && current else { return }
                 await refreshWorkspaceActions()
             }
-            let waitingTask = store.task(taskId)?.effectiveStatus == "waiting"
+            let liveStatus = store.task(taskId)?.effectiveStatus ?? ""
+            let runningOrWaiting = store.fresh && store.task(taskId)?.stale != true && (liveStatus == "running" || liveStatus == "waiting")
             let catalogPending = controls?.catalogStatus == "pending"
             let actionRunning = ["queued", "dispatching", "running"].contains(workspaceActions?.latest?.state ?? "")
-            let idleSec = store.eventStreamConnected ? 12 : 8
-            let interval = retryResultSoon ? 1 : catalogPending ? 2 : (unresolved || waitingTask || hasOpenInteraction || !stagedQueue.isEmpty || actionRunning) ? 3 : idleSec
+            let idleSec = store.eventStreamConnected ? 10 : 6
+            let interval = retryResultSoon ? 1 : (catalogPending || runningOrWaiting) ? 2 : (unresolved || hasOpenInteraction || !stagedQueue.isEmpty || actionRunning) ? 3 : idleSec
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
         }
     }
@@ -303,6 +335,115 @@ final class TaskDetailModel: ObservableObject {
         result = nil
         cachedResultStale = false
         resultError = enabled ? "" : "最终结果同步未开启"
+        streamAvailable = false
+        streamId = ""
+        streamMaxSeq = 0
+        streamItems = []
+        sessionDiff = nil
+        streamReason = enabled ? "" : "尚未开启账号结果同步"
+    }
+
+    func loadStream(forceReset: Bool = false) async {
+        guard !Task.isCancelled, current, store.syncOutput, !streamLoading, streamSupported, Date() >= rateLimitUntil else {
+            if !store.syncOutput {
+                streamAvailable = false
+                streamReason = "尚未开启账号结果同步"
+            }
+            return
+        }
+        if forceReset {
+            streamId = ""
+            streamMaxSeq = 0
+        }
+        streamLoading = true
+        defer { streamLoading = false }
+        let reqDepth = streamDepth
+        let reqAfter = forceReset ? 0 : streamMaxSeq
+        let reqStreamId = forceReset ? "" : streamId
+        do {
+            let res = try await store.api.json(
+                TaskStreamResponse.self,
+                .taskStream(taskId, reqAfter, reqStreamId, reqDepth),
+                token: token
+            )
+            guard !Task.isCancelled, current, reqDepth == streamDepth else { return }
+            streamSupported = res.supported ?? true
+            guard res.available == true else {
+                streamAvailable = false
+                let rawReason = (res.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                streamReason = rawReason.isEmpty ? "正在等待电脑同步实时对话流…" : rawReason
+                return
+            }
+            streamAvailable = true
+            streamReason = ""
+            if let sid = res.streamId, !sid.isEmpty { streamId = sid }
+            if let mod = res.model, !mod.isEmpty { streamModel = mod }
+            liveActivity = res.liveActivity ?? ""
+            historyTruncated = res.historyTruncated == true
+            if let diff = res.sessionDiff { sessionDiff = diff }
+
+            if res.unchanged != true {
+                var merged = (res.reset == true || reqAfter == 0) ? [] : streamItems
+                var maxSeq = (res.reset == true || reqAfter == 0) ? 0 : streamMaxSeq
+                if let incoming = res.items, !incoming.isEmpty {
+                    for item in incoming {
+                        if let idx = merged.firstIndex(where: { $0.seq == item.seq || (!item.id.isEmpty && $0.id == item.id) }) {
+                            merged[idx] = item
+                        } else {
+                            merged.append(item)
+                        }
+                        if item.seq > maxSeq { maxSeq = item.seq }
+                    }
+                    merged.sort { $0.seq < $1.seq }
+                }
+                streamItems = merged
+                streamMaxSeq = maxSeq
+            }
+        } catch {
+            guard !Task.isCancelled, current else { return }
+            if streamItems.isEmpty {
+                streamReason = "暂时无法读取实时对话流"
+            }
+            if let failure = error as? MonitorError, failure.status == 429 {
+                rateLimitUntil = Date().addingTimeInterval(max(5, failure.retryAfter))
+            }
+            store.handle(error, token: token, alert: false)
+        }
+    }
+
+    func setStreamDepth(_ nextDepth: String) async {
+        let normalized = nextDepth == "full" ? "full" : "light"
+        guard streamDepth != normalized else { return }
+        streamDepth = normalized
+        await loadStream(forceReset: true)
+    }
+
+    func toggleStreamItemExpanded(_ itemId: String) {
+        guard !itemId.isEmpty else { return }
+        if expandedStreamIds.contains(itemId) {
+            expandedStreamIds.remove(itemId)
+        } else {
+            expandedStreamIds.insert(itemId)
+        }
+    }
+
+    func fetchStreamItemDetail(_ itemId: String) async {
+        guard !itemId.isEmpty, current, store.syncOutput, !token.isEmpty,
+              !loadingStreamDetailIds.contains(itemId) else { return }
+        loadingStreamDetailIds.insert(itemId)
+        defer { loadingStreamDetailIds.remove(itemId) }
+        do {
+            let detail = try await store.api.json(
+                StreamItemDetail.self,
+                .taskStreamItem(taskId, itemId),
+                token: token
+            )
+            guard !Task.isCancelled, current else { return }
+            loadedStreamDetails[itemId] = detail
+            expandedStreamIds.insert(itemId)
+        } catch {
+            if current { store.handle(error, token: token, alert: true) }
+        }
     }
 
     func loadResult(force: Bool = false) async {
@@ -987,7 +1128,8 @@ final class TaskDetailModel: ObservableObject {
         stagedQueue: [StagedReplyItem] = [],
         replyMessage: String = "会话正在执行，输入指令可排入接力队列",
         workspaceActions: WorkspaceActionStatus? = nil,
-        controls: TaskControlsResponse? = nil
+        controls: TaskControlsResponse? = nil,
+        stream: TaskStreamResponse? = nil
     ) {
         self.result = result
         self.initialResult = result != nil
@@ -998,5 +1140,17 @@ final class TaskDetailModel: ObservableObject {
         self.replyMessage = replyMessage
         self.workspaceActions = workspaceActions
         self.controls = controls
+        if let stream {
+            self.streamSupported = stream.supported ?? true
+            self.streamAvailable = stream.available == true
+            self.streamId = stream.streamId ?? ""
+            self.streamModel = stream.model ?? ""
+            self.liveActivity = stream.liveActivity ?? ""
+            self.historyTruncated = stream.historyTruncated == true
+            self.sessionDiff = stream.sessionDiff
+            let items = (stream.items ?? []).sorted { $0.seq < $1.seq }
+            self.streamItems = items
+            self.streamMaxSeq = items.last?.seq ?? 0
+        }
     }
 }

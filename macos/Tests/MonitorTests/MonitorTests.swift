@@ -301,4 +301,37 @@ final class MonitorTests: XCTestCase {
         XCTAssertEqual(groups[1].projectName, "agent-hub")
         XCTAssertEqual(groups[1].runningCount, 1)
     }
+
+    func testLiveSessionStreamEndpointsAndResponseDecoding() throws {
+        let streamURL = try Endpoint.taskStream("dev:codex:run-1", 12, "stream-rev-1", "light").url(origin: testOrigin)
+        let components = try XCTUnwrap(URLComponents(url: streamURL, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.path, "/api/native/tasks/stream")
+        XCTAssertEqual(components.queryItems, [
+            URLQueryItem(name: "task_id", value: "dev:codex:run-1"),
+            URLQueryItem(name: "after_seq", value: "12"),
+            URLQueryItem(name: "depth", value: "light"),
+            URLQueryItem(name: "stream_id", value: "stream-rev-1")
+        ])
+
+        let itemURL = try Endpoint.taskStreamItem("dev:codex:run-1", "cmd-7").url(origin: testOrigin)
+        let itemComps = try XCTUnwrap(URLComponents(url: itemURL, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(itemComps.path, "/api/native/tasks/stream/item")
+        XCTAssertEqual(itemComps.queryItems, [
+            URLQueryItem(name: "task_id", value: "dev:codex:run-1"),
+            URLQueryItem(name: "item_id", value: "cmd-7")
+        ])
+        XCTAssertThrowsError(try Endpoint.taskStreamItem("dev:codex:run-1", "").url(origin: testOrigin))
+
+        let streamRes = try decode(TaskStreamResponse.self, """
+        {"task_id":"dev:codex:run-1","available":true,"supported":true,"stream_id":"s1","depth":"light","model":"gpt-5.2-codex","live_activity":"正在运行 swift test","items":[
+          {"id":"u1","seq":1,"kind":"user","text":"升级桌面端三栏工作台","image_count":0},
+          {"id":"e1","seq":2,"kind":"explore","read_count":3,"search_count":1,"steps":[{"id":"st1","is_read":true,"label":"Views.swift"}]},
+          {"id":"c1","seq":3,"kind":"command","command":"swift test","status":"completed","total_lines":18,"has_full":true},
+          {"id":"a1","seq":4,"kind":"assistant","text":"已完成重构并跑通全部测试。"}
+        ]}
+        """)
+        XCTAssertEqual(streamRes.available, true)
+        XCTAssertEqual(streamRes.items?.count, 4)
+        XCTAssertEqual(streamRes.items?.last?.kind, "assistant")
+    }
 }

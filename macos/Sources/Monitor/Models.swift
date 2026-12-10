@@ -4,11 +4,13 @@ enum ToolFilter: String, CaseIterable, Identifiable {
     case all, claude, codex, antigravity
     var id: String { rawValue }
     var title: String { switch self { case .all: "全部"; case .claude: "Claude Code"; case .codex: "Codex"; case .antigravity: "Antigravity" } }
+    var shortTitle: String { switch self { case .all: "全部"; case .claude: "Claude"; case .codex: "Codex"; case .antigravity: "Antigravity" } }
 }
 enum TaskScope: String, CaseIterable, Identifiable {
     case active, all, archived
     var id: String { rawValue }
     var title: String { switch self { case .active: "进行中"; case .all: "全部任务"; case .archived: "已归档" } }
+    var shortTitle: String { switch self { case .active: "进行中"; case .all: "全部"; case .archived: "已归档" } }
 }
 enum TaskViewMode: String, CaseIterable, Identifiable {
     case list, projects
@@ -242,6 +244,72 @@ struct TaskResult: Decodable {
     let txtSha256: String?
     let reason: String?
     let diff: DiffSummary?
+}
+struct StreamExploreStep: Decodable, Identifiable {
+    let id: String
+    let isRead: Bool?
+    let label: String?
+    let detail: String?
+    let preview: String?
+    let hasFull: Bool?
+    let sensitive: Bool?
+}
+struct StreamPlanEntry: Decodable {
+    let status: String?
+    let title: String?
+}
+struct StreamItem: Decodable, Identifiable {
+    let id: String
+    let seq: Int
+    let kind: String
+    let status: String?
+    let phase: String?
+    let text: String?
+    let summary: String?
+    let title: String?
+    let subtitle: String?
+    let category: String?
+    let imageCount: Int?
+    let readCount: Int?
+    let searchCount: Int?
+    let steps: [StreamExploreStep]?
+    let path: String?
+    let action: String?
+    let sensitive: Bool?
+    let additions: Int?
+    let deletions: Int?
+    let errorText: String?
+    let hunks: [DiffHunk]?
+    let tool: String?
+    let command: String?
+    let description: String?
+    let previewOutput: String?
+    let totalLines: Int?
+    let hasFull: Bool?
+    let completedCount: Int?
+    let totalCount: Int?
+    let items: [StreamPlanEntry]?
+    let failureCode: String?
+}
+struct TaskStreamResponse: Decodable {
+    let taskId: String?
+    let available: Bool?
+    let supported: Bool?
+    let unchanged: Bool?
+    let reset: Bool?
+    let streamId: String?
+    let depth: String?
+    let model: String?
+    let liveActivity: String?
+    let historyTruncated: Bool?
+    let reason: String?
+    let sessionDiff: DiffSummary?
+    let items: [StreamItem]?
+}
+struct StreamItemDetail: Decodable {
+    let taskId: String?
+    let content: String?
+    let hunks: [DiffHunk]?
 }
 struct ResultFile: Decodable, Identifiable {
     let id: String

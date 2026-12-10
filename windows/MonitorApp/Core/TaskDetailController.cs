@@ -116,6 +116,29 @@ public sealed class TaskDetailController : IDisposable
     public bool WorkspaceActionBusy { get; private set; }
     public string WorkspaceActionFeedback { get; private set; } = "";
 
+    // --- Live Session Stream State ---
+    public bool StreamAvailable { get; private set; }
+    public bool StreamSupported { get; private set; } = true;
+    public bool StreamLoading { get; private set; }
+    public string StreamReason { get; private set; } = "";
+    public string StreamId { get; private set; } = "";
+    public int StreamMaxSeq { get; private set; }
+    public string StreamDepth { get; private set; } = "light";
+    public string StreamModel { get; private set; } = "";
+    public string LiveActivity { get; private set; } = "";
+    public bool HistoryTruncated { get; private set; }
+    public DiffSummaryDto? SessionDiff { get; private set; }
+    public List<StreamItemDto> StreamItems { get; } = [];
+    public bool StreamCollapsed { get; set; }
+    public HashSet<string> ExpandedStreamIds { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, StreamItemDetailDto> LoadedStreamDetails { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> LoadingStreamDetailIds { get; } = new(StringComparer.Ordinal);
+
+    public DiffSummaryDto? EffectiveDiff =>
+        SessionDiff is { TotalFiles: > 0 } || SessionDiff?.Files is { Count: > 0 }
+            ? SessionDiff
+            : Result?.Diff;
+
     public bool AddDraftImage(ImageAttachmentDto item)
     {
         if (DraftImages.Count >= QuickReplySuggestionPolicy.MaxAttachments)
@@ -169,6 +192,7 @@ public sealed class TaskDetailController : IDisposable
         if (!string.IsNullOrEmpty(data) && data.Contains("\"task_id\":\"", StringComparison.Ordinal)
             && !data.Contains($"\"{TaskId}\"", StringComparison.Ordinal))
             return;
+        _ = LoadStreamAsync();
         _ = LoadResultAsync();
         if (SupportsReply)
         {
@@ -213,6 +237,7 @@ public sealed class TaskDetailController : IDisposable
         {
             while (IsActive)
             {
+                await LoadStreamAsync();
                 await LoadResultAsync();
                 if (SupportsReply)
                 {
@@ -220,14 +245,16 @@ public sealed class TaskDetailController : IDisposable
                     await RefreshControlsAsync();
                     await RefreshWorkspaceActionsAsync();
                 }
+                var liveTask = _hub.Tasks.FirstOrDefault(item => item.Id == TaskId);
+                var isRunningOrWaiting = _hub.IsFresh && liveTask?.Stale != true && liveTask?.EffectiveStatus is "running" or "waiting";
                 var hasOpenPending = Controls?.Pending?.Any(p => p.State is "pending" or "submitted") == true;
-                var fastPoll = SupportsReply && (Controls?.CatalogStatus == "pending"
+                var fastPoll = isRunningOrWaiting || (SupportsReply && (Controls?.CatalogStatus == "pending"
                                                  || PendingReply?.Unresolved == true
                                                  || StagedQueue.Count > 0
                                                  || WorkspaceActions?.Latest?.State is "queued" or "dispatching" or "running"
                                                  || hasOpenPending
-                                                 || !string.IsNullOrEmpty(_observedPendingKind));
-                var idleDelay = _hub.EventStreamConnected ? 10000 : 5000;
+                                                 || !string.IsNullOrEmpty(_observedPendingKind)));
+                var idleDelay = _hub.EventStreamConnected ? 9000 : 4500;
                 await Task.Delay(fastPoll ? 2000 : idleDelay, _cts.Token);
             }
         }
@@ -292,6 +319,139 @@ public sealed class TaskDetailController : IDisposable
         finally
         {
             ResultLoading = false;
+            Notify();
+        }
+    }
+
+    public async Task LoadStreamAsync(bool forceReset = false)
+    {
+        if (!IsActive || !_hub.SyncOutput || _hub.RateLimited || StreamLoading || !StreamSupported)
+        {
+            if (!_hub.SyncOutput)
+            {
+                StreamAvailable = false;
+                StreamReason = "尚未开启账号结果同步（可在「电脑 -> 同步设置」中开启）";
+            }
+            return;
+        }
+
+        if (forceReset)
+        {
+            StreamId = "";
+            StreamMaxSeq = 0;
+        }
+
+        StreamLoading = true;
+        var reqDepth = StreamDepth;
+        var reqAfter = forceReset ? 0 : StreamMaxSeq;
+        var reqStreamId = forceReset ? "" : StreamId;
+        try
+        {
+            var query = new List<(string Key, string Value)>
+            {
+                ("task_id", TaskId),
+                ("after_seq", reqAfter.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ("depth", reqDepth)
+            };
+            if (!string.IsNullOrEmpty(reqStreamId))
+                query.Add(("stream_id", reqStreamId));
+
+            var res = await _hub.Api.JsonAsync<TaskStreamResponseDto>(
+                _hub.Origin, "/api/native/tasks/stream", HttpMethod.Get,
+                token: _token, query: query, ct: _cts.Token);
+            if (!IsActive || reqDepth != StreamDepth) return;
+
+            StreamSupported = res.Supported;
+            if (!res.Available)
+            {
+                StreamAvailable = false;
+                StreamReason = string.IsNullOrWhiteSpace(res.Reason) ? "正在等待电脑同步实时对话流…" : res.Reason!;
+                Notify();
+                return;
+            }
+
+            StreamAvailable = true;
+            StreamReason = "";
+            if (!string.IsNullOrWhiteSpace(res.StreamId))
+                StreamId = res.StreamId!;
+            if (!string.IsNullOrWhiteSpace(res.Model))
+                StreamModel = res.Model!;
+            LiveActivity = res.LiveActivity ?? "";
+            HistoryTruncated = res.HistoryTruncated;
+            if (res.SessionDiff is not null)
+                SessionDiff = res.SessionDiff;
+
+            if (!res.Unchanged)
+            {
+                if (res.Reset || reqAfter == 0)
+                {
+                    StreamItems.Clear();
+                    StreamMaxSeq = 0;
+                }
+
+                if (res.Items is { Count: > 0 } incoming)
+                {
+                    foreach (var item in incoming)
+                    {
+                        var existingIdx = StreamItems.FindIndex(x => x.Seq == item.Seq || (!string.IsNullOrEmpty(item.Id) && x.Id == item.Id));
+                        if (existingIdx >= 0)
+                            StreamItems[existingIdx] = item;
+                        else
+                            StreamItems.Add(item);
+                        if (item.Seq > StreamMaxSeq)
+                            StreamMaxSeq = item.Seq;
+                    }
+                    StreamItems.Sort((a, b) => a.Seq.CompareTo(b.Seq));
+                }
+            }
+            Notify();
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!IsActive) return;
+            if (StreamItems.Count == 0)
+                StreamReason = ex is MonitorApiException apiEx ? apiEx.Message : "暂时无法读取实时会话流";
+            _hub.HandleApiError(ex, _token, showAlert: false);
+            Notify();
+        }
+        finally
+        {
+            StreamLoading = false;
+        }
+    }
+
+    public async Task SetStreamDepthAsync(string depth)
+    {
+        var normalized = depth == "full" ? "full" : "light";
+        if (StreamDepth == normalized) return;
+        StreamDepth = normalized;
+        LoadedStreamDetails.Clear();
+        Notify();
+        await LoadStreamAsync(forceReset: true);
+    }
+
+    public async Task FetchStreamItemDetailAsync(string itemId)
+    {
+        if (!IsActive || !_hub.SyncOutput || string.IsNullOrWhiteSpace(itemId)) return;
+        if (LoadedStreamDetails.ContainsKey(itemId) || !LoadingStreamDetailIds.Add(itemId)) return;
+        Notify();
+        try
+        {
+            var detail = await _hub.Api.JsonAsync<StreamItemDetailDto>(
+                _hub.Origin, "/api/native/tasks/stream/item", HttpMethod.Get,
+                token: _token, query: [("task_id", TaskId), ("item_id", itemId)], ct: _cts.Token);
+            if (!IsActive) return;
+            LoadedStreamDetails[itemId] = detail;
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (IsActive) _hub.HandleApiError(ex, _token, showAlert: false);
+        }
+        finally
+        {
+            LoadingStreamDetailIds.Remove(itemId);
             Notify();
         }
     }

@@ -114,8 +114,8 @@ public static class UiKit
     public static byte ComputeWallpaperVeilAlpha(double opacity, bool dark)
     {
         var clamped = Math.Clamp(opacity, 0.05, 0.95);
-        // Smooth optical curve: 5% -> ~93% veil, 50% -> ~50% veil, 95% -> ~7% veil
-        var veilRatio = Math.Clamp(1.0 - clamped * (dark ? 0.96 : 0.97), 0.05, 0.95);
+        // High-clarity Mica-like neutral veil so warm/saturated Bing wallpapers add subtle atmosphere without turning surfaces muddy
+        var veilRatio = Math.Clamp(1.0 - clamped * (dark ? 0.46 : 0.38), dark ? 0.52 : 0.62, 0.97);
         return (byte)Math.Round(veilRatio * 255.0);
     }
 
@@ -137,139 +137,105 @@ public static class UiKit
         ActiveWallpaperBlur = Math.Clamp(wallpaperBlur ?? defaults.Blur, 0.0, 32.0);
 
         var hasWp = wallpaper is not null && ActiveBackgroundMode is "bing" or "custom";
-        // When wallpaper shines through strongly, make cards genuinely translucent crystal while keeping high text contrast
-        var crystalFactor = hasWp ? (1.0 - Math.Clamp((ActiveWallpaperOpacity - 0.20) * 0.30, 0.0, 0.24)) : 1.0;
-        byte ScaleAlpha(byte baseAlpha) => (byte)Math.Clamp(Math.Round(baseAlpha * crystalFactor), 0x8A, 0xFC);
+        // Cards retain crisp high-opacity desktop surfaces (>= 95%) even when wallpaper is active so cards never look dingy or brown
+        var cardFactor = hasWp ? (1.0 - Math.Clamp((ActiveWallpaperOpacity - 0.25) * 0.06, 0.0, 0.045)) : 1.0;
+        var chromeFactor = hasWp ? (1.0 - Math.Clamp((ActiveWallpaperOpacity - 0.25) * 0.12, 0.0, 0.08)) : 1.0;
+        byte ScaleCardAlpha(byte baseAlpha) => (byte)Math.Clamp(Math.Round(baseAlpha * cardFactor), 0xEE, 0xFF);
+        byte ScaleChromeAlpha(byte baseAlpha) => (byte)Math.Clamp(Math.Round(baseAlpha * chromeFactor), 0xDC, 0xFF);
 
         var (cTop, cMid, cBot) = (dark, ActiveBackgroundMode) switch
         {
-            (true, "sand") => (Color.FromRgb(0x19, 0x16, 0x14), Color.FromRgb(0x20, 0x1C, 0x19), Color.FromRgb(0x16, 0x13, 0x11)),
-            (true, "mist") => (Color.FromRgb(0x11, 0x1A, 0x17), Color.FromRgb(0x16, 0x21, 0x1E), Color.FromRgb(0x0F, 0x17, 0x15)),
-            (true, "blue") => (Color.FromRgb(0x0F, 0x18, 0x24), Color.FromRgb(0x14, 0x20, 0x2F), Color.FromRgb(0x0E, 0x16, 0x22)),
-            (true, _) => (Color.FromRgb(0x10, 0x17, 0x1F), Color.FromRgb(0x15, 0x1E, 0x28), Color.FromRgb(0x11, 0x19, 0x23)),
-            (false, "sand") => (Color.FromRgb(0xF5, 0xEF, 0xE5), Color.FromRgb(0xFA, 0xF7, 0xF1), Color.FromRgb(0xF0, 0xE8, 0xDC)),
-            (false, "mist") => (Color.FromRgb(0xE6, 0xF1, 0xEB), Color.FromRgb(0xF2, 0xF8, 0xF4), Color.FromRgb(0xE1, 0xED, 0xE7)),
-            (false, "blue") => (Color.FromRgb(0xE0, 0xEC, 0xF8), Color.FromRgb(0xEE, 0xF5, 0xFC), Color.FromRgb(0xDB, 0xE8, 0xF6)),
-            (false, _) => (Color.FromRgb(0xE8, 0xEF, 0xF7), Color.FromRgb(0xF3, 0xF7, 0xFC), Color.FromRgb(0xE4, 0xED, 0xF6))
+            (true, "sand") => (Color.FromRgb(0x14, 0x13, 0x12), Color.FromRgb(0x18, 0x16, 0x14), Color.FromRgb(0x12, 0x11, 0x10)),
+            (true, "mist") => (Color.FromRgb(0x0F, 0x15, 0x14), Color.FromRgb(0x13, 0x1A, 0x18), Color.FromRgb(0x0D, 0x13, 0x12)),
+            (true, "blue") => (Color.FromRgb(0x0D, 0x13, 0x1B), Color.FromRgb(0x11, 0x18, 0x22), Color.FromRgb(0x0C, 0x11, 0x18)),
+            (true, _) => (Color.FromRgb(0x0F, 0x13, 0x18), Color.FromRgb(0x11, 0x16, 0x1C), Color.FromRgb(0x0E, 0x12, 0x17)),
+            (false, "sand") => (Color.FromRgb(0xF9, 0xF7, 0xF3), Color.FromRgb(0xF6, 0xF3, 0xEE), Color.FromRgb(0xF2, 0xEE, 0xE7)),
+            (false, "mist") => (Color.FromRgb(0xF4, 0xF8, 0xF6), Color.FromRgb(0xF0, 0xF5, 0xF2), Color.FromRgb(0xEC, 0xF2, 0xEE)),
+            (false, "blue") => (Color.FromRgb(0xF2, 0xF6, 0xFB), Color.FromRgb(0xEE, 0xF3, 0xFA), Color.FromRgb(0xE9, 0xF0, 0xF8)),
+            (false, _) => (Color.FromRgb(0xF7, 0xF8, 0xFA), Color.FromRgb(0xF3, 0xF5, 0xF8), Color.FromRgb(0xEF, 0xF2, 0xF6))
         };
 
         if (dark)
         {
             BgBrush = new SolidColorBrush(cMid);
             BgBrush.Freeze();
-            HeaderBrush = Hex(0x17, 0x1F, 0x28);
-            SidebarBrush = Hex(0x1A, 0x23, 0x2D);
-            SurfaceBrush = Hex(0x20, 0x2A, 0x35);
-            SoftBrush = Hex(0x2A, 0x37, 0x45);
-            HoverBrush = HexA(0xB8, 0x2C, 0x3B, 0x4B);
-            LineBrush = HexA(0x78, 0x3D, 0x50, 0x63);
-            TextBrush = Hex(0xF3, 0xF6, 0xFA);
-            MutedBrush = Hex(0x9E, 0xAD, 0xBC);
+            HeaderBrush = Hex(0x11, 0x16, 0x1C);
+            SidebarBrush = Hex(0x14, 0x1A, 0x21);
+            SurfaceBrush = Hex(0x18, 0x1F, 0x27);
+            SoftBrush = Hex(0x1E, 0x27, 0x31);
+            HoverBrush = HexA(0xCC, 0x22, 0x2C, 0x38);
+            LineBrush = HexA(0x96, 0x2A, 0x36, 0x44);
+            TextBrush = Hex(0xF2, 0xF5, 0xF9);
+            MutedBrush = Hex(0x8E, 0x9D, 0xAD);
             AccentBrush = Hex(0xAF, 0xC8, 0xDF);
             AccentHoverBrush = Hex(0xC2, 0xD7, 0xEB);
-            OnAccentBrush = Hex(0x13, 0x1A, 0x22);
+            OnAccentBrush = Hex(0x10, 0x16, 0x1D);
             ClaudeInkBrush = Hex(0xE5, 0x98, 0x72);
             CodexInkBrush = Hex(0x34, 0xD3, 0x99);
             AgyInkBrush = Hex(0x81, 0x8C, 0xF8);
-            LiveCyanBrush = Hex(0x4C, 0xC9, 0xF0);
+            LiveCyanBrush = Hex(0x38, 0xBD, 0xF8);
             GateAmberBrush = Hex(0xF5, 0x9E, 0x0B);
             OkEmeraldBrush = Hex(0x34, 0xD3, 0x99);
             ErrCoralBrush = Hex(0xFB, 0x71, 0x85);
-            GreenBrush = Hex(0x6C, 0xCB, 0x98);
+            GreenBrush = Hex(0x4A, 0xDE, 0x80);
             WarningBrush = Hex(0xF2, 0xBE, 0x68);
             DangerBrush = Hex(0xF2, 0x8B, 0x8B);
 
             CanvasBrush = DiagonalGradient((0.0, cTop), (0.5, cMid), (1.0, cBot));
             MicaCanvasBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0xC6, cTop.R, cTop.G, cTop.B)),
-                (0.5, Color.FromArgb(0xD6, cMid.R, cMid.G, cMid.B)),
-                (1.0, Color.FromArgb(0xC6, cBot.R, cBot.G, cBot.B)));
-            GlassHeaderBrush = VerticalGradient(
-                Color.FromArgb(hasWp ? (byte)0x86 : (byte)0x90, 0x16, 0x1F, 0x29),
-                Color.FromArgb(0x18, 0x16, 0x1F, 0x28));
-            GlassRailBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xCC), 0x26, 0x34, 0x43),
-                Color.FromArgb(ScaleAlpha(0xDA), 0x1A, 0x24, 0x2F));
-            GlassCardBrush = VerticalGradient(
-                (0.0, Color.FromArgb(ScaleAlpha(0xDB), 0x2A, 0x38, 0x47)),
-                (0.52, Color.FromArgb(ScaleAlpha(0xC6), 0x20, 0x2B, 0x37)),
-                (1.0, Color.FromArgb(ScaleAlpha(0xD2), 0x1C, 0x26, 0x31)));
-            GlassCardHoverBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xEB), 0x31, 0x42, 0x54),
-                Color.FromArgb(ScaleAlpha(0xDA), 0x24, 0x31, 0x3F));
-            GlassSelectedCardBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xEE), 0x34, 0x48, 0x5C),
-                Color.FromArgb(ScaleAlpha(0xDC), 0x27, 0x37, 0x48));
-            GlassRimBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0x88, 0x9E, 0xB6, 0xCE)),
-                (0.48, Color.FromArgb(0x28, 0x54, 0x68, 0x7B)),
-                (1.0, Color.FromArgb(0x56, 0x70, 0x85, 0x99)));
-            GlassSubtleRimBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0x5A, 0x8A, 0xA2, 0xBA)),
-                (1.0, Color.FromArgb(0x28, 0x4B, 0x5E, 0x70)));
-            GlassTrackBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xA6), 0x15, 0x1E, 0x27),
-                Color.FromArgb(ScaleAlpha(0xBA), 0x1B, 0x25, 0x30));
-            GlassChromeCapsuleBrush = VerticalGradient(
-                (0.0, Color.FromArgb(0xCA, 0x2A, 0x3A, 0x4B)),
-                (0.55, Color.FromArgb(0xBA, 0x1F, 0x2C, 0x39)),
-                (1.0, Color.FromArgb(0xC2, 0x1A, 0x25, 0x31)));
-            GlassChromeCapsuleRimBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0x88, 0xAE, 0xC6, 0xDE)),
-                (0.5, Color.FromArgb(0x3C, 0x66, 0x7D, 0x94)),
-                (1.0, Color.FromArgb(0x5C, 0x80, 0x98, 0xB0)));
-            GlassTrayBrush = VerticalGradient(
-                Color.FromArgb(0xEA, 0x4E, 0x65, 0x7C),
-                Color.FromArgb(0xD2, 0x38, 0x4A, 0x5D));
-            GlassTrayRimBrush = HexA(0x84, 0x9A, 0xB3, 0xCC);
-            GlassButtonBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xD2), 0x2D, 0x3B, 0x4B),
-                Color.FromArgb(ScaleAlpha(0xBC), 0x23, 0x2F, 0x3C));
-            GlassButtonHoverBrush = VerticalGradient(
-                Color.FromArgb(0xEA, 0x38, 0x4A, 0x5D),
-                Color.FromArgb(0xD8, 0x2C, 0x3B, 0x4B));
-            GlassInputBrush = HexA(ScaleAlpha(0xCA), 0x18, 0x21, 0x2A);
+                (0.0, Color.FromArgb(0xE8, cTop.R, cTop.G, cTop.B)),
+                (0.5, Color.FromArgb(0xF0, cMid.R, cMid.G, cMid.B)),
+                (1.0, Color.FromArgb(0xE8, cBot.R, cBot.G, cBot.B)));
+            GlassHeaderBrush = Brushes.Transparent;
+            GlassRailBrush = HexA(ScaleChromeAlpha(0xF4), 0x14, 0x1A, 0x21);
+            GlassCardBrush = HexA(ScaleCardAlpha(0xF8), 0x17, 0x1E, 0x26);
+            GlassCardHoverBrush = HexA(ScaleCardAlpha(0xFC), 0x1C, 0x25, 0x2F);
+            GlassSelectedCardBrush = HexA(ScaleCardAlpha(0xFE), 0x1F, 0x2B, 0x38);
+            GlassRimBrush = HexA(0xCC, 0x27, 0x33, 0x40);
+            GlassSubtleRimBrush = HexA(0x9E, 0x24, 0x2F, 0x3C);
+            GlassTrackBrush = HexA(ScaleChromeAlpha(0xEC), 0x12, 0x18, 0x1E);
+            GlassChromeCapsuleBrush = HexA(0xE8, 0x1A, 0x22, 0x2C);
+            GlassChromeCapsuleRimBrush = HexA(0xAA, 0x2B, 0x38, 0x46);
+            GlassTrayBrush = HexA(0xFA, 0x24, 0x30, 0x3D);
+            GlassTrayRimBrush = HexA(0xAA, 0x36, 0x46, 0x58);
+            GlassButtonBrush = HexA(ScaleCardAlpha(0xF4), 0x1D, 0x26, 0x30);
+            GlassButtonHoverBrush = HexA(0xFA, 0x26, 0x32, 0x40);
+            GlassInputBrush = HexA(ScaleCardAlpha(0xF6), 0x12, 0x17, 0x1D);
             TopSpecularSheenBrush = HorizontalGradient(
                 (0.0, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
-                (0.25, Color.FromArgb(0x2A, 0xD8, 0xEA, 0xFC)),
-                (0.5, Color.FromArgb(0x3C, 0xEE, 0xF6, 0xFF)),
-                (0.75, Color.FromArgb(0x2A, 0xD8, 0xEA, 0xFC)),
+                (0.5, Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF)),
                 (1.0, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)));
-            SplitDividerBrush = VerticalGradient(
-                (0.0, Color.FromArgb(0x00, 0x84, 0x9B, 0xB2)),
-                (0.18, Color.FromArgb(0x46, 0x84, 0x9B, 0xB2)),
-                (0.82, Color.FromArgb(0x46, 0x84, 0x9B, 0xB2)),
-                (1.0, Color.FromArgb(0x00, 0x84, 0x9B, 0xB2)));
-            AmbientGlowPrimaryBrush = RadialGlow(Color.FromArgb(0x40, 0x4B, 0x7B, 0xAA));
-            AmbientGlowSecondaryBrush = RadialGlow(Color.FromArgb(0x2A, 0x94, 0x6F, 0x57));
-            AmbientGlowCenterBrush = RadialGlow(Color.FromArgb(0x1E, 0x62, 0x8D, 0xB4));
+            SplitDividerBrush = HexA(0x88, 0x24, 0x2F, 0x3B);
+            AmbientGlowPrimaryBrush = RadialGlow(Color.FromArgb(0x14, 0x46, 0x69, 0x87));
+            AmbientGlowSecondaryBrush = RadialGlow(Color.FromArgb(0x0E, 0x6E, 0x5A, 0x4B));
+            AmbientGlowCenterBrush = RadialGlow(Color.FromArgb(0x0A, 0x52, 0x7A, 0x9E));
 
             UpdateDynamicResources(
-                scrollIdle: Color.FromArgb(0x40, 0xA9, 0xB8, 0xC6),
-                scrollHover: Color.FromArgb(0x8C, 0xAF, 0xC8, 0xDF),
+                scrollIdle: Color.FromArgb(0x38, 0x9E, 0xAD, 0xBC),
+                scrollHover: Color.FromArgb(0x84, 0xAF, 0xC8, 0xDF),
                 accent: Color.FromRgb(0xAF, 0xC8, 0xDF),
-                onAccent: Color.FromRgb(0x13, 0x1A, 0x22),
-                ctrlBg: Color.FromArgb(0xC8, 0x1B, 0x25, 0x30),
-                ctrlBorder: Color.FromArgb(0x98, 0x5B, 0x70, 0x85),
-                ctrlHover: Color.FromArgb(0xE0, 0x27, 0x35, 0x44),
-                tipBg: Color.FromArgb(0xF4, 0x1A, 0x24, 0x2E),
-                tipBorder: Color.FromArgb(0x66, 0xAF, 0xC8, 0xDF),
-                tipText: Color.FromRgb(0xF3, 0xF6, 0xFA));
+                onAccent: Color.FromRgb(0x10, 0x16, 0x1D),
+                ctrlBg: Color.FromArgb(0xF2, 0x16, 0x1D, 0x24),
+                ctrlBorder: Color.FromArgb(0xCC, 0x2A, 0x37, 0x45),
+                ctrlHover: Color.FromArgb(0xFA, 0x20, 0x2A, 0x35),
+                tipBg: Color.FromArgb(0xF8, 0x18, 0x20, 0x29),
+                tipBorder: Color.FromArgb(0x66, 0x3A, 0x4B, 0x5C),
+                tipText: Color.FromRgb(0xF2, 0xF5, 0xF9));
         }
         else
         {
             BgBrush = new SolidColorBrush(cMid);
             BgBrush.Freeze();
-            HeaderBrush = Hex(0xF6, 0xF9, 0xFC);
-            SidebarBrush = Hex(0xEA, 0xF0, 0xF6);
+            HeaderBrush = Hex(0xF5, 0xF7, 0xFA);
+            SidebarBrush = Hex(0xFA, 0xFB, 0xFC);
             SurfaceBrush = Hex(0xFF, 0xFF, 0xFF);
-            SoftBrush = Hex(0xE3, 0xEC, 0xF4);
-            HoverBrush = HexA(0xC8, 0xE6, 0xEF, 0xF7);
-            LineBrush = HexA(0x98, 0xCF, 0xDC, 0xE8);
-            TextBrush = Hex(0x1C, 0x25, 0x2E);
-            MutedBrush = Hex(0x5A, 0x68, 0x76);
+            SoftBrush = Hex(0xED, 0xF1, 0xF6);
+            HoverBrush = HexA(0xE0, 0xEA, 0xEF, 0xF5);
+            LineBrush = HexA(0xD0, 0xDE, 0xE5, 0xED);
+            TextBrush = Hex(0x16, 0x1D, 0x25);
+            MutedBrush = Hex(0x5E, 0x6B, 0x7A);
             AccentBrush = Hex(0x46, 0x69, 0x87);
-            AccentHoverBrush = Hex(0x37, 0x59, 0x74);
+            AccentHoverBrush = Hex(0x38, 0x58, 0x73);
             OnAccentBrush = Hex(0xFF, 0xFF, 0xFF);
             ClaudeInkBrush = Hex(0x96, 0x66, 0x4F);
             CodexInkBrush = Hex(0x0D, 0x8A, 0x6A);
@@ -278,85 +244,49 @@ public static class UiKit
             GateAmberBrush = Hex(0xB4, 0x53, 0x09);
             OkEmeraldBrush = Hex(0x05, 0x96, 0x69);
             ErrCoralBrush = Hex(0xE1, 0x1D, 0x48);
-            GreenBrush = Hex(0x2B, 0x7A, 0x57);
+            GreenBrush = Hex(0x1E, 0x84, 0x5B);
             WarningBrush = Hex(0x9A, 0x64, 0x16);
             DangerBrush = Hex(0xB4, 0x3C, 0x3C);
 
-            CanvasBrush = DiagonalGradient((0.0, cTop), (0.48, cMid), (1.0, cBot));
+            CanvasBrush = DiagonalGradient((0.0, cTop), (0.5, cMid), (1.0, cBot));
             MicaCanvasBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0xCA, cTop.R, cTop.G, cTop.B)),
-                (0.5, Color.FromArgb(0xD8, cMid.R, cMid.G, cMid.B)),
-                (1.0, Color.FromArgb(0xCA, cBot.R, cBot.G, cBot.B)));
-            GlassHeaderBrush = VerticalGradient(
-                Color.FromArgb(hasWp ? (byte)0x8A : (byte)0x94, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0x1C, 0xF1, 0xF6, 0xFB));
-            GlassRailBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xCE), 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(ScaleAlpha(0xB8), 0xEE, 0xF4, 0xFA));
-            GlassCardBrush = VerticalGradient(
-                (0.0, Color.FromArgb(ScaleAlpha(0xEC), 0xFF, 0xFF, 0xFF)),
-                (0.55, Color.FromArgb(ScaleAlpha(0xD4), 0xF9, 0xFC, 0xFF)),
-                (1.0, Color.FromArgb(ScaleAlpha(0xDF), 0xF1, 0xF6, 0xFC)));
-            GlassCardHoverBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xF8), 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(ScaleAlpha(0xEA), 0xF3, 0xF8, 0xFD));
-            GlassSelectedCardBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xF6), 0xE7, 0xF0, 0xF9),
-                Color.FromArgb(ScaleAlpha(0xE8), 0xDB, 0xE8, 0xF4));
-            GlassRimBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF)),
-                (0.5, Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)),
-                (1.0, Color.FromArgb(0xBC, 0xC4, 0xD4, 0xE4)));
-            GlassSubtleRimBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0xEE, 0xFF, 0xFF, 0xFF)),
-                (1.0, Color.FromArgb(0x9E, 0xCA, 0xD8, 0xE6)));
-            GlassTrackBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0x9C), 0xDB, 0xE5, 0xEF),
-                Color.FromArgb(ScaleAlpha(0x86), 0xE6, 0xEE, 0xF7));
-            GlassChromeCapsuleBrush = VerticalGradient(
-                (0.0, Color.FromArgb(0xCE, 0xFF, 0xFF, 0xFF)),
-                (0.55, Color.FromArgb(0xB8, 0xF4, 0xF9, 0xFE)),
-                (1.0, Color.FromArgb(0xC2, 0xEA, 0xF2, 0xFA)));
-            GlassChromeCapsuleRimBrush = DiagonalGradient(
-                (0.0, Color.FromArgb(0xEE, 0xFF, 0xFF, 0xFF)),
-                (0.5, Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
-                (1.0, Color.FromArgb(0xAE, 0xBD, 0xCE, 0xDF)));
-            GlassTrayBrush = VerticalGradient(
-                Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xE6, 0xE5, 0xEE, 0xF7));
-            GlassTrayRimBrush = HexA(0xF6, 0xFF, 0xFF, 0xFF);
-            GlassButtonBrush = VerticalGradient(
-                Color.FromArgb(ScaleAlpha(0xE2), 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(ScaleAlpha(0xC8), 0xE8, 0xF0, 0xF8));
-            GlassButtonHoverBrush = VerticalGradient(
-                Color.FromArgb(0xF8, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0xE2, 0xDC, 0xE8, 0xF4));
-            GlassInputBrush = HexA(ScaleAlpha(0xDC), 0xFF, 0xFF, 0xFF);
+                (0.0, Color.FromArgb(0xEC, cTop.R, cTop.G, cTop.B)),
+                (0.5, Color.FromArgb(0xF4, cMid.R, cMid.G, cMid.B)),
+                (1.0, Color.FromArgb(0xEC, cBot.R, cBot.G, cBot.B)));
+            GlassHeaderBrush = Brushes.Transparent;
+            GlassRailBrush = HexA(ScaleChromeAlpha(0xF6), 0xFA, 0xFB, 0xFC);
+            GlassCardBrush = HexA(ScaleCardAlpha(0xFC), 0xFF, 0xFF, 0xFF);
+            GlassCardHoverBrush = HexA(ScaleCardAlpha(0xFF), 0xF8, 0xFA, 0xFD);
+            GlassSelectedCardBrush = HexA(ScaleCardAlpha(0xFE), 0xED, 0xF4, 0xFB);
+            GlassRimBrush = HexA(0xE8, 0xDF, 0xE6, 0xEE);
+            GlassSubtleRimBrush = HexA(0xCC, 0xE2, 0xE8, 0xF0);
+            GlassTrackBrush = HexA(ScaleChromeAlpha(0xEE), 0xEB, 0xEF, 0xF5);
+            GlassChromeCapsuleBrush = HexA(0xF2, 0xFF, 0xFF, 0xFF);
+            GlassChromeCapsuleRimBrush = HexA(0xD8, 0xDC, 0xE4, 0xEC);
+            GlassTrayBrush = HexA(0xFF, 0xFF, 0xFF, 0xFF);
+            GlassTrayRimBrush = HexA(0xD0, 0xD8, 0xE1, 0xEB);
+            GlassButtonBrush = HexA(ScaleCardAlpha(0xFA), 0xFF, 0xFF, 0xFF);
+            GlassButtonHoverBrush = HexA(0xFF, 0xF0, 0xF4, 0xF9);
+            GlassInputBrush = HexA(ScaleCardAlpha(0xFC), 0xFF, 0xFF, 0xFF);
             TopSpecularSheenBrush = HorizontalGradient(
                 (0.0, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
-                (0.22, Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF)),
-                (0.5, Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)),
-                (0.78, Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF)),
+                (0.5, Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)),
                 (1.0, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)));
-            SplitDividerBrush = VerticalGradient(
-                (0.0, Color.FromArgb(0x00, 0xBD, 0xCC, 0xDC)),
-                (0.16, Color.FromArgb(0x88, 0xBD, 0xCC, 0xDC)),
-                (0.84, Color.FromArgb(0x88, 0xBD, 0xCC, 0xDC)),
-                (1.0, Color.FromArgb(0x00, 0xBD, 0xCC, 0xDC)));
-            AmbientGlowPrimaryBrush = RadialGlow(Color.FromArgb(0x36, 0x67, 0x98, 0xC6));
-            AmbientGlowSecondaryBrush = RadialGlow(Color.FromArgb(0x26, 0xCA, 0xAA, 0x8F));
-            AmbientGlowCenterBrush = RadialGlow(Color.FromArgb(0x20, 0x88, 0xB2, 0xD8));
+            SplitDividerBrush = HexA(0xB0, 0xDF, 0xE6, 0xEE);
+            AmbientGlowPrimaryBrush = RadialGlow(Color.FromArgb(0x10, 0x46, 0x69, 0x87));
+            AmbientGlowSecondaryBrush = RadialGlow(Color.FromArgb(0x0A, 0xB8, 0x9F, 0x8A));
+            AmbientGlowCenterBrush = RadialGlow(Color.FromArgb(0x08, 0x7A, 0xA2, 0xC8));
 
             UpdateDynamicResources(
-                scrollIdle: Color.FromArgb(0x36, 0x5C, 0x69, 0x77),
-                scrollHover: Color.FromArgb(0x7E, 0x46, 0x69, 0x87),
+                scrollIdle: Color.FromArgb(0x30, 0x5E, 0x6B, 0x7A),
+                scrollHover: Color.FromArgb(0x78, 0x46, 0x69, 0x87),
                 accent: Color.FromRgb(0x46, 0x69, 0x87),
                 onAccent: Color.FromRgb(0xFF, 0xFF, 0xFF),
-                ctrlBg: Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF),
-                ctrlBorder: Color.FromArgb(0xCC, 0xB6, 0xC5, 0xD4),
-                ctrlHover: Color.FromArgb(0xF2, 0xEC, 0xF3, 0xF9),
-                tipBg: Color.FromArgb(0xF2, 0x1E, 0x27, 0x30),
-                tipBorder: Color.FromArgb(0x48, 0xAF, 0xC8, 0xDF),
+                ctrlBg: Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF),
+                ctrlBorder: Color.FromArgb(0xE0, 0xD8, 0xE1, 0xEB),
+                ctrlHover: Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFA),
+                tipBg: Color.FromArgb(0xF8, 0x18, 0x20, 0x29),
+                tipBorder: Color.FromArgb(0x48, 0x3A, 0x4B, 0x5C),
                 tipText: Color.FromRgb(0xF5, 0xF8, 0xFC));
         }
     }
@@ -730,15 +660,15 @@ public static class UiKit
             IsHitTestVisible = false,
             CacheMode = new BitmapCache(),
             CornerRadius = new CornerRadius(radius),
-            Background = IsDark ? HexA(0x58, 0x08, 0x0E, 0x14) : HexA(0x38, 0xD4, 0xE0, 0xEC),
-            Margin = new Thickness(1.5),
+            Background = IsDark ? HexA(0x42, 0x06, 0x0A, 0x0E) : HexA(0x28, 0xD8, 0xE2, 0xEC),
+            Margin = new Thickness(1),
             Effect = new DropShadowEffect
             {
-                Color = IsDark ? Colors.Black : Color.FromRgb(0x16, 0x32, 0x4E),
-                BlurRadius = 26,
-                ShadowDepth = 6,
+                Color = IsDark ? Colors.Black : Color.FromRgb(0x12, 0x20, 0x30),
+                BlurRadius = 14,
+                ShadowDepth = 3,
                 Direction = 270,
-                Opacity = IsDark ? 0.30 : 0.085
+                Opacity = IsDark ? 0.24 : 0.055
             }
         };
         var surface = new Border
@@ -1491,17 +1421,17 @@ public static class UiKit
         return btn;
     }
 
-    private enum MacGlyphKind { Minimize, Zoom, Restore, Close }
+    private enum WinCaptionGlyphKind { Minimize, Maximize, Restore, Close }
 
     /// <summary>
-    /// Direct 1:1 DIP vector renderer for authentic macOS traffic-light symbols (zero ScaleTransform sub-pixel blur).
+    /// Crisp 1:1 pixel-snapped vector renderer for authentic Windows 11 caption glyphs.
     /// </summary>
-    private sealed class MacTrafficGlyph : FrameworkElement
+    private sealed class WinCaptionGlyph : FrameworkElement
     {
-        public MacGlyphKind Kind { get; set; }
+        public WinCaptionGlyphKind Kind { get; set; }
         public Brush Ink { get; set; }
 
-        public MacTrafficGlyph(MacGlyphKind kind, Brush ink, double size)
+        public WinCaptionGlyph(WinCaptionGlyphKind kind, Brush ink, double size)
         {
             Kind = kind;
             Ink = ink;
@@ -1518,201 +1448,126 @@ public static class UiKit
             var h = ActualHeight > 0 ? ActualHeight : Height;
             if (w <= 0 || h <= 0) return;
 
-            var cx = w / 2.0;
-            var cy = h / 2.0;
+            var cx = Math.Round(w / 2.0);
+            var cy = Math.Round(h / 2.0);
+            var pen = new Pen(Ink, 1.05)
+            {
+                StartLineCap = PenLineCap.Flat,
+                EndLineCap = PenLineCap.Flat,
+                LineJoin = PenLineJoin.Miter
+            };
 
             switch (Kind)
             {
-                case MacGlyphKind.Minimize:
-                    dc.DrawRoundedRectangle(Ink, null, new Rect(cx - 2.9, cy - 0.68, 5.8, 1.36), 0.68, 0.68);
-                    break;
-
-                case MacGlyphKind.Zoom:
+                case WinCaptionGlyphKind.Minimize:
                 {
-                    // Authentic macOS Green Zoom symbol: two crisp solid opposing right-triangles forming a diagonal-split square
+                    var half = w >= 11.5 ? 4.8 : 3.8;
+                    dc.DrawLine(pen, new Point(cx - half, cy + 0.5), new Point(cx + half, cy + 0.5));
+                    break;
+                }
+                case WinCaptionGlyphKind.Maximize:
+                {
+                    var box = w >= 11.5 ? 9.0 : 7.5;
+                    var left = Math.Round(cx - box / 2.0) + 0.5;
+                    var top = Math.Round(cy - box / 2.0) + 0.5;
+                    dc.DrawRoundedRectangle(null, pen, new Rect(left, top, box, box), 1.0, 1.0);
+                    break;
+                }
+                case WinCaptionGlyphKind.Restore:
+                {
+                    var box = w >= 11.5 ? 7.2 : 6.2;
+                    var offset = 2.0;
+                    var frontLeft = Math.Round(cx - box / 2.0 - 0.8) + 0.5;
+                    var frontTop = Math.Round(cy - box / 2.0 + 0.8) + 0.5;
+                    dc.DrawRoundedRectangle(null, pen, new Rect(frontLeft, frontTop, box, box), 0.9, 0.9);
+
+                    var backLeft = frontLeft + offset;
+                    var backTop = frontTop - offset;
                     var g = new StreamGeometry();
                     using (var ctx = g.Open())
                     {
-                        ctx.BeginFigure(new Point(cx - 2.55, cy - 2.55), isFilled: true, isClosed: true);
-                        ctx.LineTo(new Point(cx + 1.25, cy - 2.55), isStroked: false, isSmoothJoin: false);
-                        ctx.LineTo(new Point(cx - 2.55, cy + 1.25), isStroked: false, isSmoothJoin: false);
-
-                        ctx.BeginFigure(new Point(cx + 2.55, cy + 2.55), isFilled: true, isClosed: true);
-                        ctx.LineTo(new Point(cx - 1.25, cy + 2.55), isStroked: false, isSmoothJoin: false);
-                        ctx.LineTo(new Point(cx + 2.55, cy - 1.25), isStroked: false, isSmoothJoin: false);
+                        ctx.BeginFigure(new Point(backLeft, frontTop), isFilled: false, isClosed: false);
+                        ctx.LineTo(new Point(backLeft, backTop), isStroked: true, isSmoothJoin: false);
+                        ctx.LineTo(new Point(backLeft + box, backTop), isStroked: true, isSmoothJoin: false);
+                        ctx.LineTo(new Point(backLeft + box, backTop + box), isStroked: true, isSmoothJoin: false);
+                        ctx.LineTo(new Point(frontLeft + box, backTop + box), isStroked: true, isSmoothJoin: false);
                     }
                     g.Freeze();
-                    dc.DrawGeometry(Ink, null, g);
+                    dc.DrawGeometry(null, pen, g);
                     break;
                 }
-
-                case MacGlyphKind.Restore:
+                case WinCaptionGlyphKind.Close:
                 {
-                    // Opposing solid triangles pointing inward toward center
-                    var g = new StreamGeometry();
-                    using (var ctx = g.Open())
-                    {
-                        ctx.BeginFigure(new Point(cx - 0.4, cy - 0.4), isFilled: true, isClosed: true);
-                        ctx.LineTo(new Point(cx - 3.0, cy - 0.4), isStroked: false, isSmoothJoin: false);
-                        ctx.LineTo(new Point(cx - 0.4, cy - 3.0), isStroked: false, isSmoothJoin: false);
-
-                        ctx.BeginFigure(new Point(cx + 0.4, cy + 0.4), isFilled: true, isClosed: true);
-                        ctx.LineTo(new Point(cx + 3.0, cy + 0.4), isStroked: false, isSmoothJoin: false);
-                        ctx.LineTo(new Point(cx + 0.4, cy + 3.0), isStroked: false, isSmoothJoin: false);
-                    }
-                    g.Freeze();
-                    dc.DrawGeometry(Ink, null, g);
-                    break;
-                }
-
-                case MacGlyphKind.Close:
-                {
-                    var pen = new Pen(Ink, 1.42)
+                    var closePen = new Pen(Ink, 1.12)
                     {
                         StartLineCap = PenLineCap.Round,
                         EndLineCap = PenLineCap.Round
                     };
-                    dc.DrawLine(pen, new Point(cx - 2.2, cy - 2.2), new Point(cx + 2.2, cy + 2.2));
-                    dc.DrawLine(pen, new Point(cx + 2.2, cy - 2.2), new Point(cx - 2.2, cy + 2.2));
+                    var half = w >= 11.5 ? 4.4 : 3.6;
+                    dc.DrawLine(closePen, new Point(cx - half, cy - half), new Point(cx + half, cy + half));
+                    dc.DrawLine(closePen, new Point(cx + half, cy - half), new Point(cx - half, cy + half));
                     break;
                 }
             }
         }
     }
 
-    private static (Button Button, Action<bool> SetClusterHover) BuildMacGlassJewel(
-        MacGlyphKind glyphKind,
+    private static Button BuildWinCaptionButton(
+        WinCaptionGlyphKind kind,
         string tooltip,
         Action onClick,
-        Brush idleFill,
-        Brush hoverFill,
-        Brush rimBrush,
-        Brush idleInk,
-        Brush hoverInk,
-        bool compact)
+        double width,
+        double height,
+        bool isClose = false,
+        CornerRadius? cornerRadius = null)
     {
-        var hitW = compact ? 19.0 : 22.0;
-        var hitH = compact ? 20.0 : 22.0;
-        var diameter = compact ? 12.5 : 13.5;
+        var idleInk = TextBrush;
+        var hoverFill = isClose
+            ? Hex(0xC4, 0x2B, 0x1C)
+            : (IsDark ? HexA(0x1F, 0xFF, 0xFF, 0xFF) : HexA(0x12, 0x00, 0x00, 0x00));
+        var hoverInk = isClose ? Brushes.White : TextBrush;
 
-        var icon = new MacTrafficGlyph(glyphKind, idleInk, diameter)
+        var glyph = new WinCaptionGlyph(kind, idleInk, width >= 40 ? 12.0 : 10.0)
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Opacity = 0.56
+            Opacity = 0.82
         };
 
-        var jewel = new Border
+        var bd = new Border
         {
-            Width = diameter,
-            Height = diameter,
-            CornerRadius = new CornerRadius(diameter / 2.0),
-            Background = idleFill,
-            BorderBrush = rimBrush,
-            BorderThickness = new Thickness(0.8),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
+            Width = width,
+            Height = height,
+            CornerRadius = cornerRadius ?? new CornerRadius(0),
+            Background = Brushes.Transparent,
             SnapsToDevicePixels = true,
-            Child = icon
+            Child = glyph
         };
 
-        var hitHost = new Grid
-        {
-            Width = hitW,
-            Height = hitH,
-            Background = Brushes.Transparent
-        };
-        hitHost.Children.Add(jewel);
-
-        var btn = BareButton(hitHost, onClick, true);
+        var btn = BareButton(bd, onClick, true);
         btn.ToolTip = tooltip;
-
-        var selfHover = false;
-        var clusterHover = false;
-
-        void SyncGlyph()
-        {
-            icon.Ink = selfHover ? hoverInk : idleInk;
-            icon.Opacity = selfHover ? 1.0 : (clusterHover ? 0.92 : 0.56);
-            icon.InvalidateVisual();
-        }
-
         btn.MouseEnter += (_, _) =>
         {
-            selfHover = true;
-            jewel.Background = hoverFill;
-            SyncGlyph();
+            bd.Background = hoverFill;
+            glyph.Ink = hoverInk;
+            glyph.Opacity = 1.0;
+            glyph.InvalidateVisual();
         };
         btn.MouseLeave += (_, _) =>
         {
-            selfHover = false;
-            jewel.Background = idleFill;
-            SyncGlyph();
+            bd.Background = Brushes.Transparent;
+            glyph.Ink = idleInk;
+            glyph.Opacity = 0.82;
+            glyph.InvalidateVisual();
         };
-
-        void OnClusterHover(bool hovered)
-        {
-            clusterHover = hovered;
-            SyncGlyph();
-        }
-
-        return (btn, OnClusterHover);
-    }
-
-    private static Grid WrapChromeCapsule(UIElement inner, double height, double radius, double padX)
-    {
-        var wrapper = new Grid
-        {
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        wrapper.Children.Add(new Border
-        {
-            IsHitTestVisible = false,
-            CacheMode = new BitmapCache(),
-            CornerRadius = new CornerRadius(radius),
-            Background = IsDark ? HexA(0x40, 0x06, 0x0C, 0x12) : HexA(0x24, 0xCC, 0xDA, 0xE8),
-            Margin = new Thickness(1),
-            Effect = new DropShadowEffect
-            {
-                Color = IsDark ? Colors.Black : Color.FromRgb(0x16, 0x32, 0x4E),
-                BlurRadius = 8,
-                ShadowDepth = 1.5,
-                Direction = 270,
-                Opacity = IsDark ? 0.28 : 0.075
-            }
-        });
-
-        var innerGrid = new Grid();
-        innerGrid.Children.Add(inner);
-        innerGrid.Children.Add(new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(Math.Max(3, radius * 0.5) - padX, 0, Math.Max(3, radius * 0.5) - padX, 0),
-            Background = TopSpecularSheenBrush,
-            IsHitTestVisible = false
-        });
-
-        wrapper.Children.Add(new Border
-        {
-            Height = height,
-            CornerRadius = new CornerRadius(radius),
-            Background = GlassChromeCapsuleBrush,
-            BorderBrush = GlassChromeCapsuleRimBrush,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(padX, 0, padX, 0),
-            SnapsToDevicePixels = true,
-            Child = innerGrid
-        });
-        return wrapper;
+        return btn;
     }
 
     /// <summary>
-    /// Mac-inspired 3-button Liquid Glass window controls:
-    /// Satin Amber (#FEBC2E) · Satin Green (#28C840) · Satin Coral Red (#FF5F57)
-    /// with 1:1 vector-drawn macOS symbols inside an architectural Liquid Glass capsule.
+    /// Authentic Windows 11 native caption buttons (Minimize, Maximize/Restore, Close with #C42B1C red hover),
+    /// flush to the top-right window edge.
     /// </summary>
-    public static FrameworkElement MacWindowControlsCapsule(
+    public static FrameworkElement WindowsCaptionControls(
         Action onMinimize,
         Action onZoomOrRestore,
         Action onClose,
@@ -1720,109 +1575,47 @@ public static class UiKit
         bool compact = false,
         string? zoomTooltip = null)
     {
-        var subtleRim = HexA(0x28, 0x00, 0x00, 0x00);
-
-        var amberIdle = VerticalGradient(Color.FromRgb(0xFE, 0xC1, 0x38), Color.FromRgb(0xF3, 0xB0, 0x1E));
-        var amberHover = VerticalGradient(Color.FromRgb(0xFF, 0xCD, 0x56), Color.FromRgb(0xFB, 0xBC, 0x2C));
-
-        var greenIdle = VerticalGradient(Color.FromRgb(0x30, 0xCE, 0x48), Color.FromRgb(0x23, 0xBA, 0x3A));
-        var greenHover = VerticalGradient(Color.FromRgb(0x42, 0xDC, 0x59), Color.FromRgb(0x2B, 0xC8, 0x43));
-
-        var redIdle = VerticalGradient(Color.FromRgb(0xFF, 0x64, 0x5C), Color.FromRgb(0xF0, 0x4E, 0x46));
-        var redHover = VerticalGradient(Color.FromRgb(0xFF, 0x78, 0x70), Color.FromRgb(0xFF, 0x5C, 0x54));
-
-        var gap = compact ? 2.5 : 3.5;
-
-        var (minBtn, minCluster) = BuildMacGlassJewel(
-            MacGlyphKind.Minimize,
-            "最小化",
-            onMinimize,
-            amberIdle,
-            amberHover,
-            subtleRim,
-            Hex(0x6B, 0x43, 0x00),
-            Hex(0x42, 0x28, 0x00),
-            compact);
-        minBtn.Margin = new Thickness(0, 0, gap, 0);
-
+        var btnW = compact ? 34.0 : 46.0;
+        var btnH = compact ? 32.0 : 38.0;
         var resolvedZoomTip = zoomTooltip ?? (isMaximized ? "向下还原" : "最大化");
-        var (zoomBtn, zoomCluster) = BuildMacGlassJewel(
-            isMaximized ? MacGlyphKind.Restore : MacGlyphKind.Zoom,
-            resolvedZoomTip,
-            onZoomOrRestore,
-            greenIdle,
-            greenHover,
-            subtleRim,
-            Hex(0x0A, 0x4F, 0x17),
-            Hex(0x05, 0x33, 0x0D),
-            compact);
-        zoomBtn.Margin = new Thickness(0, 0, gap, 0);
-
-        var (closeBtn, closeCluster) = BuildMacGlassJewel(
-            MacGlyphKind.Close,
-            "关闭",
-            onClose,
-            redIdle,
-            redHover,
-            subtleRim,
-            Hex(0x6E, 0x0E, 0x0A),
-            Hex(0x45, 0x06, 0x04),
-            compact);
 
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Stretch
         };
-        row.Children.Add(minBtn);
-        row.Children.Add(zoomBtn);
-        row.Children.Add(closeBtn);
-
-        var capsule = WrapChromeCapsule(
-            row,
-            height: compact ? 24.0 : 28.0,
-            radius: compact ? 6.5 : 7.0,
-            padX: compact ? 4.0 : 5.0);
-        capsule.MouseEnter += (_, _) =>
-        {
-            minCluster(true);
-            zoomCluster(true);
-            closeCluster(true);
-        };
-        capsule.MouseLeave += (_, _) =>
-        {
-            minCluster(false);
-            zoomCluster(false);
-            closeCluster(false);
-        };
-        return capsule;
-    }
-
-    /// <summary>
-    /// Matching single-jewel Satin Coral Red Liquid Glass close capsule for modal dialogs.
-    /// </summary>
-    public static FrameworkElement MacCloseCapsule(Action onClose, string tooltip = "关闭 (Esc)")
-    {
-        var subtleRim = HexA(0x28, 0x00, 0x00, 0x00);
-        var redIdle = VerticalGradient(Color.FromRgb(0xFF, 0x64, 0x5C), Color.FromRgb(0xF0, 0x4E, 0x46));
-        var redHover = VerticalGradient(Color.FromRgb(0xFF, 0x78, 0x70), Color.FromRgb(0xFF, 0x5C, 0x54));
-
-        var (closeBtn, closeCluster) = BuildMacGlassJewel(
-            MacGlyphKind.Close,
-            tooltip,
+        row.Children.Add(BuildWinCaptionButton(WinCaptionGlyphKind.Minimize, "最小化", onMinimize, btnW, btnH));
+        row.Children.Add(BuildWinCaptionButton(
+            isMaximized ? WinCaptionGlyphKind.Restore : WinCaptionGlyphKind.Maximize,
+            resolvedZoomTip,
+            onZoomOrRestore,
+            btnW,
+            btnH));
+        row.Children.Add(BuildWinCaptionButton(
+            WinCaptionGlyphKind.Close,
+            "关闭",
             onClose,
-            redIdle,
-            redHover,
-            subtleRim,
-            Hex(0x6E, 0x0E, 0x0A),
-            Hex(0x45, 0x06, 0x04),
-            compact: false);
-
-        var capsule = WrapChromeCapsule(closeBtn, height: 26.0, radius: 6.5, padX: 2.0);
-        capsule.MouseEnter += (_, _) => closeCluster(true);
-        capsule.MouseLeave += (_, _) => closeCluster(false);
-        return capsule;
+            btnW,
+            btnH,
+            isClose: true,
+            cornerRadius: isMaximized ? new CornerRadius(0) : new CornerRadius(0, 7, 0, 0)));
+        return row;
     }
+
+    public static FrameworkElement WindowsCloseButton(Action onClose, string tooltip = "关闭 (Esc)") =>
+        BuildWinCaptionButton(WinCaptionGlyphKind.Close, tooltip, onClose, 32, 28, isClose: true, cornerRadius: new CornerRadius(6));
+
+    public static FrameworkElement MacWindowControlsCapsule(
+        Action onMinimize,
+        Action onZoomOrRestore,
+        Action onClose,
+        bool isMaximized = false,
+        bool compact = false,
+        string? zoomTooltip = null) =>
+        WindowsCaptionControls(onMinimize, onZoomOrRestore, onClose, isMaximized, compact, zoomTooltip);
+
+    public static FrameworkElement MacCloseCapsule(Action onClose, string tooltip = "关闭 (Esc)") =>
+        WindowsCloseButton(onClose, tooltip);
 
     private static UIElement ButtonLabelRow(string label, Brush fg, FontWeight weight, string? glyph)
     {

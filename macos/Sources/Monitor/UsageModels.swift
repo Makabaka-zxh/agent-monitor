@@ -5,6 +5,9 @@ struct ProjectToolUsage: Codable, Equatable, Identifiable {
     let tool: String
     let weekTokens: Int64
     let todayTokens: Int64
+    var weekUsd: Double? = nil
+    var todayUsd: Double? = nil
+    var cacheHitPercent: Double? = nil
 }
 
 struct ProjectAttributionItem: Codable, Equatable, Identifiable {
@@ -12,6 +15,9 @@ struct ProjectAttributionItem: Codable, Equatable, Identifiable {
     let project: String
     let weekTokens: Int64
     let todayTokens: Int64
+    var weekUsd: Double? = nil
+    var todayUsd: Double? = nil
+    var cacheHitPercent: Double? = nil
     let sharePercent: Double
     let taskCount: Int
     let byTool: [ProjectToolUsage]?
@@ -21,6 +27,33 @@ struct ProjectAttribution: Codable, Equatable {
     let windowDays: Int?
     let attributedWeekTokens: Int64?
     let projects: [ProjectAttributionItem]?
+}
+
+struct TokenAnalyticsBucket: Codable, Equatable {
+    var totalTokens: Int64? = nil
+    var uncachedInputTokens: Int64? = nil
+    var cachedInputTokens: Int64? = nil
+    var cacheWriteTokens: Int64? = nil
+    var totalInputTokens: Int64? = nil
+    var outputTokens: Int64? = nil
+    var cacheHitPercent: Double? = nil
+    var estimatedUsd: Double? = nil
+    var uncachedUsd: Double? = nil
+    var cacheSavedUsd: Double? = nil
+}
+
+struct ToolTokenAnalytics: Codable, Equatable, Identifiable {
+    var id: String { tool }
+    let tool: String
+    let today: TokenAnalyticsBucket?
+    let week: TokenAnalyticsBucket?
+}
+
+struct TokenAnalytics: Codable, Equatable {
+    let windowDays: Int?
+    let today: TokenAnalyticsBucket?
+    let week: TokenAnalyticsBucket?
+    let byTool: [ToolTokenAnalytics]?
 }
 
 // Daily observed tokens and a provider's rolling quota are separate measurements.
@@ -33,9 +66,10 @@ struct UsageSummary: Codable {
     var quotaChecks: [UsageQuotaCheck]
     var quotaChecksIncluded: Bool
     var projectAttribution: ProjectAttribution? = nil
+    var tokenAnalytics: TokenAnalytics? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case day, timezone, loading, historyIncluded, providers, quotaChecks, projectAttribution
+        case day, timezone, loading, historyIncluded, providers, quotaChecks, projectAttribution, tokenAnalytics
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +83,7 @@ struct UsageSummary: Codable {
         quotaChecksIncluded = c.contains(.quotaChecks)
         quotaChecks = (try? c.decode([UsageQuotaCheck].self, forKey: .quotaChecks)) ?? []
         projectAttribution = try? c.decode(ProjectAttribution.self, forKey: .projectAttribution)
+        tokenAnalytics = try? c.decode(TokenAnalytics.self, forKey: .tokenAnalytics)
     }
     var hasCompleteHistory: Bool {
         !loading && historyIncluded && timezone == UsageCalendar.timezone.identifier
@@ -78,6 +113,9 @@ struct UsageSummary: Codable {
         }
         if merged.projectAttribution == nil {
             merged.projectAttribution = previous.projectAttribution
+        }
+        if merged.tokenAnalytics == nil {
+            merged.tokenAnalytics = previous.tokenAnalytics
         }
         if !quotaChecksIncluded {
             merged.quotaChecks = previous.quotaChecks.filter { check in
@@ -563,6 +601,26 @@ enum UsageFormat {
         guard let value = percent(value) else { return "未提供" }
         let rounded = (value * 10).rounded() / 10
         return (rounded.rounded() == rounded ? String(format: "%.0f", rounded) : String(format: "%.1f", rounded)) + "%"
+    }
+    static func usd(_ value: Double?) -> String {
+        guard let value, value.isFinite, value >= 0 else { return "—" }
+        if value == 0 { return "$0.00" }
+        if value < 0.01 { return "<$0.01" }
+        if value < 100 { return String(format: "$%.2f", value) }
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = value < 1000 ? 1 : 0
+        formatter.maximumFractionDigits = value < 1000 ? 1 : 0
+        return "$" + (formatter.string(from: NSNumber(value: value)) ?? String(format: "%.0f", value))
+    }
+    static func taskCacheHitPercent(tool: String?, input: Int64?, cached: Int64?, cacheWrite: Int64?) -> Double? {
+        let inp = max(0, input ?? 0)
+        let hit = max(0, cached ?? 0)
+        let cw = max(0, cacheWrite ?? 0)
+        let totalIn = (tool == "claude") ? (inp + hit + cw) : max(inp, hit)
+        guard totalIn > 0 else { return nil }
+        return min(100.0, max(0.0, Double(hit) / Double(totalIn) * 100.0))
     }
     static func ratio(_ value: Int64?, maximum: Int64) -> Double {
         guard let value = count(value), maximum > 0 else { return 0 }

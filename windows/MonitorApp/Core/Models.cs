@@ -665,6 +665,9 @@ public sealed class ProjectToolAttributionDto
     [JsonPropertyName("tool")] public string Tool { get; set; } = "";
     [JsonPropertyName("week_tokens")] public long WeekTokens { get; set; }
     [JsonPropertyName("today_tokens")] public long TodayTokens { get; set; }
+    [JsonPropertyName("week_usd")] public double? WeekUsd { get; set; }
+    [JsonPropertyName("today_usd")] public double? TodayUsd { get; set; }
+    [JsonPropertyName("cache_hit_percent")] public double? CacheHitPercent { get; set; }
 }
 
 public sealed class ProjectUsageItemDto
@@ -672,6 +675,9 @@ public sealed class ProjectUsageItemDto
     [JsonPropertyName("project")] public string Project { get; set; } = "";
     [JsonPropertyName("week_tokens")] public long WeekTokens { get; set; }
     [JsonPropertyName("today_tokens")] public long TodayTokens { get; set; }
+    [JsonPropertyName("week_usd")] public double? WeekUsd { get; set; }
+    [JsonPropertyName("today_usd")] public double? TodayUsd { get; set; }
+    [JsonPropertyName("cache_hit_percent")] public double? CacheHitPercent { get; set; }
     [JsonPropertyName("share_percent")] public double SharePercent { get; set; }
     [JsonPropertyName("task_count")] public int TaskCount { get; set; }
     [JsonPropertyName("by_tool")] public List<ProjectToolAttributionDto>? ByTool { get; set; }
@@ -684,6 +690,35 @@ public sealed class ProjectAttributionDto
     [JsonPropertyName("projects")] public List<ProjectUsageItemDto>? Projects { get; set; }
 }
 
+public sealed class TokenAnalyticsBucketDto
+{
+    [JsonPropertyName("total_tokens")] public long TotalTokens { get; set; }
+    [JsonPropertyName("uncached_input_tokens")] public long UncachedInputTokens { get; set; }
+    [JsonPropertyName("cached_input_tokens")] public long CachedInputTokens { get; set; }
+    [JsonPropertyName("cache_write_tokens")] public long CacheWriteTokens { get; set; }
+    [JsonPropertyName("total_input_tokens")] public long TotalInputTokens { get; set; }
+    [JsonPropertyName("output_tokens")] public long OutputTokens { get; set; }
+    [JsonPropertyName("cache_hit_percent")] public double? CacheHitPercent { get; set; }
+    [JsonPropertyName("estimated_usd")] public double EstimatedUsd { get; set; }
+    [JsonPropertyName("uncached_usd")] public double UncachedUsd { get; set; }
+    [JsonPropertyName("cache_saved_usd")] public double CacheSavedUsd { get; set; }
+}
+
+public sealed class ToolTokenAnalyticsDto
+{
+    [JsonPropertyName("tool")] public string Tool { get; set; } = "";
+    [JsonPropertyName("today")] public TokenAnalyticsBucketDto? Today { get; set; }
+    [JsonPropertyName("week")] public TokenAnalyticsBucketDto? Week { get; set; }
+}
+
+public sealed class TokenAnalyticsDto
+{
+    [JsonPropertyName("window_days")] public int WindowDays { get; set; } = 7;
+    [JsonPropertyName("today")] public TokenAnalyticsBucketDto? Today { get; set; }
+    [JsonPropertyName("week")] public TokenAnalyticsBucketDto? Week { get; set; }
+    [JsonPropertyName("by_tool")] public List<ToolTokenAnalyticsDto>? ByTool { get; set; }
+}
+
 public sealed class UsageSummaryDto
 {
     [JsonPropertyName("day")] public string? Day { get; set; }
@@ -693,6 +728,85 @@ public sealed class UsageSummaryDto
     [JsonPropertyName("providers")] public List<UsageProviderDto>? Providers { get; set; }
     [JsonPropertyName("quota_checks")] public List<UsageQuotaCheckDto>? QuotaChecks { get; set; }
     [JsonPropertyName("project_attribution")] public ProjectAttributionDto? ProjectAttribution { get; set; }
+    [JsonPropertyName("token_analytics")] public TokenAnalyticsDto? TokenAnalytics { get; set; }
+}
+
+// --- Live Session Stream DTOs ---
+
+public sealed class StreamExploreStepDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("is_read")] public bool IsRead { get; set; }
+    [JsonPropertyName("label")] public string Label { get; set; } = "";
+    [JsonPropertyName("detail")] public string? Detail { get; set; }
+    [JsonPropertyName("preview")] public string? Preview { get; set; }
+    [JsonPropertyName("has_full")] public bool HasFull { get; set; }
+    [JsonPropertyName("sensitive")] public bool Sensitive { get; set; }
+}
+
+public sealed class StreamPlanEntryDto
+{
+    [JsonPropertyName("status")] public string Status { get; set; } = "pending";
+    [JsonPropertyName("title")] public string Title { get; set; } = "";
+}
+
+public sealed class StreamItemDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("seq")] public int Seq { get; set; }
+    [JsonPropertyName("kind")] public string Kind { get; set; } = "";
+    [JsonPropertyName("status")] public string? Status { get; set; }
+    [JsonPropertyName("phase")] public string? Phase { get; set; }
+    [JsonPropertyName("text")] public string? Text { get; set; }
+    [JsonPropertyName("summary")] public string? Summary { get; set; }
+    [JsonPropertyName("title")] public string? Title { get; set; }
+    [JsonPropertyName("subtitle")] public string? Subtitle { get; set; }
+    [JsonPropertyName("category")] public string? Category { get; set; }
+    [JsonPropertyName("image_count")] public int ImageCount { get; set; }
+    [JsonPropertyName("read_count")] public int ReadCount { get; set; }
+    [JsonPropertyName("search_count")] public int SearchCount { get; set; }
+    [JsonPropertyName("steps")] public List<StreamExploreStepDto>? Steps { get; set; }
+    [JsonPropertyName("path")] public string? Path { get; set; }
+    [JsonPropertyName("action")] public string? Action { get; set; }
+    [JsonPropertyName("sensitive")] public bool Sensitive { get; set; }
+    [JsonPropertyName("additions")] public int Additions { get; set; }
+    [JsonPropertyName("deletions")] public int Deletions { get; set; }
+    [JsonPropertyName("error_text")] public string? ErrorText { get; set; }
+    [JsonPropertyName("hunks")] public List<DiffHunkDto>? Hunks { get; set; }
+    [JsonPropertyName("tool")] public string? Tool { get; set; }
+    [JsonPropertyName("command")] public string? Command { get; set; }
+    [JsonPropertyName("description")] public string? Description { get; set; }
+    [JsonPropertyName("preview_output")] public string? PreviewOutput { get; set; }
+    [JsonPropertyName("total_lines")] public int TotalLines { get; set; }
+    [JsonPropertyName("has_full")] public bool HasFull { get; set; }
+    [JsonPropertyName("completed_count")] public int CompletedCount { get; set; }
+    [JsonPropertyName("total_count")] public int TotalCount { get; set; }
+    [JsonPropertyName("items")] public List<StreamPlanEntryDto>? Items { get; set; }
+    [JsonPropertyName("failure_code")] public string? FailureCode { get; set; }
+}
+
+public sealed class TaskStreamResponseDto
+{
+    [JsonPropertyName("task_id")] public string? TaskId { get; set; }
+    [JsonPropertyName("available")] public bool Available { get; set; }
+    [JsonPropertyName("supported")] public bool Supported { get; set; } = true;
+    [JsonPropertyName("unchanged")] public bool Unchanged { get; set; }
+    [JsonPropertyName("reset")] public bool Reset { get; set; }
+    [JsonPropertyName("stream_id")] public string? StreamId { get; set; }
+    [JsonPropertyName("depth")] public string? Depth { get; set; }
+    [JsonPropertyName("model")] public string? Model { get; set; }
+    [JsonPropertyName("live_activity")] public string? LiveActivity { get; set; }
+    [JsonPropertyName("history_truncated")] public bool HistoryTruncated { get; set; }
+    [JsonPropertyName("reason")] public string? Reason { get; set; }
+    [JsonPropertyName("session_diff")] public DiffSummaryDto? SessionDiff { get; set; }
+    [JsonPropertyName("items")] public List<StreamItemDto>? Items { get; set; }
+}
+
+public sealed class StreamItemDetailDto
+{
+    [JsonPropertyName("task_id")] public string? TaskId { get; set; }
+    [JsonPropertyName("content")] public string? Content { get; set; }
+    [JsonPropertyName("hunks")] public List<DiffHunkDto>? Hunks { get; set; }
 }
 
 // --- Session Controls DTOs ---

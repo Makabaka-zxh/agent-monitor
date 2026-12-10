@@ -77,10 +77,10 @@ public static class Dialogs
     {
         var shell = new Grid();
         shell.Children.Add(body);
-        var closeBtn = UiKit.MacCloseCapsule(win.Close, "关闭 (Esc)");
+        var closeBtn = UiKit.WindowsCloseButton(win.Close, "关闭 (Esc)");
         closeBtn.HorizontalAlignment = HorizontalAlignment.Right;
         closeBtn.VerticalAlignment = VerticalAlignment.Top;
-        closeBtn.Margin = new Thickness(0, 13, 14, 0);
+        closeBtn.Margin = new Thickness(0, 10, 10, 0);
         shell.Children.Add(closeBtn);
 
         win.Content = new Border
@@ -141,14 +141,23 @@ public static class Dialogs
 
     public static void ShowTaskTokenBreakdown(Window owner, TaskUsageSummary? usage)
     {
-        var text = usage is null
-            ? "这台电脑暂未提供此对话的用量记录。\n未提供不代表没有使用。"
-            : $"总量：{UsageFormatting.ExactOrMissing(usage.TotalTokens)} Token\n" +
-              $"输入：{UsageFormatting.ExactOrMissing(usage.InputTokens)}\n" +
-              $"输出：{UsageFormatting.ExactOrMissing(usage.OutputTokens)}\n" +
-              $"缓存读取：{UsageFormatting.ExactOrMissing(usage.CachedInputTokens)}\n" +
-              $"缓存写入：{UsageFormatting.ExactOrMissing(usage.CacheWriteTokens)}\n\n" +
-              "这是已采集到的对话记录，可能不是完整历史。\n缓存相关分类依工具定义，总量由采集端去重计算，不把分类重复相加。";
+        string text;
+        if (usage is null)
+        {
+            text = "这台电脑暂未提供此对话的用量记录。\n未提供不代表没有使用。";
+        }
+        else
+        {
+            var hitPct = UsageFormatting.TaskCacheHitPercent(usage.Tool, usage.InputTokens, usage.CachedInputTokens, usage.CacheWriteTokens);
+            var hitLine = hitPct.HasValue ? $"缓存命中率：{UsageFormatting.Percentage(hitPct)}\n" : "";
+            text = $"总量：{UsageFormatting.ExactOrMissing(usage.TotalTokens)} Token\n" +
+                   $"输入：{UsageFormatting.ExactOrMissing(usage.InputTokens)}\n" +
+                   $"输出：{UsageFormatting.ExactOrMissing(usage.OutputTokens)}\n" +
+                   $"缓存读取：{UsageFormatting.ExactOrMissing(usage.CachedInputTokens)}\n" +
+                   $"缓存写入：{UsageFormatting.ExactOrMissing(usage.CacheWriteTokens)}\n" +
+                   hitLine + "\n" +
+                   "这是已采集到的对话记录，可能不是完整历史。\n缓存相关分类依工具定义，总量由采集端去重计算，不把分类重复相加。";
+        }
         ShowMessage(owner, "对话用量", text);
     }
 

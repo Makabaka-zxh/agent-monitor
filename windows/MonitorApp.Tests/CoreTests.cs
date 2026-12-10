@@ -1086,4 +1086,85 @@ public class CoreTests
         Assert.Equal("agent-monitor", usageDto.ProjectAttribution.Projects![0].Project);
         Assert.Equal(2, usageDto.ProjectAttribution.Projects[0].ByTool!.Count);
     }
+
+    [Fact]
+    public void TokenAnalytics_And_LiveSessionStreamModels_FormatAndDeserializeCleanly()
+    {
+        Assert.Equal("—", UsageFormatting.Usd(null));
+        Assert.Equal("$0.00", UsageFormatting.Usd(0.001));
+        Assert.Equal("$4.25", UsageFormatting.Usd(4.253));
+        Assert.Equal("$128.50", UsageFormatting.Usd(128.5));
+        Assert.Equal("$2,450", UsageFormatting.Usd(2450.2));
+
+        // Claude reports uncached input separately from cached_input and cache_write
+        Assert.Equal(80.0, UsageFormatting.TaskCacheHitPercent("claude", 100, 800, 100));
+        // Codex / Antigravity report input inclusive of cached_input
+        Assert.Equal(75.0, UsageFormatting.TaskCacheHitPercent("codex", 1000, 750, 0));
+        Assert.Null(UsageFormatting.TaskCacheHitPercent("codex", 0, 0, 0));
+
+        const string analyticsUsageJson = """
+        {
+          "day": "2026-12-10",
+          "loading": false,
+          "history_included": true,
+          "providers": [],
+          "token_analytics": {
+            "window_days": 7,
+            "today": {
+              "total_tokens": 1500000,
+              "total_input_tokens": 1350000,
+              "cached_input_tokens": 1200000,
+              "output_tokens": 150000,
+              "cache_hit_percent": 88.9,
+              "estimated_usd": 4.80,
+              "uncached_usd": 19.20,
+              "cache_saved_usd": 14.40
+            },
+            "week": {
+              "total_tokens": 12500000,
+              "total_input_tokens": 11000000,
+              "cached_input_tokens": 9900000,
+              "output_tokens": 1500000,
+              "cache_hit_percent": 90.0,
+              "estimated_usd": 42.60,
+              "uncached_usd": 168.00,
+              "cache_saved_usd": 125.40
+            },
+            "by_tool": [
+              {
+                "tool": "claude",
+                "week": { "total_tokens": 8000000, "estimated_usd": 31.20, "cache_hit_percent": 91.5 }
+              }
+            ]
+          }
+        }
+        """;
+        var parsedUsage = JsonSerializer.Deserialize<UsageSummaryDto>(analyticsUsageJson)!;
+        Assert.NotNull(parsedUsage.TokenAnalytics);
+        Assert.Equal(42.60, parsedUsage.TokenAnalytics!.Week!.EstimatedUsd, 2);
+        Assert.Equal(168.00, parsedUsage.TokenAnalytics.Week.UncachedUsd, 2);
+        Assert.Equal(90.0, parsedUsage.TokenAnalytics.Week.CacheHitPercent);
+        Assert.Single(parsedUsage.TokenAnalytics.ByTool!);
+
+        const string streamJson = """
+        {
+          "available": true,
+          "supported": true,
+          "stream_id": "0123456789abcdef0123456789abcdef",
+          "model": "claude-opus-4-6",
+          "live_activity": "正在运行单元测试",
+          "items": [
+            { "id": "u1", "seq": 1, "kind": "user_turn", "text": "重构电脑端 UI", "image_count": 1 },
+            { "id": "c1", "seq": 2, "kind": "command_run", "command": "dotnet test", "status": "completed", "preview_output": "Passed!", "total_lines": 12, "has_full": true },
+            { "id": "a1", "seq": 3, "kind": "assistant_text", "phase": "final", "text": "已完成重构并通过测试。" }
+          ]
+        }
+        """;
+        var parsedStream = JsonSerializer.Deserialize<TaskStreamResponseDto>(streamJson)!;
+        Assert.True(parsedStream.Available);
+        Assert.Equal("claude-opus-4-6", parsedStream.Model);
+        Assert.Equal(3, parsedStream.Items!.Count);
+        Assert.Equal("command_run", parsedStream.Items[1].Kind);
+        Assert.True(parsedStream.Items[1].HasFull);
+    }
 }

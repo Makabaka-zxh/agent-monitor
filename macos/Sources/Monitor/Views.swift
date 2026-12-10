@@ -14,9 +14,9 @@ struct GlassCard<Content: View>: View {
         self.content = content()
     }
     var body: some View {
-        content.padding(22).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
+        content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
     }
 }
 
@@ -226,19 +226,21 @@ struct RootView: View {
     private func taskRowView(_ task: MonitorTask, showProject: Bool) -> some View {
         let pendingReq = (store.fresh && task.effectiveStatus == "waiting") ? store.activePendingRequest(for: task.id) : nil
         let sendingQuick = store.quickDecisionSendingIds.contains(task.id)
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .top, spacing: 12) {
-                BrandIcon(tool: task.tool)
-                VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                BrandIcon(tool: task.tool, size: 26)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(task.title).fontWeight(.medium).lineLimit(2)
-                    let projSuffix = (showProject && (task.project?.isEmpty == false))
-                        ? " · \(ProjectGroupPolicy.shortProjectLabel(task.project))"
-                        : ""
-                    Text((task.deviceName ?? "电脑") + projSuffix)
-                        .font(.custom("MiSans-Regular", size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    StatusBadge(task: task, fresh: store.fresh)
+                    HStack(spacing: 6) {
+                        StatusBadge(task: task, fresh: store.fresh)
+                        let projSuffix = (showProject && (task.project?.isEmpty == false))
+                            ? "· \(ProjectGroupPolicy.shortProjectLabel(task.project))"
+                            : ""
+                        Text("· " + (task.deviceName ?? "电脑") + (projSuffix.isEmpty ? "" : " \(projSuffix)"))
+                            .font(.custom("MiSans-Regular", size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -259,10 +261,10 @@ struct RootView: View {
                     .controlSize(.small)
                     .disabled(sendingQuick)
                 }
-                .padding(.leading, 44)
+                .padding(.leading, 36)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 5)
         .tag(task.id)
         .contextMenu {
             if task.supportsReply {
@@ -281,18 +283,47 @@ struct RootView: View {
 
     private var taskList: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
-                Picker("工具", selection: $store.tool) { ForEach(ToolFilter.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
-                HStack(spacing: 8) {
-                    Picker("任务范围", selection: $store.scope) { ForEach(TaskScope.allCases) { Text($0.title).tag($0) } }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    Picker("视图", selection: $store.viewMode) { ForEach(TaskViewMode.allCases) { Text($0.title).tag($0) } }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 108)
+            VStack(spacing: 8) {
+                Picker("工具", selection: $store.tool) {
+                    ForEach(ToolFilter.allCases) { Text($0.shortTitle).tag($0) }
                 }
-            }.padding(16)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+
+                HStack(spacing: 8) {
+                    Picker("任务范围", selection: $store.scope) {
+                        ForEach(TaskScope.allCases) { Text($0.shortTitle).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    let byProject = store.viewMode == .projects
+                    Button {
+                        store.viewMode = byProject ? .list : .projects
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: byProject ? "folder.fill" : "folder")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("按项目")
+                                .font(.custom("MiSans-Regular", size: 11.5))
+                        }
+                        .foregroundStyle(byProject ? Color.accentColor : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            byProject ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("切换按项目分组视图")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             if !store.connectionMessage.isEmpty {
                 Button { Task { await store.refresh() } } label: { Label(store.connectionMessage, systemImage: "wifi.exclamationmark").font(.custom("MiSans-Regular", size: 12)).frame(maxWidth: .infinity) }
                     .buttonStyle(.plain).padding(.bottom, 12).disabled(store.refreshing)
@@ -599,18 +630,22 @@ struct TaskDetailView: View {
     @State private var showingTaskUsage = false
     @State private var sessionInfoExpanded = false
     @State private var handoffBusy = false
+    @State private var inspectorOpen: Bool
+    @State private var detailSubTab = "stream"
 
     init(
         task: MonitorTask,
         store: MonitorStore,
         onViewComputer: (() -> Void)? = nil,
         onStartHandoff: ((TaskHandoffPayload) -> Void)? = nil,
-        initialModel: TaskDetailModel? = nil
+        initialModel: TaskDetailModel? = nil,
+        initialInspectorOpen: Bool = false
     ) {
         self.task = task
         self.store = store
         self.onViewComputer = onViewComputer
         self.onStartHandoff = onStartHandoff
+        _inspectorOpen = State(initialValue: initialInspectorOpen)
         _model = StateObject(wrappedValue: initialModel ?? TaskDetailModel(task: task, store: store))
     }
 
@@ -650,56 +685,173 @@ struct TaskDetailView: View {
             "缓存读取：\(exactOrMissing(usage.cachedInputTokens))",
             "缓存写入：\(exactOrMissing(usage.cacheWriteTokens))"
         ]
+        if let hit = UsageFormat.taskCacheHitPercent(
+            tool: usage.tool ?? liveTask.tool,
+            input: usage.inputTokens,
+            cached: usage.cachedInputTokens,
+            cacheWrite: usage.cacheWriteTokens
+        ) {
+            lines.append("缓存命中率：\(UsageFormat.percentage(hit))")
+        }
         if let raw = usage.observedAt, let date = MonitorDate.parse(raw) {
             lines.append("最近记录：" + UsageViewText.observed(date))
         }
         return lines.joined(separator: "\n") + "\n\n这是已采集到的对话记录，可能不是完整历史。\n缓存相关分类依工具定义，总量由采集端去重计算，不把分类重复相加。"
     }
 
+    private func detailSubTabPill(key: String, label: String, badge: String? = nil) -> some View {
+        let selected = detailSubTab == key
+        return Button {
+            detailSubTab = key
+        } label: {
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(.custom("MiSans-Regular", size: 12))
+                    .fontWeight(selected ? .semibold : .regular)
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                }
+            }
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(
+                selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.045),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func streamActionPill(title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(title)
+                    .font(.custom("MiSans-Regular", size: 11.5))
+            }
+            .foregroundStyle(active ? Color.accentColor : Color.secondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                active ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     var body: some View {
         let owningComputer = store.device(liveTask.deviceId)
         let previewItems = DevPreviewPolicy.items(for: liveTask, computer: owningComputer, fresh: store.fresh)
+        let diff = model.effectiveDiff
+        let diffBadge: String? = {
+            guard let diff, diff.totalFiles > 0 || (diff.files?.isEmpty == false) else { return nil }
+            let count = max(diff.totalFiles, diff.files?.count ?? 0)
+            return "\(count)"
+        }()
 
         GeometryReader { geo in
-            let showInspector = geo.size.width >= 620
+            let canShowInspector = geo.size.width >= 620
+            let showInspector = canShowInspector && inspectorOpen
             HStack(alignment: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    compactTaskHeader
-                    Divider()
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            if liveTask.supportsReply {
-                                TaskAttentionSection(model: model, waiting: liveTask.effectiveStatus == "waiting")
+                ScrollViewReader { scrollProxy in
+                    VStack(spacing: 0) {
+                        compactTaskHeader(
+                            canShowInspector: canShowInspector,
+                            diffBadge: diffBadge,
+                            onScrollTop: {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    scrollProxy.scrollTo("detail-scroll-top", anchor: .top)
+                                }
+                            },
+                            onScrollBottom: {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    scrollProxy.scrollTo("detail-scroll-bottom", anchor: .bottom)
+                                }
                             }
-                            if !showInspector, !previewItems.isEmpty, let owningComputer {
-                                DevPreviewCardView(
-                                    items: previewItems,
-                                    computer: owningComputer,
-                                    matchedTask: true,
-                                    store: store,
-                                    onPrefillPrompt: liveTask.supportsReply ? { prompt in model.draft = prompt } : nil
-                                )
+                        )
+                        Divider()
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Color.clear.frame(height: 0).id("detail-scroll-top")
+
+                                if liveTask.supportsReply {
+                                    TaskAttentionSection(model: model, waiting: liveTask.effectiveStatus == "waiting")
+                                }
+                                if !showInspector, !previewItems.isEmpty, let owningComputer {
+                                    DevPreviewCardView(
+                                        items: previewItems,
+                                        computer: owningComputer,
+                                        matchedTask: true,
+                                        store: store,
+                                        onPrefillPrompt: liveTask.supportsReply ? { prompt in model.draft = prompt } : nil
+                                    )
+                                }
+
+                                if detailSubTab == "changes" {
+                                    if store.syncOutput, let diff, let files = diff.files, !files.isEmpty {
+                                        DiffSummaryCardView(diff: diff, files: files)
+                                    } else {
+                                        GlassCard {
+                                            VStack(alignment: .leading, spacing: 10) {
+                                                Text("暂无代码变更摘要")
+                                                    .font(.custom("MiSans-Regular", size: 15))
+                                                    .fontWeight(.semibold)
+                                                Text(store.syncOutput ? "当前会话尚未产生可采集的 Git Diff，可点击下方按钮刷新工作区 Git 状态。" : "开启「账号结果同步」后可在此实时查看代码变更与 Diff Hunks。")
+                                                    .font(.custom("MiSans-Regular", size: 12.5))
+                                                    .foregroundStyle(.secondary)
+                                                if liveTask.supportsReply && !liveTask.archived {
+                                                    Button("查看工作区 Git 状态") {
+                                                        Task { await model.runWorkspaceAction("git_status", label: "Git 状态") }
+                                                    }
+                                                    .buttonStyle(.bordered)
+                                                    .controlSize(.small)
+                                                    .disabled(model.workspaceActionBusy)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if liveTask.supportsReply && !liveTask.archived {
+                                        WorkspaceActionsCardView(model: model)
+                                    }
+                                } else if detailSubTab == "files" {
+                                    finalResultCard
+                                    if liveTask.supportsReply && !liveTask.archived {
+                                        WorkspaceActionsCardView(model: model)
+                                    }
+                                    if !showInspector {
+                                        sessionDetailsAccordionCard(owningComputer: owningComputer)
+                                    }
+                                } else {
+                                    TaskLiveStreamSectionView(
+                                        model: model,
+                                        liveTask: liveTask,
+                                        syncOutput: store.syncOutput
+                                    )
+                                    if !model.streamAvailable || model.streamItems.isEmpty || (model.result?.files?.isEmpty == false) {
+                                        finalResultCard
+                                    }
+                                }
+
+                                Color.clear.frame(height: 0).id("detail-scroll-bottom")
                             }
-                            finalResultCard
-                            if store.syncOutput, let diff = model.result?.diff, let files = diff.files, !files.isEmpty {
-                                DiffSummaryCardView(diff: diff, files: files)
-                            }
-                            if liveTask.supportsReply && !liveTask.archived {
-                                WorkspaceActionsCardView(model: model)
-                            }
-                            if !showInspector {
-                                sessionDetailsAccordionCard(owningComputer: owningComputer)
-                            }
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 16)
+                            .frame(maxWidth: 820, alignment: .leading)
+                            .frame(maxWidth: .infinity)
                         }
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 18)
-                        .frame(maxWidth: 860, alignment: .leading)
+                        if liveTask.supportsReply {
+                            composerBar(previewItems: previewItems)
+                        }
                     }
-                    if liveTask.supportsReply {
-                        composerBar(previewItems: previewItems)
-                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if showInspector {
                     Divider()
@@ -727,7 +879,14 @@ struct TaskDetailView: View {
         }
         .navigationTitle(liveTask.brand)
         .toolbar {
-            ToolbarItem {
+            ToolbarItemGroup {
+                Button {
+                    inspectorOpen.toggle()
+                } label: {
+                    Label("环境", systemImage: "sidebar.trailing")
+                }
+                .help("展开或收起会话环境栏")
+
                 Button(liveTask.archived ? "取消归档" : "归档", systemImage: "archivebox") {
                     Task { await store.archive(liveTask) }
                 }
@@ -742,33 +901,91 @@ struct TaskDetailView: View {
         .task { await model.run() }
     }
 
-    private var compactTaskHeader: some View {
-        HStack(alignment: .center, spacing: 13) {
-            BrandIcon(tool: liveTask.tool, size: 36)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(liveTask.title)
-                    .font(.custom("MiSans-Regular", size: 19))
-                    .fontWeight(.semibold)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                HStack(spacing: 6) {
-                    Text(liveTask.brand)
-                    Text("·")
-                    Text(liveTask.deviceName ?? "电脑")
-                    if let shortDir = shortProjectName(liveTask.project) {
+    private func compactTaskHeader(
+        canShowInspector: Bool,
+        diffBadge: String?,
+        onScrollTop: @escaping () -> Void,
+        onScrollBottom: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                BrandIcon(tool: liveTask.tool, size: 32)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(liveTask.title)
+                        .font(.custom("MiSans-Regular", size: 17.5))
+                        .fontWeight(.semibold)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                    HStack(spacing: 6) {
+                        Text(liveTask.brand)
                         Text("·")
-                        Text(shortDir).lineLimit(1)
+                        Text(liveTask.deviceName ?? "电脑")
+                        if let shortDir = shortProjectName(liveTask.project) {
+                            Text("·")
+                            Text(shortDir).lineLimit(1)
+                        }
+                        if let total = liveTask.usage?.totalTokens {
+                            Text("·")
+                            Button {
+                                showingTaskUsage = true
+                            } label: {
+                                Text("\(UsageFormat.compact(total)) Token")
+                                    .underline(false)
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Text("·")
+                        StatusBadge(task: liveTask, fresh: store.fresh)
                     }
-                    Text("·")
-                    StatusBadge(task: liveTask, fresh: store.fresh)
+                    .font(.custom("MiSans-Regular", size: 12))
+                    .foregroundStyle(.secondary)
                 }
-                .font(.custom("MiSans-Regular", size: 12.5))
-                .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if canShowInspector {
+                    streamActionPill(title: "环境", symbol: "sidebar.right", active: inspectorOpen) {
+                        inspectorOpen.toggle()
+                    }
+                }
             }
-            Spacer()
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                onScrollTop()
+            }
+            .help("双击空白标题栏快速回到顶部")
+
+            FlowWrapLayout(hSpacing: 6, vSpacing: 6) {
+                detailSubTabPill(key: "stream", label: "对话流", badge: model.streamItems.isEmpty ? nil : "\(model.streamItems.count)")
+                detailSubTabPill(key: "changes", label: "代码变更", badge: diffBadge)
+                detailSubTabPill(key: "files", label: "文件与验证", badge: model.result?.files?.isEmpty == false ? "\(model.result!.files!.count)" : nil)
+
+                if detailSubTab == "stream" && !model.streamItems.isEmpty {
+                    streamActionPill(
+                        title: model.streamCollapsed ? "展开对话 (\(model.streamItems.count))" : "收起对话",
+                        symbol: model.streamCollapsed ? "chevron.down" : "chevron.up",
+                        active: model.streamCollapsed
+                    ) {
+                        model.streamCollapsed.toggle()
+                    }
+                    streamActionPill(title: "到顶", symbol: "arrow.up.to.line") {
+                        onScrollTop()
+                    }
+                    streamActionPill(title: "最新", symbol: "arrow.down.to.line") {
+                        onScrollBottom()
+                    }
+                    streamActionPill(
+                        title: model.streamDepth == "full" ? "完整输出" : "精简流",
+                        symbol: "text.alignleft",
+                        active: model.streamDepth == "full"
+                    ) {
+                        let next = model.streamDepth == "full" ? "light" : "full"
+                        Task { await model.setStreamDepth(next) }
+                    }
+                }
+            }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 12)
     }
 
     private var finalResultCard: some View {
@@ -964,7 +1181,7 @@ struct TaskDetailView: View {
     private func composerBar(previewItems: [DevPreviewItem]) -> some View {
         let firstLoopback = previewItems.first(where: { $0.loopbackFixPrompt != nil })
         let hasErr = liveTask.errorAnalysis?.summary?.isEmpty == false
-        let diffCount = model.result?.diff?.files?.count ?? 0
+        let diffCount = model.effectiveDiff?.files?.count ?? 0
         let wasPlan = model.replySettingsSummary.contains("计划")
         let suggestions = QuickReplySuggestionPolicy.suggestions(
             status: liveTask.effectiveStatus,
@@ -974,8 +1191,7 @@ struct TaskDetailView: View {
             loopbackPort: firstLoopback?.port ?? 0,
             loopbackPrompt: firstLoopback?.loopbackFixPrompt
         )
-        return VStack(alignment: .leading, spacing: 8) {
-            Divider()
+        return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 if !model.stagedQueue.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1025,7 +1241,7 @@ struct TaskDetailView: View {
                                     .lineLimit(1)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
-                                    .background(Color.accentColor.opacity(0.11), in: Capsule())
+                                    .background(Color.accentColor.opacity(0.1), in: Capsule())
                             }
                             .buttonStyle(.plain)
                             .fixedSize(horizontal: true, vertical: false)
@@ -1034,105 +1250,121 @@ struct TaskDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if !model.draftImages.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(model.draftImages) { img in
-                                HStack(spacing: 6) {
-                                    Image(systemName: "photo")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(Color.accentColor)
-                                    Text(img.label)
-                                        .font(.custom("MiSans-Regular", size: 11.5))
-                                    if !model.sending && !model.unresolved {
-                                        Button {
-                                            model.draftImages.removeAll(where: { $0.id == img.id })
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    if !model.draftImages.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(model.draftImages) { img in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "photo")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color.accentColor)
+                                        Text(img.label)
+                                            .font(.custom("MiSans-Regular", size: 11.5))
+                                        if !model.sending && !model.unresolved {
+                                            Button {
+                                                model.draftImages.removeAll(where: { $0.id == img.id })
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
                                         }
-                                        .buttonStyle(.plain)
                                     }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.primary.opacity(0.06), in: Capsule())
                             }
                         }
                     }
-                }
 
-                HStack(alignment: .bottom, spacing: 10) {
                     TextEditor(text: $model.draft)
                         .font(.custom("MiSans-Regular", size: 13.5))
                         .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .frame(minHeight: 42, maxHeight: 110)
-                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .frame(minHeight: 38, maxHeight: 96)
                         .disabled(model.unresolved || model.sending)
                         .overlay(alignment: .topLeading) {
                             if model.draft.isEmpty {
                                 Text((!model.replyAvailable && model.canStageReply) ? "会话运行中，输入下一步指令排入接力队列…" : "继续交代下一步任务…")
                                     .font(.custom("MiSans-Regular", size: 13.5))
                                     .foregroundStyle(.tertiary)
-                                    .padding(.top, 7)
-                                    .padding(.leading, 11)
+                                    .padding(.top, 3)
+                                    .padding(.leading, 9)
                                     .allowsHitTesting(false)
                             }
                         }
-                    Button(model.sendTitle) {
-                        Task { await model.send() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
-                    .disabled(!model.canSend)
-                }
 
-                let hasComposerFooterStatus = (model.recentUsedModelSummary != nil)
-                    || model.sending
-                    || (!model.unresolved && !model.canSendReplySelection)
-                    || !model.replyMessage.isEmpty
+                    let hasComposerFooterStatus = (model.recentUsedModelSummary != nil)
+                        || model.sending
+                        || (!model.unresolved && !model.canSendReplySelection)
+                        || !model.replyMessage.isEmpty
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        composerFooterActionPills
-                        if let used = model.recentUsedModelSummary {
-                            Text("本轮：\(used)")
-                                .font(.custom("MiSans-Regular", size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        Spacer(minLength: 10)
-                        composerFooterTrailingStatus
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
+                    ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             composerFooterActionPills
-                            Spacer(minLength: 0)
+                            if let used = model.recentUsedModelSummary {
+                                Text("本轮：\(used)")
+                                    .font(.custom("MiSans-Regular", size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            Spacer(minLength: 8)
+                            composerFooterTrailingStatus
+                                .fixedSize(horizontal: true, vertical: false)
+                            Button(model.sendTitle) {
+                                Task { await model.send() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(!model.canSend)
                         }
-                        if hasComposerFooterStatus {
+
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
-                                if let used = model.recentUsedModelSummary {
-                                    Text("本轮：\(used)")
-                                        .font(.custom("MiSans-Regular", size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                composerFooterActionPills
+                                Spacer(minLength: 4)
+                                Button(model.sendTitle) {
+                                    Task { await model.send() }
                                 }
-                                Spacer(minLength: 6)
-                                composerFooterTrailingStatus
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .disabled(!model.canSend)
+                            }
+                            if hasComposerFooterStatus {
+                                HStack(spacing: 8) {
+                                    if let used = model.recentUsedModelSummary {
+                                        Text("本轮：\(used)")
+                                            .font(.custom("MiSans-Regular", size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 6)
+                                    composerFooterTrailingStatus
+                                }
                             }
                         }
                     }
                 }
+                .padding(10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.8)
+                }
             }
+            .frame(maxWidth: 820)
             .padding(.horizontal, 20)
+            .padding(.top, 8)
             .padding(.bottom, 12)
+            .frame(maxWidth: .infinity)
         }
-        .background(.regularMaterial)
     }
 
     @ViewBuilder
@@ -2479,5 +2711,515 @@ struct MenuBarQuickView: View {
                 Task { await store.refreshPendingControlsForWaitingTasks(force: false) }
             }
         }
+    }
+}
+
+@MainActor
+private struct TaskLiveStreamSectionView: View {
+    @ObservedObject var model: TaskDetailModel
+    let liveTask: MonitorTask
+    let syncOutput: Bool
+
+    var body: some View {
+        if !syncOutput {
+            EmptyView()
+        } else if model.streamAvailable && !model.streamItems.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                if !model.liveActivity.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(model.liveActivity)
+                            .font(.custom("MiSans-Regular", size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        if !model.streamModel.isEmpty {
+                            Text(UsageFormat.modelName(model.streamModel))
+                                .font(.custom("MiSans-Regular", size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+
+                if model.streamCollapsed {
+                    HStack(spacing: 10) {
+                        Image(systemName: "rectangle.compress.vertical")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("已收起 \(model.streamItems.count) 条实时对话与工具执行记录")
+                            .font(.custom("MiSans-Regular", size: 12.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("展开对话") {
+                            model.streamCollapsed = false
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
+                } else {
+                    if model.historyTruncated {
+                        Text("较早对话已折叠，仅展示近期实时执行流")
+                            .font(.custom("MiSans-Regular", size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                    }
+                    ForEach(model.streamItems) { item in
+                        StreamItemCardView(item: item, tool: liveTask.tool, model: model)
+                    }
+                }
+            }
+        } else if !model.streamReason.isEmpty && model.result?.available != true {
+            HStack(spacing: 8) {
+                if model.streamLoading { ProgressView().controlSize(.small) }
+                Text(model.streamReason)
+                    .font(.custom("MiSans-Regular", size: 12.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(14)
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+}
+
+@MainActor
+private struct StreamItemCardView: View {
+    let item: StreamItem
+    let tool: String
+    @ObservedObject var model: TaskDetailModel
+
+    private var expanded: Bool { model.expandedStreamIds.contains(item.id) }
+    private var loadedDetail: StreamItemDetail? { model.loadedStreamDetails[item.id] }
+    private var loadingDetail: Bool { model.loadingStreamDetailIds.contains(item.id) }
+
+    var body: some View {
+        switch item.kind {
+        case "user":
+            userBubble
+        case "assistant":
+            assistantBlock
+        case "reasoning":
+            reasoningPod
+        case "explore":
+            explorePod
+        case "edit":
+            editPod
+        case "command":
+            commandPod
+        case "plan":
+            planPod
+        case "error":
+            errorPod
+        default:
+            toolPod
+        }
+    }
+
+    private var userBubble: some View {
+        HStack {
+            Spacer(minLength: 48)
+            VStack(alignment: .trailing, spacing: 5) {
+                if let text = item.text, !text.isEmpty {
+                    Text(text)
+                        .font(.custom("MiSans-Regular", size: 13.5))
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.accentColor.opacity(0.26), lineWidth: 0.7)
+                        }
+                }
+                if let imgs = item.imageCount, imgs > 0 {
+                    Label("附带 \(imgs) 张图片", systemImage: "photo")
+                        .font(.custom("MiSans-Regular", size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var assistantBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                BrandIcon(tool: tool, size: 18)
+                Text(MonitorTask.brand(for: tool))
+                    .font(.custom("MiSans-Regular", size: 12))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                if item.status == "running" {
+                    Text("输出中…")
+                        .font(.custom("MiSans-Regular", size: 11))
+                        .foregroundStyle(Color.accentColor)
+                }
+                Spacer()
+            }
+            let bodyText = loadedDetail?.content ?? item.text ?? ""
+            if !bodyText.isEmpty {
+                Text(bodyText)
+                    .font(.custom("MiSans-Regular", size: 13.5))
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if item.hasFull == true && loadedDetail == nil {
+                loadFullButton
+            }
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
+    }
+
+    private var reasoningPod: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                model.toggleStreamItemExpanded(item.id)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(item.summary?.isEmpty == false ? item.summary! : "思考推理过程")
+                        .font(.custom("MiSans-Regular", size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(expanded ? 3 : 1)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                let fullText = loadedDetail?.content ?? item.text ?? item.summary ?? ""
+                if !fullText.isEmpty {
+                    Text(fullText)
+                        .font(.custom("MiSans-Regular", size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                }
+                if item.hasFull == true && loadedDetail == nil {
+                    loadFullButton
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var explorePod: some View {
+        let reads = item.readCount ?? 0
+        let searches = item.searchCount ?? 0
+        let summaryParts: [String] = [
+            reads > 0 ? "读取 \(reads) 个文件" : nil,
+            searches > 0 ? "搜索 \(searches) 次" : nil
+        ].compactMap { $0 }
+        let title = summaryParts.isEmpty ? (item.title ?? "浏览与检索代码") : summaryParts.joined(separator: " · ")
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                model.toggleStreamItemExpanded(item.id)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(title)
+                        .font(.custom("MiSans-Regular", size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    if let steps = item.steps, !steps.isEmpty {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded, let steps = item.steps, !steps.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(steps) { step in
+                        HStack(spacing: 6) {
+                            Image(systemName: step.isRead == true ? "doc.text" : "magnifyingglass")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                            Text(step.label ?? "")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let detail = step.detail, !detail.isEmpty {
+                                Text(detail)
+                                    .font(.custom("MiSans-Regular", size: 11))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var editPod: some View {
+        let hunks = loadedDetail?.hunks ?? item.hunks ?? []
+        let adds = item.additions ?? 0
+        let dels = item.deletions ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                model.toggleStreamItemExpanded(item.id)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "pencil.line")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(item.path ?? item.title ?? "修改文件")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    if adds > 0 {
+                        Text("+\(adds)")
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.green)
+                    }
+                    if dels > 0 {
+                        Text("-\(dels)")
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.red)
+                    }
+                    if !hunks.isEmpty || item.hasFull == true {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let err = item.errorText, !err.isEmpty {
+                Text(err)
+                    .font(.custom("MiSans-Regular", size: 11.5))
+                    .foregroundStyle(.red)
+            }
+            if expanded {
+                if !hunks.isEmpty {
+                    StreamDiffHunksInlineView(hunks: hunks)
+                }
+                if item.hasFull == true && loadedDetail == nil {
+                    loadFullButton
+                }
+            }
+        }
+        .padding(11)
+        .background(Color.primary.opacity(0.038), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var commandPod: some View {
+        let output = loadedDetail?.content ?? item.previewOutput ?? ""
+        return VStack(alignment: .leading, spacing: 7) {
+            Button {
+                model.toggleStreamItemExpanded(item.id)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(item.status == "failed" ? Color.red : Color.secondary)
+                    Text(item.command ?? item.title ?? "终端命令")
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                    if item.status == "running" {
+                        ProgressView().controlSize(.mini)
+                    } else if let lines = item.totalLines, lines > 0 {
+                        Text("\(lines) 行")
+                            .font(.custom("MiSans-Regular", size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    if !output.isEmpty || item.hasFull == true {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                if !output.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        Text(output)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .padding(8)
+                    }
+                    .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                if item.hasFull == true && loadedDetail == nil {
+                    loadFullButton
+                }
+            }
+        }
+        .padding(11)
+        .background(Color.primary.opacity(0.038), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var planPod: some View {
+        let entries = item.items ?? []
+        let doneCount = item.completedCount ?? entries.filter { $0.status == "done" || $0.status == "completed" }.count
+        let total = max(item.totalCount ?? entries.count, entries.count)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("执行计划")
+                    .font(.custom("MiSans-Regular", size: 12.5))
+                    .fontWeight(.semibold)
+                Spacer()
+                if total > 0 {
+                    Text("\(doneCount)/\(total)")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                let isDone = entry.status == "done" || entry.status == "completed"
+                let isRunning = entry.status == "in_progress" || entry.status == "running"
+                HStack(spacing: 7) {
+                    Image(systemName: isDone ? "checkmark.circle.fill" : (isRunning ? "record.circle" : "circle"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(isDone ? Color.green : (isRunning ? Color.accentColor : Color.secondary))
+                    Text(entry.title ?? "")
+                        .font(.custom("MiSans-Regular", size: 12.5))
+                        .foregroundStyle(isDone ? .secondary : .primary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var errorPod: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title ?? "执行提示")
+                    .font(.custom("MiSans-Regular", size: 12.5))
+                    .fontWeight(.semibold)
+                if let msg = item.text ?? item.summary, !msg.isEmpty {
+                    Text(msg)
+                        .font(.custom("MiSans-Regular", size: 12))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var toolPod: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wrench.and.screwdriver")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Text(item.title ?? item.tool ?? "工具调用")
+                .font(.custom("MiSans-Regular", size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            if let sub = item.subtitle, !sub.isEmpty {
+                Text("· \(sub)")
+                    .font(.custom("MiSans-Regular", size: 11.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var loadFullButton: some View {
+        Button {
+            Task { await model.fetchStreamItemDetail(item.id) }
+        } label: {
+            HStack(spacing: 5) {
+                if loadingDetail { ProgressView().controlSize(.mini) }
+                Text(loadingDetail ? "正在加载完整内容…" : "加载完整输出")
+                    .font(.custom("MiSans-Regular", size: 11.5))
+            }
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .disabled(loadingDetail)
+    }
+}
+
+@MainActor
+private struct StreamDiffHunksInlineView: View {
+    let hunks: [DiffHunk]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(hunks.enumerated()), id: \.offset) { _, hunk in
+                    if !hunk.header.isEmpty {
+                        Text(hunk.header)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.accentColor.opacity(0.09))
+                    }
+                    if let lines = hunk.lines {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            let num = line.kind == "del" ? line.oldLine : (line.newLine ?? line.oldLine)
+                            let numCol = num.map { String(format: "%4d ", $0) } ?? "     "
+                            let pfx = line.kind == "add" ? "+" : (line.kind == "del" ? "-" : " ")
+                            Text("\(numCol)\(pfx) \(line.text)")
+                                .font(.system(size: 11.2, design: .monospaced))
+                                .foregroundStyle(line.kind == "add" ? Color.green : (line.kind == "del" ? Color.red : Color.secondary))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 1.5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    line.kind == "add" ? Color.green.opacity(0.1)
+                                    : (line.kind == "del" ? Color.red.opacity(0.1) : Color.clear)
+                                )
+                        }
+                    }
+                }
+            }
+        }
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
