@@ -34,6 +34,14 @@ public final class NativeUsageSelectionPolicy {
         return "weekly".equals(value) ? "weekly" : "5h";
     }
 
+    public static String usageTab(String value) {
+        return "tokens".equals(value) ? "tokens" : "quota";
+    }
+
+    public static String analyticsWindow(String value) {
+        return "today".equals(value) ? "today" : "week";
+    }
+
     public static boolean hasDualHorizons(long[] windowMinutes) {
         if (windowMinutes == null || windowMinutes.length < 2) return false;
         boolean hasShort = false, hasWeekly = false;

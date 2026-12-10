@@ -82,6 +82,27 @@ public final class NativeUsageFormatTest {
         equal("unavailable", stalePace.state);
         equal(false, stalePace.hasTick());
 
+        // USD formatting & task cache hit calculation
+        equal(null, NativeUsageFormat.money(null));
+        equal(null, NativeUsageFormat.money(-0.01));
+        equal(null, NativeUsageFormat.money(Double.NaN));
+        equal("—", NativeUsageFormat.usd(null));
+        equal("—", NativeUsageFormat.usd(-1.0));
+        equal("$0.00", NativeUsageFormat.usd(0.0));
+        equal("<$0.01", NativeUsageFormat.usd(0.004));
+        equal("$0.01", NativeUsageFormat.usd(0.01));
+        equal("$12.35", NativeUsageFormat.usd(12.345));
+        equal("$342.60", NativeUsageFormat.usd(342.6));
+        equal("$1,000", NativeUsageFormat.usd(999.999));
+        equal("$1,429", NativeUsageFormat.usd(1428.6));
+
+        // Codex input already includes cached_input_tokens
+        equal("80%", NativeUsageFormat.percentage(NativeUsageFormat.taskCacheHitPercent("codex", 10000L, 8000L, 0L)));
+        equal(null, NativeUsageFormat.taskCacheHitPercent("codex", 5000L, 8000L, 0L));
+        // Claude / Antigravity input is uncached; total input = uncached + cached + cache_write
+        equal("80%", NativeUsageFormat.percentage(NativeUsageFormat.taskCacheHitPercent("claude", 1000L, 8000L, 1000L)));
+        equal("75%", NativeUsageFormat.percentage(NativeUsageFormat.taskCacheHitPercent("antigravity", 2500L, 7500L, null)));
+
         System.out.println("NativeUsageFormatTest: " + checks + " checks passed");
     }
 }

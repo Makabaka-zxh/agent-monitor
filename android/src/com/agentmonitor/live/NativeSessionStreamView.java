@@ -46,18 +46,26 @@ public final class NativeSessionStreamView {
         void onEnableSync();
     }
 
+    private static final ExecutorService SHARED_IO = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "am-stream-io");
+        t.setDaemon(true);
+        return t;
+    });
+
     public final FrameLayout view;
     public final ScrollView scroll;
     private final NativeUi ui;
     private final String taskId, token;
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private final ExecutorService io = SHARED_IO;
 
     private final LinearLayout streamColumn;
     private final LinearLayout contextHeaderCard;
     private final LinearLayout headerIdentity;
-    private final TextView headerStatus, headerTime, headerTitle, headerModelBadge, headerDepthPill;
+    private final TextView headerStatus, headerTime, headerTitle, headerModelBadge, headerDepthPill, headerCollapsePill;
+    private final LinearLayout collapsedStreamBanner;
+    private final TextView collapsedStreamText;
     private final TextView truncatedBanner;
     private final LinearLayout emptyBox;
     private final NativeUi.Icon emptyIcon;
@@ -69,11 +77,15 @@ public final class NativeSessionStreamView {
     public final LinearLayout headerActionSlot;
     public final LinearLayout extraBottomSlot;
     public final LinearLayout fallbackErrorSlot;
+    private final LinearLayout floatingNavRow;
+    private final LinearLayout jumpTopPill;
+    private final LinearLayout floatingCollapsePill;
     private final LinearLayout jumpBottomPill;
     private final TextView jumpBottomText;
 
     private final Map<String, ItemHolder> holdersById = new HashMap<>();
     private final List<String> orderedIds = new ArrayList<>();
+    private final List<JSONObject> latestItems = new ArrayList<>();
     private final Set<String> expandedIds = new HashSet<>();
     private final Set<String> loadingDetailIds = new HashSet<>();
     private final Map<String, JSONObject> loadedDetails = new HashMap<>();
@@ -88,6 +100,8 @@ public final class NativeSessionStreamView {
     private long nextFetchAt;
     private boolean initialScrollDone;
     private boolean titleExpanded;
+    private boolean streamCollapsed;
+    private boolean historyTruncated;
     private String currentTool = "claude";
     private String lastTaskStatus = "unknown";
     private String lastLiveActivity = "";
@@ -118,8 +132,8 @@ public final class NativeSessionStreamView {
         scroll.setFillViewport(false);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setVerticalFadingEdgeEnabled(true);
-        scroll.setFadingEdgeLength(ui.dp(20));
+        scroll.setVerticalFadingEdgeEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
         streamColumn = ui.column();
         streamColumn.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(20));
@@ -187,6 +201,25 @@ public final class NativeSessionStreamView {
         actLp.setMarginEnd(ui.dp(6));
         subMetaRow.addView(headerActionSlot, actLp);
 
+        headerCollapsePill = ui.text("收起对话", 11.5f, false);
+        headerCollapsePill.setTypeface(ui.medium);
+        ui.applyControlSpacing(headerCollapsePill);
+        headerCollapsePill.setTextColor(ui.accent);
+        headerCollapsePill.setPaddingRelative(ui.dp(9), ui.dp(4.5f), ui.dp(9), ui.dp(4.5f));
+        headerCollapsePill.setBackground(ui.borderedRipple(ui.soft, 10));
+        headerCollapsePill.setClickable(true);
+        headerCollapsePill.setFocusable(true);
+        headerCollapsePill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        headerCollapsePill.setContentDescription("一键收起或展开对话流");
+        headerCollapsePill.setVisibility(View.GONE);
+        headerCollapsePill.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            toggleStreamCollapsed();
+        });
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(-2, -2);
+        colLp.setMarginEnd(ui.dp(6));
+        subMetaRow.addView(headerCollapsePill, colLp);
+
         headerDepthPill = ui.text("轻量精选 ▾", 11.5f, false);
         headerDepthPill.setTypeface(ui.medium);
         ui.applyControlSpacing(headerDepthPill);
@@ -205,6 +238,31 @@ public final class NativeSessionStreamView {
         contextHeaderCard.addView(subMetaRow, smLp);
 
         streamColumn.addView(contextHeaderCard, wrap());
+
+        // 1.5 Collapsed Conversation Stream Summary Card
+        collapsedStreamBanner = ui.row();
+        collapsedStreamBanner.setGravity(Gravity.CENTER_VERTICAL);
+        collapsedStreamBanner.setBackground(ui.specularCardRipple(ui.surface, 16, 0, false));
+        collapsedStreamBanner.setPaddingRelative(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
+        collapsedStreamBanner.setClickable(true);
+        collapsedStreamBanner.setFocusable(true);
+        collapsedStreamBanner.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        collapsedStreamBanner.setVisibility(View.GONE);
+        NativeUi.Icon unfoldIcon = (NativeUi.Icon) ui.icon("unfold", 15);
+        unfoldIcon.setInk(ui.accent);
+        LinearLayout.LayoutParams ufLp = new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15));
+        ufLp.setMarginEnd(ui.dp(8));
+        collapsedStreamBanner.addView(unfoldIcon, ufLp);
+        collapsedStreamText = ui.text("已收起对话流 · 点按展开", 12.8f, true);
+        collapsedStreamText.setTextColor(ui.accent);
+        collapsedStreamBanner.addView(collapsedStreamText, new LinearLayout.LayoutParams(0, -2, 1));
+        collapsedStreamBanner.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            toggleStreamCollapsed();
+        });
+        LinearLayout.LayoutParams csbLp = wrap();
+        csbLp.topMargin = ui.dp(10);
+        streamColumn.addView(collapsedStreamBanner, csbLp);
 
         // 2. Truncated earlier history notice
         truncatedBanner = ui.text("已自动折叠更早的历史记录，展示最近 240 步会话动态", 11.5f, false);
@@ -285,11 +343,67 @@ public final class NativeSessionStreamView {
         extraBottomSlot.addView(fallbackErrorSlot, wrap());
         streamColumn.addView(extraBottomSlot, wrap());
 
-        // 7. Floating "↓ 最新进度" jump capsule
+        // 7. Floating Quick Navigation Capsules ("↑ 到顶" | "收起对话" | "↓ 最新进度")
+        floatingNavRow = ui.row();
+        floatingNavRow.setGravity(Gravity.CENTER_VERTICAL);
+        floatingNavRow.setVisibility(View.GONE);
+
+        jumpTopPill = ui.row();
+        jumpTopPill.setGravity(Gravity.CENTER_VERTICAL);
+        jumpTopPill.setBackground(ui.specularCardRipple(ui.surface, 20, 0, false));
+        jumpTopPill.setPaddingRelative(ui.dp(11), ui.dp(7.5f), ui.dp(12), ui.dp(7.5f));
+        jumpTopPill.setElevation(ui.dp(4));
+        jumpTopPill.setVisibility(View.GONE);
+        jumpTopPill.setClickable(true);
+        jumpTopPill.setFocusable(true);
+        jumpTopPill.setContentDescription("一键回到顶部");
+        jumpTopPill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        NativeUi.Icon upIcon = (NativeUi.Icon) ui.icon("arrow-up", 14);
+        upIcon.setInk(ui.accent);
+        LinearLayout.LayoutParams uiLp = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
+        uiLp.setMarginEnd(ui.dp(5));
+        jumpTopPill.addView(upIcon, uiLp);
+        TextView jumpTopText = ui.text("到顶", 12.2f, true);
+        jumpTopText.setTextColor(ui.accent);
+        ui.applyControlSpacing(jumpTopText);
+        jumpTopPill.addView(jumpTopText, new LinearLayout.LayoutParams(-2, -2));
+        jumpTopPill.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            scrollToTop(true);
+        });
+        floatingNavRow.addView(jumpTopPill, new LinearLayout.LayoutParams(-2, -2));
+
+        floatingCollapsePill = ui.row();
+        floatingCollapsePill.setGravity(Gravity.CENTER_VERTICAL);
+        floatingCollapsePill.setBackground(ui.specularCardRipple(ui.surface, 20, 0, false));
+        floatingCollapsePill.setPaddingRelative(ui.dp(11), ui.dp(7.5f), ui.dp(12), ui.dp(7.5f));
+        floatingCollapsePill.setElevation(ui.dp(4));
+        floatingCollapsePill.setVisibility(View.GONE);
+        floatingCollapsePill.setClickable(true);
+        floatingCollapsePill.setFocusable(true);
+        floatingCollapsePill.setContentDescription("一键收起对话流");
+        floatingCollapsePill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        NativeUi.Icon foldIcon = (NativeUi.Icon) ui.icon("fold", 14);
+        foldIcon.setInk(ui.accent);
+        LinearLayout.LayoutParams fiLp = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
+        fiLp.setMarginEnd(ui.dp(5));
+        floatingCollapsePill.addView(foldIcon, fiLp);
+        TextView foldText = ui.text("收起对话", 12.2f, true);
+        foldText.setTextColor(ui.accent);
+        ui.applyControlSpacing(foldText);
+        floatingCollapsePill.addView(foldText, new LinearLayout.LayoutParams(-2, -2));
+        floatingCollapsePill.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            toggleStreamCollapsed();
+        });
+        LinearLayout.LayoutParams fcLp = new LinearLayout.LayoutParams(-2, -2);
+        fcLp.setMarginStart(ui.dp(8));
+        floatingNavRow.addView(floatingCollapsePill, fcLp);
+
         jumpBottomPill = ui.row();
         jumpBottomPill.setGravity(Gravity.CENTER_VERTICAL);
         jumpBottomPill.setBackground(ui.specularCardRipple(ui.surface, 20, 0, false));
-        jumpBottomPill.setPaddingRelative(ui.dp(13), ui.dp(7.5f), ui.dp(14), ui.dp(7.5f));
+        jumpBottomPill.setPaddingRelative(ui.dp(11), ui.dp(7.5f), ui.dp(12), ui.dp(7.5f));
         jumpBottomPill.setElevation(ui.dp(4));
         jumpBottomPill.setVisibility(View.GONE);
         jumpBottomPill.setClickable(true);
@@ -299,36 +413,51 @@ public final class NativeSessionStreamView {
         NativeUi.Icon downIcon = (NativeUi.Icon) ui.icon("arrow-down", 14);
         downIcon.setInk(ui.accent);
         LinearLayout.LayoutParams diLp = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
-        diLp.setMarginEnd(ui.dp(6));
+        diLp.setMarginEnd(ui.dp(5));
         jumpBottomPill.addView(downIcon, diLp);
 
-        jumpBottomText = ui.text("最新进度", 12.5f, true);
+        jumpBottomText = ui.text("最新进度", 12.2f, true);
         jumpBottomText.setTextColor(ui.accent);
         ui.applyControlSpacing(jumpBottomText);
         jumpBottomPill.addView(jumpBottomText, new LinearLayout.LayoutParams(-2, -2));
         jumpBottomPill.setOnClickListener(v -> {
             ui.tickHaptic(v);
             jumpBottomPill.setVisibility(View.GONE);
+            updateFloatingNavVisibility();
             scrollToBottom(true);
         });
+        LinearLayout.LayoutParams jbLp = new LinearLayout.LayoutParams(-2, -2);
+        jbLp.setMarginStart(ui.dp(8));
+        floatingNavRow.addView(jumpBottomPill, jbLp);
 
         FrameLayout.LayoutParams jumpLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         jumpLp.bottomMargin = ui.dp(12);
-        view.addView(jumpBottomPill, jumpLp);
+        view.addView(floatingNavRow, jumpLp);
 
         scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
-            if (isNearBottom()) {
+            boolean showTop = !streamCollapsed && sy > ui.dp(220);
+            jumpTopPill.setVisibility(showTop ? View.VISIBLE : View.GONE);
+            floatingCollapsePill.setVisibility(showTop && !orderedIds.isEmpty() ? View.VISIBLE : View.GONE);
+            if (streamCollapsed || isNearBottom()) {
                 if (jumpBottomPill.getVisibility() == View.VISIBLE) {
                     jumpBottomPill.setVisibility(View.GONE);
                     setText(jumpBottomText, "回到底部");
                 }
-            } else if (orderedIds.size() >= 4 && distanceFromBottom() > ui.dp(260)) {
+            } else if (orderedIds.size() >= 3 && distanceFromBottom() > ui.dp(240)) {
                 if (jumpBottomPill.getVisibility() != View.VISIBLE) {
                     setText(jumpBottomText, "回到底部");
                     jumpBottomPill.setVisibility(View.VISIBLE);
                 }
             }
+            updateFloatingNavVisibility();
         });
+    }
+
+    private void updateFloatingNavVisibility() {
+        boolean any = jumpTopPill.getVisibility() == View.VISIBLE
+                || floatingCollapsePill.getVisibility() == View.VISIBLE
+                || jumpBottomPill.getVisibility() == View.VISIBLE;
+        floatingNavRow.setVisibility(any ? View.VISIBLE : View.GONE);
     }
 
     private static LinearLayout.LayoutParams wrap() {
@@ -343,11 +472,11 @@ public final class NativeSessionStreamView {
         if (scroll.getPaddingTop() != topPx || scroll.getPaddingBottom() != bottomPx) {
             scroll.setPadding(scroll.getPaddingLeft(), topPx, scroll.getPaddingRight(), bottomPx);
         }
-        FrameLayout.LayoutParams jumpLp = (FrameLayout.LayoutParams) jumpBottomPill.getLayoutParams();
-        int targetJumpBottom = Math.max(ui.dp(12), bottomPx + ui.dp(6));
+        FrameLayout.LayoutParams jumpLp = (FrameLayout.LayoutParams) floatingNavRow.getLayoutParams();
+        int targetJumpBottom = Math.max(ui.dp(12), bottomPx + ui.dp(4));
         if (jumpLp.bottomMargin != targetJumpBottom) {
             jumpLp.bottomMargin = targetJumpBottom;
-            jumpBottomPill.setLayoutParams(jumpLp);
+            floatingNavRow.setLayoutParams(jumpLp);
         }
     }
 
@@ -420,14 +549,15 @@ public final class NativeSessionStreamView {
                 setText(emptyTitle, "正在同步会话流…");
                 setText(emptySubtitle, "连接本机加密通道并解析结构化工具时间线");
             }
-            fetchStream(true);
+            view.postOnAnimation(() -> fetchStream(true));
         } else if ("running".equals(state) || "waiting".equals(state)) {
             if (SystemClock.elapsedRealtime() >= nextFetchAt) {
-                fetchStream(false);
+                view.postOnAnimation(() -> fetchStream(false));
             }
         } else if (streamId.isEmpty()) {
-            fetchStream(false);
+            view.postOnAnimation(() -> fetchStream(false));
         }
+        syncStreamCollapsedUi();
         syncFallbackErrorVisibility();
         updateLiveFooter();
     }
@@ -453,7 +583,6 @@ public final class NativeSessionStreamView {
         disposed = true;
         stopPulse();
         main.removeCallbacksAndMessages(null);
-        io.shutdownNow();
     }
 
     private void clearTimeline() {
@@ -461,13 +590,71 @@ public final class NativeSessionStreamView {
         maxSeq = 0;
         lastLiveActivity = "";
         latestSessionDiff = null;
+        historyTruncated = false;
         holdersById.clear();
         orderedIds.clear();
+        latestItems.clear();
         timelineContainer.removeAllViews();
         timelineContainer.setVisibility(View.GONE);
         truncatedBanner.setVisibility(View.GONE);
+        collapsedStreamBanner.setVisibility(View.GONE);
+        headerCollapsePill.setVisibility(View.GONE);
+        jumpTopPill.setVisibility(View.GONE);
+        floatingCollapsePill.setVisibility(View.GONE);
         jumpBottomPill.setVisibility(View.GONE);
+        updateFloatingNavVisibility();
         syncFallbackErrorVisibility();
+    }
+
+    public void toggleStreamCollapsed() {
+        if (orderedIds.isEmpty()) return;
+        streamCollapsed = !streamCollapsed;
+        if (streamCollapsed) {
+            // Also collapse any expanded inline command outputs / diffs / thinking blocks for a clean reset.
+            expandedIds.clear();
+            for (JSONObject item : latestItems) {
+                String id = item.optString("id", "");
+                String kind = item.optString("kind", "");
+                if ("command_run".equals(kind) && !id.isEmpty()) {
+                    expandedIds.add("hidecmd:" + id);
+                } else if ("file_edit".equals(kind) && !id.isEmpty()) {
+                    expandedIds.add("closed:" + id);
+                }
+            }
+            if (!latestItems.isEmpty()) {
+                JSONArray arr = new JSONArray();
+                for (JSONObject it : latestItems) arr.put(it);
+                rebuildOrReconcileAll(arr);
+            }
+            syncStreamCollapsedUi();
+            scrollToTop(true);
+        } else {
+            syncStreamCollapsedUi();
+        }
+    }
+
+    private void syncStreamCollapsedUi() {
+        boolean hasItems = syncEnabled && !orderedIds.isEmpty();
+        headerCollapsePill.setVisibility(hasItems ? View.VISIBLE : View.GONE);
+        setText(headerCollapsePill, streamCollapsed ? "展开对话" : "收起对话");
+        if (!hasItems) {
+            collapsedStreamBanner.setVisibility(View.GONE);
+            return;
+        }
+        if (streamCollapsed) {
+            setText(collapsedStreamText, "已收起 " + orderedIds.size() + " 步对话与工具动态 · 点按展开");
+            collapsedStreamBanner.setVisibility(View.VISIBLE);
+            timelineContainer.setVisibility(View.GONE);
+            truncatedBanner.setVisibility(View.GONE);
+            jumpTopPill.setVisibility(View.GONE);
+            floatingCollapsePill.setVisibility(View.GONE);
+            jumpBottomPill.setVisibility(View.GONE);
+            updateFloatingNavVisibility();
+        } else {
+            collapsedStreamBanner.setVisibility(View.GONE);
+            timelineContainer.setVisibility(View.VISIBLE);
+            truncatedBanner.setVisibility(historyTruncated ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void bindHeaderStatus(String state, JSONObject task) {
@@ -593,7 +780,8 @@ public final class NativeSessionStreamView {
         }
 
         lastLiveActivity = res.optString("live_activity", "");
-        truncatedBanner.setVisibility(res.optBoolean("history_truncated", false) ? View.VISIBLE : View.GONE);
+        historyTruncated = res.optBoolean("history_truncated", false);
+        truncatedBanner.setVisibility(!streamCollapsed && historyTruncated ? View.VISIBLE : View.GONE);
 
         if (res.optBoolean("unchanged", false)) {
             syncFallbackErrorVisibility();
@@ -626,17 +814,22 @@ public final class NativeSessionStreamView {
 
         if (orderedIds.isEmpty()) {
             timelineContainer.setVisibility(View.GONE);
+            collapsedStreamBanner.setVisibility(View.GONE);
+            headerCollapsePill.setVisibility(View.GONE);
             emptyBox.setVisibility(View.VISIBLE);
             setText(emptyTitle, "会话已连接");
             setText(emptySubtitle, "发送指令或在电脑端操作后，这里将实时滚动显示每一步过程");
         } else {
             emptyBox.setVisibility(View.GONE);
-            timelineContainer.setVisibility(View.VISIBLE);
+            syncStreamCollapsedUi();
         }
 
         syncFallbackErrorVisibility();
         updateLiveFooter();
 
+        if (streamCollapsed) {
+            return;
+        }
         if (!initialScrollDone && !orderedIds.isEmpty()) {
             initialScrollDone = true;
             scrollToBottom(false);
@@ -646,6 +839,7 @@ public final class NativeSessionStreamView {
             } else if (orderedIds.size() > prevCount) {
                 setText(jumpBottomText, "最新进度");
                 jumpBottomPill.setVisibility(View.VISIBLE);
+                updateFloatingNavVisibility();
             }
         }
     }
@@ -653,6 +847,7 @@ public final class NativeSessionStreamView {
     private void rebuildOrReconcileAll(JSONArray items) {
         holdersById.clear();
         orderedIds.clear();
+        latestItems.clear();
         timelineContainer.removeAllViews();
         maxSeq = 0;
         if (items == null) return;
@@ -669,6 +864,16 @@ public final class NativeSessionStreamView {
         int seq = item.optInt("seq", 0);
         if (seq > maxSeq) maxSeq = seq;
         String sig = item.toString();
+
+        boolean replacedInLatest = false;
+        for (int li = 0; li < latestItems.size(); li++) {
+            if (id.equals(latestItems.get(li).optString("id", ""))) {
+                latestItems.set(li, item);
+                replacedInLatest = true;
+                break;
+            }
+        }
+        if (!replacedInLatest) latestItems.add(item);
 
         ItemHolder existing = holdersById.get(id);
         if (existing != null && existing.kind.equals(kind)) {
@@ -1704,6 +1909,17 @@ public final class NativeSessionStreamView {
 
     private boolean isNearBottom() {
         return distanceFromBottom() <= ui.dp(110);
+    }
+
+    public void scrollToTop(boolean smooth) {
+        scroll.post(() -> {
+            if (disposed) return;
+            jumpTopPill.setVisibility(View.GONE);
+            floatingCollapsePill.setVisibility(View.GONE);
+            updateFloatingNavVisibility();
+            if (smooth && ui.motionEnabled()) scroll.smoothScrollTo(0, 0);
+            else scroll.scrollTo(0, 0);
+        });
     }
 
     public void scrollToBottom(boolean smooth) {

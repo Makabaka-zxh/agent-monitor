@@ -1,9 +1,11 @@
 package com.agentmonitor.live;
 
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -16,9 +18,10 @@ import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Native calendar history and source-scoped quotas. Ticks never rebuild charts. */
+/** Native calendar history, equivalent API pricing, cache hit analytics, and source-scoped quotas. */
 public final class NativeUsagePage {
     public static final String HELP = "Token 按北京时间统计已连接电脑采集到的记录，可能有历史缺口，并非完整账单\n柱状图以周一至周日为一周，最多查看最近 90 天；— 表示未提供，0 表示已记录为零\n点选日期可查看准确数字\n\n模型构成是所选日期各模型占已采集 Token 总量的比例，其他模型也计入分母；不是官方额度消耗比例\n未提供模型记录时不显示该区块\n\n官方额度显示服务方实际返回的窗口及额度组，已用百分比只使用真实读数，不用 Token 推算\n未提供的窗口或模型不显示，也不按套餐名称猜测\n额度按来源电脑分别查看，各电脑可能登录不同账号，不能合并\n模型专属或共享额度组与全账号窗口分别计量\n\n未过期的旧读数会标为上次已用\n无有效读数或已到重置时间的窗口不显示，收到新的有效额度后再显示；不会自动当作已恢复\n缓存读取已包含在 Token 总量中，不重复相加";
+    private static final String TOKEN_ANALYTICS_HELP = "等值 API 价格按各模型官方公开 API 刊例单价（未命中输入 / 缓存读取 / 缓存写入 / 输出）进行等值折算，方便评估订阅会员实际发挥的等值算力价值，并非实际扣费账单\n\n缓存命中率 = 缓存读取输入 Token ÷ 总输入 Token（未命中输入 + 缓存读取 + 缓存写入）\n缓存节省费用 = 对比全部输入按无缓存原价计费所省下的等值 API 费用\n\n未标注具体模型快照的记录按所属工具默认主力模型刊例价估算；缓存读取已包含在总 Token 中，绝不重复累加";
     public interface Help { void show(String title, String message); }
     public final LinearLayout view;
     private final NativeUi ui;
@@ -28,8 +31,13 @@ public final class NativeUsagePage {
     private final List<ProviderCard> cards = new ArrayList<>();
     private final List<QuotaRow> quotas = new ArrayList<>();
     private String signature = "";
+    private String usageTab = "quota";
+    private String analyticsWindow = "week";
     private TextView status, refresh;
-    private LinearLayout officialSection, projectSection, localSection;
+    private LinearLayout quotaHalfCard, tokensHalfCard;
+    private TextView quotaHalfTitle, quotaHalfMeta, tokensHalfTitle, tokensHalfMeta;
+    private View quotaHalfDot, tokensHalfDot;
+    private LinearLayout officialSection, officialEmptyCard, tokenOverviewSection, projectSection, localSection, tokensEmptyCard;
     private JSONObject summary;
     private boolean busy, failed;
     private static final class Selection {
@@ -41,11 +49,17 @@ public final class NativeUsagePage {
         Source(String key, String name) { this.key = key; this.name = name; }
     }
     public NativeUsagePage(NativeUi ui, Help help, Runnable retry, Runnable reminders) {
-        this.ui = ui; this.help = help; this.retry = retry; this.reminders = reminders; view = ui.column(); render();
+        this.ui = ui; this.help = help; this.retry = retry; this.reminders = reminders;
+        this.usageTab = preferredUsageTab();
+        this.analyticsWindow = preferredAnalyticsWindow();
+        view = ui.column();
+        render();
     }
     /** The Activity owns the identity boundary and discards this on account changes. */
     public Bundle saveState() {
         Bundle saved = new Bundle();
+        saved.putString("usage_tab", NativeUsageSelectionPolicy.usageTab(usageTab));
+        saved.putString("analytics_window", NativeUsageSelectionPolicy.analyticsWindow(analyticsWindow));
         for (String tool : new String[]{"codex", "claude", "antigravity"}) {
             Selection state = selections.get(tool); if (state == null) continue;
             Bundle item = new Bundle();
@@ -59,6 +73,10 @@ public final class NativeUsagePage {
     }
     public void restoreState(Bundle saved) {
         selections.clear();
+        if (saved != null) {
+            usageTab = NativeUsageSelectionPolicy.usageTab(saved.getString("usage_tab", preferredUsageTab()));
+            analyticsWindow = NativeUsageSelectionPolicy.analyticsWindow(saved.getString("analytics_window", preferredAnalyticsWindow()));
+        }
         for (String tool : new String[]{"codex", "claude", "antigravity"}) {
             Bundle item = saved == null ? null : saved.getBundle(tool); if (item == null) continue;
             Selection state = new Selection();
@@ -70,6 +88,26 @@ public final class NativeUsagePage {
             selections.put(tool, state);
         }
         render();
+    }
+    private String preferredUsageTab() {
+        return NativeUsageSelectionPolicy.usageTab(
+                ui.activity.getSharedPreferences("agent_monitor_usage_prefs", 0).getString("usage_tab", "quota"));
+    }
+    private void persistUsageTab(String tab) {
+        ui.activity.getSharedPreferences("agent_monitor_usage_prefs", 0)
+                .edit()
+                .putString("usage_tab", NativeUsageSelectionPolicy.usageTab(tab))
+                .apply();
+    }
+    private String preferredAnalyticsWindow() {
+        return NativeUsageSelectionPolicy.analyticsWindow(
+                ui.activity.getSharedPreferences("agent_monitor_usage_prefs", 0).getString("analytics_window", "week"));
+    }
+    private void persistAnalyticsWindow(String win) {
+        ui.activity.getSharedPreferences("agent_monitor_usage_prefs", 0)
+                .edit()
+                .putString("analytics_window", NativeUsageSelectionPolicy.analyticsWindow(win))
+                .apply();
     }
     private String preferredWindowMode(String tool) {
         return NativeUsageSelectionPolicy.windowMode(
@@ -91,25 +129,56 @@ public final class NativeUsagePage {
         long now = System.currentTimeMillis();
         for (ProviderCard card : cards) { card.updateAmount(now); card.updateQuotas(now); }
         for (QuotaRow quota : quotas) quota.update(now);
-        updateSectionVisibility(); updateStatus();
+        updateTopSplitSummary(now);
+        updateSectionVisibility();
+        updateStatus();
     }
     private void render() {
         view.removeAllViews(); cards.clear(); quotas.clear();
         status = ui.text("", 13); status.setTextColor(ui.muted);
-        LinearLayout.LayoutParams statusLayout = wrap(); statusLayout.bottomMargin = ui.dp(16); view.addView(status, statusLayout);
-        officialSection = ui.column(); TextView officialTitle = ui.heading("官方额度", 20);
+        LinearLayout.LayoutParams statusLayout = wrap(); statusLayout.bottomMargin = ui.dp(12); view.addView(status, statusLayout);
+
+        LinearLayout splitHeader = buildTopSplitHeader();
+        LinearLayout.LayoutParams splitLp = wrap();
+        splitLp.bottomMargin = ui.dp(20);
+        view.addView(splitHeader, splitLp);
+
+        officialSection = ui.column();
+        LinearLayout officialHeader = ui.row();
+        officialHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView officialTitle = ui.heading("官方实时额度", 20);
         officialTitle.setContentDescription("官方额度 · 服务方实际读数，各窗口独立已用百分比");
-        officialSection.addView(officialTitle, wrap());
+        officialHeader.addView(officialTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView officialHelpBtn = ui.quietButton("说明", () -> help.show("官方额度说明", HELP));
+        officialHelpBtn.setTextSize(13f);
+        officialHelpBtn.setTypeface(ui.regular);
+        officialHelpBtn.setMinHeight(ui.dp(32));
+        officialHelpBtn.setPaddingRelative(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        officialHeader.addView(officialHelpBtn);
+        officialSection.addView(officialHeader, wrap());
+
+        officialEmptyCard = buildEmptySectionCard("暂未收到官方额度读数", "在已连接电脑登录 Codex、Claude Code 或打开 Antigravity 后将自动同步各窗口实时用量百分比。");
+        LinearLayout.LayoutParams oeLp = wrap();
+        oeLp.topMargin = ui.dp(16);
+        officialSection.addView(officialEmptyCard, oeLp);
         view.addView(officialSection, wrap());
+
+        tokenOverviewSection = ui.column();
+        view.addView(tokenOverviewSection, wrap());
 
         projectSection = ui.column();
         renderProjectAttribution();
         view.addView(projectSection, wrap());
 
-        localSection = ui.column(); TextView localTitle = ui.heading("本地 Token", 20);
+        localSection = ui.column();
+        TextView localTitle = ui.heading("每日趋势与模型构成", 20);
         localTitle.setContentDescription("本地使用 · 已记录 Token，与官方额度分别统计，可能有历史缺口");
         localSection.addView(localTitle, wrap());
         view.addView(localSection, wrap());
+
+        tokensEmptyCard = buildEmptySectionCard("暂无本地 Token 记录", "待已连接电脑采集到 Codex、Claude Code 或 Antigravity 对话消耗后，将在此展示等值 API 价格折算、缓存命中率与每日趋势。");
+        view.addView(tokensEmptyCard, wrap());
+
         JSONArray providers = summary == null ? null : summary.optJSONArray("providers");
         for (String tool : new String[]{"codex", "claude", "antigravity"}) {
             JSONObject data = null;
@@ -121,34 +190,547 @@ public final class NativeUsagePage {
             LinearLayout.LayoutParams quotaLayout = wrap(); quotaLayout.topMargin = ui.dp(16); officialSection.addView(card.quotaView, quotaLayout);
             LinearLayout.LayoutParams localLayout = wrap(); localLayout.topMargin = ui.dp(16); localSection.addView(card.view, localLayout);
         }
+
+        renderTokenOverview();
+        applyTopSplitVisuals();
+
         LinearLayout actions = ui.row();
         refresh = ui.quietButton("刷新用量", retry); actions.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1));
         actions.addView(ui.quietButton("提醒设置", reminders), new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams actionsLayout = wrap(); actionsLayout.topMargin = ui.dp(24); view.addView(actions, actionsLayout); tick();
+        LinearLayout.LayoutParams actionsLayout = wrap(); actionsLayout.topMargin = ui.dp(24); view.addView(actions, actionsLayout);
+        tick();
     }
+
+    private LinearLayout buildEmptySectionCard(String headingText, String bodyText) {
+        LinearLayout card = ui.card();
+        card.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18));
+        card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        TextView h = ui.text(headingText, 15f, true);
+        card.addView(h, wrap());
+        card.addView(ui.space(6));
+        TextView b = ui.text(bodyText, 13f, false);
+        b.setTextColor(ui.muted);
+        b.setLineSpacing(ui.dp(2.5f), 1.06f);
+        card.addView(b, wrap());
+        card.setVisibility(View.GONE);
+        return card;
+    }
+
+    private LinearLayout buildTopSplitHeader() {
+        LinearLayout row = ui.row();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        quotaHalfCard = ui.column();
+        quotaHalfCard.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        quotaHalfCard.setMinimumHeight(ui.dp(68));
+        quotaHalfCard.setClickable(true);
+        quotaHalfCard.setFocusable(true);
+        quotaHalfCard.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        ui.pressFeedback(quotaHalfCard, .98f);
+        LinearLayout qTop = ui.row();
+        qTop.setGravity(Gravity.CENTER_VERTICAL);
+        quotaHalfTitle = ui.text("官方额度", 15.5f, true);
+        quotaHalfTitle.setSingleLine(true);
+        qTop.addView(quotaHalfTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        quotaHalfDot = new View(ui.activity);
+        quotaHalfDot.setBackground(ui.rounded(ui.accent, 99));
+        qTop.addView(quotaHalfDot, new LinearLayout.LayoutParams(ui.dp(7), ui.dp(7)));
+        quotaHalfCard.addView(qTop, wrap());
+        quotaHalfCard.addView(ui.space(5));
+        quotaHalfMeta = ui.text("实时窗口读数", 12f, false);
+        quotaHalfMeta.setSingleLine(true);
+        quotaHalfMeta.setEllipsize(TextUtils.TruncateAt.END);
+        ui.applyTabular(quotaHalfMeta);
+        quotaHalfCard.addView(quotaHalfMeta, wrap());
+        quotaHalfCard.setOnClickListener(v -> {
+            if (!"quota".equals(usageTab)) {
+                ui.tickHaptic(v);
+                usageTab = "quota";
+                persistUsageTab(usageTab);
+                applyTopSplitVisuals();
+                updateSectionVisibility();
+                updateStatus();
+            }
+        });
+
+        tokensHalfCard = ui.column();
+        tokensHalfCard.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        tokensHalfCard.setMinimumHeight(ui.dp(68));
+        tokensHalfCard.setClickable(true);
+        tokensHalfCard.setFocusable(true);
+        tokensHalfCard.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        ui.pressFeedback(tokensHalfCard, .98f);
+        LinearLayout tTop = ui.row();
+        tTop.setGravity(Gravity.CENTER_VERTICAL);
+        tokensHalfTitle = ui.text("Token 统计", 15.5f, true);
+        tokensHalfTitle.setSingleLine(true);
+        tTop.addView(tokensHalfTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        tokensHalfDot = new View(ui.activity);
+        tokensHalfDot.setBackground(ui.rounded(ui.accent, 99));
+        tTop.addView(tokensHalfDot, new LinearLayout.LayoutParams(ui.dp(7), ui.dp(7)));
+        tokensHalfCard.addView(tTop, wrap());
+        tokensHalfCard.addView(ui.space(5));
+        tokensHalfMeta = ui.text("价格折算 · 缓存率", 12f, false);
+        tokensHalfMeta.setSingleLine(true);
+        tokensHalfMeta.setEllipsize(TextUtils.TruncateAt.END);
+        ui.applyTabular(tokensHalfMeta);
+        tokensHalfCard.addView(tokensHalfMeta, wrap());
+        tokensHalfCard.setOnClickListener(v -> {
+            if (!"tokens".equals(usageTab)) {
+                ui.tickHaptic(v);
+                usageTab = "tokens";
+                persistUsageTab(usageTab);
+                applyTopSplitVisuals();
+                updateSectionVisibility();
+                updateStatus();
+            }
+        });
+
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        rightLp.setMarginStart(ui.dp(9));
+        row.addView(quotaHalfCard, leftLp);
+        row.addView(tokensHalfCard, rightLp);
+        return row;
+    }
+
+    private void applyTopSplitVisuals() {
+        if (quotaHalfCard == null || tokensHalfCard == null) return;
+        boolean quotaActive = !"tokens".equals(usageTab);
+        int quietFill = NativeUi.withAlpha(ui.soft, ui.dark ? 100 : 135);
+
+        quotaHalfCard.setBackground(quotaActive
+                ? ui.specularCardRipple(ui.surface, 18, ui.accent, true)
+                : ui.borderedRipple(quietFill, 18));
+        quotaHalfTitle.setTextColor(quotaActive ? ui.text : ui.muted);
+        quotaHalfTitle.setTypeface(quotaActive ? ui.strong : ui.medium);
+        quotaHalfMeta.setTextColor(quotaActive ? ui.accent : ui.muted);
+        quotaHalfDot.setVisibility(quotaActive ? View.VISIBLE : View.INVISIBLE);
+        quotaHalfCard.setSelected(quotaActive);
+
+        tokensHalfCard.setBackground(!quotaActive
+                ? ui.specularCardRipple(ui.surface, 18, ui.accent, true)
+                : ui.borderedRipple(quietFill, 18));
+        tokensHalfTitle.setTextColor(!quotaActive ? ui.text : ui.muted);
+        tokensHalfTitle.setTypeface(!quotaActive ? ui.strong : ui.medium);
+        tokensHalfMeta.setTextColor(!quotaActive ? ui.accent : ui.muted);
+        tokensHalfDot.setVisibility(!quotaActive ? View.VISIBLE : View.INVISIBLE);
+        tokensHalfCard.setSelected(!quotaActive);
+    }
+
+    private void updateTopSplitSummary(long now) {
+        if (quotaHalfMeta == null || tokensHalfMeta == null) return;
+        int activeTools = 0;
+        Double peakUsed = null;
+        for (ProviderCard card : cards) {
+            if (!card.sources.isEmpty()) {
+                activeTools++;
+                Source src = card.findSource(card.state.saved.source);
+                if (src != null) {
+                    for (JSONObject w : visibleWindows(src, now)) {
+                        long reset = NativeUsageFormat.epochMillis(w.opt("resets_at"));
+                        if (stale(w, now)) continue;
+                        Double u = NativeUsagePresentation.used(
+                                NativeUsageFormat.percent(w.opt("used_percent")),
+                                NativeUsageFormat.percent(w.opt("remaining_percent")));
+                        if (u != null && (peakUsed == null || u > peakUsed)) peakUsed = u;
+                    }
+                }
+            }
+        }
+        String qMeta = activeTools > 0 && peakUsed != null
+                ? activeTools + " 项在线 · 最高已用 " + NativeUsageFormat.percentage(peakUsed)
+                : activeTools > 0 ? activeTools + " 项工具实时窗口"
+                : "各工具登录窗口读数";
+        setText(quotaHalfMeta, qMeta);
+        quotaHalfCard.setContentDescription("官方额度，" + qMeta);
+
+        boolean isToday = "today".equals(analyticsWindow);
+        JSONObject analytics = summary == null ? null : summary.optJSONObject("token_analytics");
+        JSONObject bucket = analytics == null ? null : analytics.optJSONObject(isToday ? "today" : "week");
+        Long tok = bucket != null ? number(bucket, "total_tokens") : fallbackWindowTokens(isToday);
+        Double usd = bucket != null ? NativeUsageFormat.money(bucket.opt("estimated_usd")) : null;
+        String tMeta;
+        if (tok != null && tok > 0) {
+            tMeta = (isToday ? "今日 " : "7天 ") + nbspCompact(tok)
+                    + (usd != null && usd > 0 ? " · ≈" + NativeUsageFormat.usd(usd) : "\u00a0Token");
+        } else {
+            tMeta = "Token · API 折算 · 缓存率";
+        }
+        setText(tokensHalfMeta, tMeta);
+        tokensHalfCard.setContentDescription("Token 统计，" + tMeta);
+    }
+
+    private Long fallbackWindowTokens(boolean todayOnly) {
+        if (summary == null) return null;
+        if (!todayOnly) {
+            JSONObject attr = summary.optJSONObject("project_attribution");
+            Long w = number(attr, "total_week_tokens");
+            if (w != null && w > 0) return w;
+        }
+        long sum = 0L;
+        boolean any = false;
+        LocalDate current = NativeUsagePresentation.today(System.currentTimeMillis());
+        LocalDate cutoff = todayOnly ? current : current.minusDays(6);
+        for (ProviderCard card : cards) {
+            for (Map.Entry<String, Long> e : card.history.entrySet()) {
+                Long v = e.getValue();
+                if (v == null) continue;
+                LocalDate d = NativeUsagePresentation.date(e.getKey());
+                if (d != null && !d.isBefore(cutoff) && !d.isAfter(current)) {
+                    sum += v.longValue();
+                    any = true;
+                }
+            }
+        }
+        return any ? Long.valueOf(sum) : null;
+    }
+
+    private Long fallbackToolTokens(ProviderCard card, boolean todayOnly) {
+        if (card == null) return null;
+        long sum = 0L;
+        boolean any = false;
+        LocalDate current = NativeUsagePresentation.today(System.currentTimeMillis());
+        LocalDate cutoff = todayOnly ? current : current.minusDays(6);
+        for (Map.Entry<String, Long> e : card.history.entrySet()) {
+            Long v = e.getValue();
+            if (v == null) continue;
+            LocalDate d = NativeUsagePresentation.date(e.getKey());
+            if (d != null && !d.isBefore(cutoff) && !d.isAfter(current)) {
+                sum += v.longValue();
+                any = true;
+            }
+        }
+        return any ? Long.valueOf(sum) : null;
+    }
+
+    private void renderTokenOverview() {
+        if (tokenOverviewSection == null) return;
+        tokenOverviewSection.removeAllViews();
+        boolean isToday = "today".equals(analyticsWindow);
+        JSONObject analytics = summary == null ? null : summary.optJSONObject("token_analytics");
+        JSONObject activeBucket = analytics == null ? null : analytics.optJSONObject(isToday ? "today" : "week");
+        JSONObject altBucket = analytics == null ? null : analytics.optJSONObject(isToday ? "week" : "today");
+
+        Long totalTok = activeBucket != null ? number(activeBucket, "total_tokens") : fallbackWindowTokens(isToday);
+        Long altTok = altBucket != null ? number(altBucket, "total_tokens") : fallbackWindowTokens(!isToday);
+        boolean anyHistory = false;
+        for (ProviderCard c : cards) anyHistory |= c.hasRecordedHistory;
+        if (!anyHistory && (totalTok == null || totalTok == 0) && (altTok == null || altTok == 0)) {
+            tokenOverviewSection.setVisibility(View.GONE);
+            return;
+        }
+
+        LinearLayout headerRow = ui.row();
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heading = ui.heading("总览与 API 折算", 20);
+        headerRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout windowSwitch = buildAnalyticsWindowSwitcher();
+        LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(-2, -2);
+        wsLp.setMarginStart(ui.dp(8));
+        headerRow.addView(windowSwitch, wsLp);
+
+        TextView helpBtn = ui.quietButton("说明", () -> help.show("API 折算与缓存命中率", TOKEN_ANALYTICS_HELP));
+        helpBtn.setTextSize(13f);
+        helpBtn.setTypeface(ui.regular);
+        helpBtn.setMinHeight(ui.dp(32));
+        helpBtn.setPaddingRelative(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        headerRow.addView(helpBtn);
+        tokenOverviewSection.addView(headerRow, wrap());
+
+        LinearLayout card = ui.card();
+        card.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16));
+        card.setBackground(ui.specularCard(ui.surface, NativeUi.CARD_RADIUS, 0, false));
+        LinearLayout.LayoutParams cardLp = wrap();
+        cardLp.topMargin = ui.dp(16);
+
+        Long totalIn = number(activeBucket, "total_input_tokens");
+        Long cachedIn = number(activeBucket, "cached_input_tokens");
+        Long cacheWrite = number(activeBucket, "cache_write_tokens");
+        Long outputTok = number(activeBucket, "output_tokens");
+        Double estUsd = activeBucket == null ? null : NativeUsageFormat.money(activeBucket.opt("estimated_usd"));
+        Double uncachedUsd = activeBucket == null ? null : NativeUsageFormat.money(activeBucket.opt("uncached_usd"));
+        Double savedUsd = activeBucket == null ? null : NativeUsageFormat.money(activeBucket.opt("cache_saved_usd"));
+        Double hitPct = activeBucket == null ? null : NativeUsageFormat.percent(activeBucket.opt("cache_hit_percent"));
+
+        String tokSub = totalIn != null && outputTok != null && (totalIn > 0 || outputTok > 0)
+                ? "输入 " + nbspCompact(totalIn) + " · 输出 " + nbspCompact(outputTok)
+                : altTok != null && altTok > 0
+                ? (isToday ? "近 7 天 " : "今日 ") + nbspCompact(altTok)
+                : "已采集本地记录";
+        LinearLayout tileTokens = buildMetricTile(
+                isToday ? "今日总 Token" : "近 7 天总 Token",
+                nbspCompact(totalTok != null ? totalTok : Long.valueOf(0L)),
+                ui.text,
+                tokSub,
+                null);
+
+        String usdMain = estUsd != null ? "≈ " + NativeUsageFormat.usd(estUsd) : "—";
+        String usdSub = uncachedUsd != null && estUsd != null && uncachedUsd > estUsd + 0.01
+                ? "无缓存原价 ≈ " + NativeUsageFormat.usd(uncachedUsd)
+                : estUsd != null ? "按模型官方刊例价折算" : "同步最新电脑端后显示";
+        LinearLayout tileUsd = buildMetricTile(
+                "等值 API 价格",
+                usdMain,
+                estUsd != null ? ui.accent : ui.muted,
+                usdSub,
+                null);
+
+        LinearLayout gridRow1 = ui.row();
+        LinearLayout.LayoutParams c1Lp = new LinearLayout.LayoutParams(0, -1, 1f);
+        LinearLayout.LayoutParams c2Lp = new LinearLayout.LayoutParams(0, -1, 1f);
+        c2Lp.setMarginStart(ui.dp(8));
+        gridRow1.addView(tileTokens, c1Lp);
+        gridRow1.addView(tileUsd, c2Lp);
+        card.addView(gridRow1, wrap());
+
+        int hitColor = hitPct == null ? ui.muted
+                : hitPct >= 70.0 ? ui.okEmerald
+                : hitPct >= 35.0 ? ui.text : ui.gateAmber;
+        String hitMain = hitPct != null ? NativeUsageFormat.percentage(hitPct) : "—";
+        String hitSub = cachedIn != null && cachedIn > 0
+                ? "命中 " + nbspCompact(cachedIn) + "\u00a0Token"
+                : hitPct != null ? "暂无缓存读取命中" : "缓存读取 ÷ 总输入";
+        View hitBar = hitPct != null ? new CacheHitBar(hitPct.doubleValue(), hitColor) : null;
+        LinearLayout tileHit = buildMetricTile("缓存命中率", hitMain, hitColor, hitSub, hitBar);
+
+        String savedMain = savedUsd != null
+                ? (savedUsd >= 0.01 ? "省 " + NativeUsageFormat.usd(savedUsd) : NativeUsageFormat.usd(savedUsd))
+                : "—";
+        String savedSub = cacheWrite != null && cacheWrite > 0
+                ? "写入缓存 " + nbspCompact(cacheWrite)
+                : "命中免除重复计费";
+        int savedColor = savedUsd != null && savedUsd >= 0.01 ? ui.okEmerald : (savedUsd != null ? ui.text : ui.muted);
+        LinearLayout tileSaved = buildMetricTile("缓存节省 API 费", savedMain, savedColor, savedSub, null);
+
+        LinearLayout gridRow2 = ui.row();
+        LinearLayout.LayoutParams grid2Wrap = wrap();
+        grid2Wrap.topMargin = ui.dp(8);
+        LinearLayout.LayoutParams c3Lp = new LinearLayout.LayoutParams(0, -1, 1f);
+        LinearLayout.LayoutParams c4Lp = new LinearLayout.LayoutParams(0, -1, 1f);
+        c4Lp.setMarginStart(ui.dp(8));
+        gridRow2.addView(tileHit, c3Lp);
+        gridRow2.addView(tileSaved, c4Lp);
+        card.addView(gridRow2, grid2Wrap);
+
+        JSONArray byTool = analytics == null ? null : analytics.optJSONArray("by_tool");
+        LinearLayout toolRows = ui.column();
+        int addedTools = 0;
+        for (String tool : new String[]{"codex", "claude", "antigravity"}) {
+            JSONObject toolEntry = null;
+            for (int i = 0; byTool != null && i < byTool.length(); i++) {
+                JSONObject item = byTool.optJSONObject(i);
+                if (item != null && tool.equals(item.optString("tool"))) {
+                    toolEntry = item.optJSONObject(isToday ? "today" : "week");
+                    break;
+                }
+            }
+            Long tTok = toolEntry != null ? number(toolEntry, "total_tokens") : null;
+            if (tTok == null) {
+                for (ProviderCard pc : cards) {
+                    if (tool.equals(pc.tool)) { tTok = fallbackToolTokens(pc, isToday); break; }
+                }
+            }
+            if (tTok == null || tTok <= 0) continue;
+
+            Double tUsd = toolEntry == null ? null : NativeUsageFormat.money(toolEntry.opt("estimated_usd"));
+            Double tSaved = toolEntry == null ? null : NativeUsageFormat.money(toolEntry.opt("cache_saved_usd"));
+            Double tHit = toolEntry == null ? null : NativeUsageFormat.percent(toolEntry.opt("cache_hit_percent"));
+            Long tOut = number(toolEntry, "output_tokens");
+
+            if (addedTools > 0) toolRows.addView(ui.space(12));
+            LinearLayout top = ui.row();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(ui.brand(tool, 18), new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
+            String tLabel = "codex".equals(tool) ? "Codex" : "antigravity".equals(tool) ? "Antigravity" : "Claude Code";
+            TextView nameView = ui.text(tLabel, 14f, true);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            nLp.setMarginStart(ui.dp(8));
+            top.addView(nameView, nLp);
+
+            String rightText = tUsd != null ? "≈ " + NativeUsageFormat.usd(tUsd) : nbspCompact(tTok) + "\u00a0Token";
+            TextView rightVal = ui.tabular(rightText, 14.5f, true);
+            rightVal.setGravity(Gravity.END);
+            top.addView(rightVal);
+            toolRows.addView(top, wrap());
+
+            StringBuilder detail = new StringBuilder();
+            detail.append(nbspCompact(tTok)).append("\u00a0Token");
+            if (tHit != null) detail.append(" · 缓存命中 ").append(NativeUsageFormat.percentage(tHit));
+            if (tSaved != null && tSaved >= 0.01) detail.append(" · 省 ").append(NativeUsageFormat.usd(tSaved));
+            else if (tOut != null && tOut > 0) detail.append(" · 输出 ").append(nbspCompact(tOut));
+
+            TextView subLine = ui.text(detail.toString(), 12f, false);
+            ui.applyTabular(subLine);
+            subLine.setTextColor(ui.muted);
+            LinearLayout.LayoutParams subLp = wrap();
+            subLp.topMargin = ui.dp(3);
+            subLp.setMarginStart(ui.dp(26));
+            toolRows.addView(subLine, subLp);
+            addedTools++;
+        }
+
+        if (addedTools > 0) {
+            View divider = new View(ui.activity);
+            divider.setBackgroundColor(ui.line);
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(-1, Math.max(1, ui.dp(0.7f)));
+            divLp.topMargin = ui.dp(15);
+            divLp.bottomMargin = ui.dp(13);
+            card.addView(divider, divLp);
+            card.addView(toolRows, wrap());
+        }
+
+        tokenOverviewSection.addView(card, cardLp);
+    }
+
+    private LinearLayout buildMetricTile(String label, String mainValue, int valueColor, String subText, View progressBar) {
+        LinearLayout tile = ui.column();
+        int fill = NativeUi.withAlpha(ui.soft, ui.dark ? 115 : 145);
+        tile.setBackground(ui.rounded(fill, 14));
+        tile.setPadding(ui.dp(12), ui.dp(11), ui.dp(12), ui.dp(11));
+
+        TextView lbl = ui.text(label, 12f, false);
+        lbl.setTextColor(ui.muted);
+        lbl.setSingleLine(true);
+        lbl.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(lbl, wrap());
+
+        tile.addView(ui.space(5));
+        TextView val = ui.tabular(mainValue, 20f, true);
+        val.setTextColor(valueColor);
+        val.setSingleLine(true);
+        val.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(val, wrap());
+
+        if (progressBar != null) {
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, ui.dp(5));
+            barLp.topMargin = ui.dp(6);
+            barLp.bottomMargin = ui.dp(2);
+            tile.addView(progressBar, barLp);
+        }
+
+        tile.addView(ui.space(4));
+        TextView sub = ui.text(subText, 11.2f, false);
+        ui.applyTabular(sub);
+        sub.setTextColor(ui.muted);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(sub, wrap());
+        return tile;
+    }
+
+    private LinearLayout buildAnalyticsWindowSwitcher() {
+        LinearLayout pill = ui.row();
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(ui.bordered(ui.bg, 12));
+        pill.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
+        String current = NativeUsageSelectionPolicy.analyticsWindow(analyticsWindow);
+        String[][] opts = {{"week", "近 7 天"}, {"today", "今日"}};
+        for (int i = 0; i < opts.length; i++) {
+            final String key = opts[i][0];
+            final String label = opts[i][1];
+            boolean active = key.equals(current);
+            TextView tab = ui.text(label, 12f, active);
+            tab.setSingleLine(true);
+            tab.setGravity(Gravity.CENTER);
+            tab.setTextColor(active ? ui.text : ui.muted);
+            tab.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+            tab.setBackground(active ? ui.rounded(ui.soft, 9) : ui.ripple(Color.TRANSPARENT, 9));
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            tab.setContentDescription("切换查看 " + label);
+            tab.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+            tab.setOnClickListener(v -> {
+                if (!key.equals(analyticsWindow)) {
+                    ui.tickHaptic(v);
+                    analyticsWindow = key;
+                    persistAnalyticsWindow(key);
+                    renderTokenOverview();
+                    updateTopSplitSummary(System.currentTimeMillis());
+                    updateSectionVisibility();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            if (i > 0) lp.setMarginStart(ui.dp(2));
+            pill.addView(tab, lp);
+        }
+        return pill;
+    }
+
+    private final class CacheHitBar extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private final float fraction;
+        private final int barColor;
+
+        CacheHitBar(double percent, int barColor) {
+            super(ui.activity);
+            this.fraction = (float) Math.max(0.0, Math.min(1.0, percent / 100.0));
+            this.barColor = barColor;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float r = h / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ui.line);
+            rect.set(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, r, r, paint);
+            if (fraction > 0f) {
+                paint.setColor(barColor);
+                float fillW = Math.max(h, w * fraction);
+                rect.set(0f, 0f, Math.min(w, fillW), h);
+                canvas.drawRoundRect(rect, r, r, paint);
+            }
+        }
+    }
+
     private void updateSectionVisibility() {
         boolean official = false, local = false;
         for (ProviderCard card : cards) {
             official |= card.quotaView.getVisibility() == View.VISIBLE;
             local |= card.view.getVisibility() == View.VISIBLE;
         }
+        boolean quotaMode = !"tokens".equals(usageTab);
+        boolean hasTokenOverview = tokenOverviewSection != null && tokenOverviewSection.getChildCount() > 0;
         boolean hasProjects = projectSection != null && projectSection.getChildCount() > 0;
-        officialSection.setVisibility(official ? View.VISIBLE : View.GONE);
+        boolean hasAnyTokenContent = hasTokenOverview || hasProjects || local;
+
+        if (officialEmptyCard != null) {
+            officialEmptyCard.setVisibility(quotaMode && !official && summary != null ? View.VISIBLE : View.GONE);
+        }
+        officialSection.setVisibility(quotaMode && (official || summary != null) ? View.VISIBLE : View.GONE);
+
+        if (tokenOverviewSection != null) {
+            tokenOverviewSection.setVisibility(!quotaMode && hasTokenOverview ? View.VISIBLE : View.GONE);
+        }
         if (projectSection != null) {
-            projectSection.setVisibility(hasProjects ? View.VISIBLE : View.GONE);
+            projectSection.setVisibility(!quotaMode && hasProjects ? View.VISIBLE : View.GONE);
             LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) projectSection.getLayoutParams();
-            int pGap = hasProjects && official ? ui.dp(36) : 0;
+            int pGap = !quotaMode && hasProjects && hasTokenOverview ? ui.dp(28) : 0;
             if (pLp.topMargin != pGap) { pLp.topMargin = pGap; projectSection.setLayoutParams(pLp); }
         }
-        localSection.setVisibility(local ? View.VISIBLE : View.GONE);
+        localSection.setVisibility(!quotaMode && local ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams spacing = (LinearLayout.LayoutParams) localSection.getLayoutParams();
-        int gap = (official || hasProjects) ? ui.dp(36) : 0;
+        int gap = !quotaMode && local && (hasTokenOverview || hasProjects) ? ui.dp(28) : 0;
         if (spacing.topMargin != gap) { spacing.topMargin = gap; localSection.setLayoutParams(spacing); }
+
+        if (tokensEmptyCard != null) {
+            tokensEmptyCard.setVisibility(!quotaMode && !hasAnyTokenContent && summary != null ? View.VISIBLE : View.GONE);
+        }
     }
     private void updateStatus() {
         boolean anyVisible = officialSection.getVisibility() == View.VISIBLE
+                || (tokenOverviewSection != null && tokenOverviewSection.getVisibility() == View.VISIBLE)
                 || (projectSection != null && projectSection.getVisibility() == View.VISIBLE)
-                || localSection.getVisibility() == View.VISIBLE;
+                || localSection.getVisibility() == View.VISIBLE
+                || (tokensEmptyCard != null && tokensEmptyCard.getVisibility() == View.VISIBLE);
         String text = failed ? summary == null ? "暂时无法读取用量" : "连接暂不可用，显示上次记录"
                 : busy ? "正在读取用量" : summary == null ? "等待用量记录"
                 : !anyVisible ? "暂无可用用量记录" : "";
@@ -211,6 +793,8 @@ public final class NativeUsagePage {
             long todayTok = item.optLong("today_tokens", 0L);
             double sharePct = item.optDouble("share_percent", 0.0);
             int taskCount = item.optInt("task_count", 0);
+            Double weekUsd = NativeUsageFormat.money(item.opt("week_usd"));
+            Double projHit = NativeUsageFormat.percent(item.opt("cache_hit_percent"));
 
             card.addView(ui.space(i == 0 ? 16 : 18));
 
@@ -223,6 +807,13 @@ public final class NativeUsagePage {
             nameLp.setMarginEnd(ui.dp(10));
             topLine.addView(nameView, nameLp);
 
+            if (weekUsd != null && weekUsd > 0) {
+                TextView usdTag = ui.tabular("≈ " + NativeUsageFormat.usd(weekUsd), 13.5f, true);
+                usdTag.setTextColor(ui.accent);
+                LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(-2, -2);
+                uLp.setMarginEnd(ui.dp(8));
+                topLine.addView(usdTag, uLp);
+            }
             TextView shareView = ui.tabular(NativeUsageFormat.percentage(Double.valueOf(sharePct)), 15, true);
             shareView.setGravity(Gravity.END);
             topLine.addView(shareView);
@@ -237,6 +828,7 @@ public final class NativeUsagePage {
             card.addView(ui.space(6));
             StringBuilder meta = new StringBuilder();
             meta.append("近 7 天 ").append(nbspCompact(Long.valueOf(weekTok)));
+            if (projHit != null) meta.append(" · 命中 ").append(NativeUsageFormat.percentage(projHit));
             if (todayTok > 0) meta.append(" · 今日 ").append(nbspCompact(Long.valueOf(todayTok)));
             if (taskCount > 0) meta.append(" · ").append(taskCount).append("\u00a0个对话");
             if (byTool != null && byTool.length() > 0) {
@@ -814,17 +1406,30 @@ public final class NativeUsagePage {
         public void update(JSONObject task) {
             usage = task == null ? null : task.optJSONObject("usage"); Long total = number(usage, "total_tokens");
             view.setVisibility(total == null ? View.GONE : View.VISIBLE);
-            String text = total == null ? "" : NativeUsageFormat.compact(total) + " Token" + ("complete".equals(usage.optString("coverage")) ? "" : " · 部分记录");
+            Double hit = usage == null ? null : NativeUsageFormat.taskCacheHitPercent(
+                    usage.optString("tool"),
+                    number(usage, "input_tokens"),
+                    number(usage, "cached_input_tokens"),
+                    number(usage, "cache_write_tokens"));
+            String text = total == null ? "" : NativeUsageFormat.compact(total) + " Token"
+                    + (hit != null ? " · 缓存命中 " + NativeUsageFormat.percentage(hit) : "")
+                    + ("complete".equals(usage.optString("coverage")) ? "" : " · 部分记录");
             if (!text.contentEquals(value.getText())) value.setText(text);
         }
     }
     private static String taskHelp(JSONObject usage) {
         if (usage == null) return "这台电脑暂未提供此对话的用量记录\n未提供不代表没有使用";
+        Double hit = NativeUsageFormat.taskCacheHitPercent(
+                usage.optString("tool"),
+                number(usage, "input_tokens"),
+                number(usage, "cached_input_tokens"),
+                number(usage, "cache_write_tokens"));
         String message = "总量：" + NativeUsageFormat.exact(number(usage, "total_tokens")) + " Token"
                 + "\n输入：" + NativeUsageFormat.exact(number(usage, "input_tokens"))
                 + "\n输出：" + NativeUsageFormat.exact(number(usage, "output_tokens"))
                 + "\n缓存读取：" + NativeUsageFormat.exact(number(usage, "cached_input_tokens"))
-                + "\n缓存写入：" + NativeUsageFormat.exact(number(usage, "cache_write_tokens"));
+                + "\n缓存写入：" + NativeUsageFormat.exact(number(usage, "cache_write_tokens"))
+                + (hit != null ? "\n缓存命中率：" + NativeUsageFormat.percentage(hit) : "");
         String time = readableTime(usage.optString("observed_at")); if (!time.isEmpty()) message += "\n最近记录：" + time;
         return message + "\n\n这是已采集到的对话记录，可能不是完整历史\n缓存相关分类依工具定义，总量由采集端去重计算，不把分类重复相加";
     }

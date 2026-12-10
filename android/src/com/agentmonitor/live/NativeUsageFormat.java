@@ -96,6 +96,39 @@ public final class NativeUsageFormat {
         double result = ((Number) value).doubleValue();
         return Double.isNaN(result) || Double.isInfinite(result) || result < 0 || result > 100 ? null : result;
     }
+    public static Double money(Object value) {
+        if (!(value instanceof Number)) return null;
+        double result = ((Number) value).doubleValue();
+        return Double.isNaN(result) || Double.isInfinite(result) || result < 0 || result > 1_000_000_000d ? null : result;
+    }
+    public static String usd(Double value) {
+        if (value == null || money(value) == null) return "—";
+        BigDecimal bd = BigDecimal.valueOf(value);
+        if (bd.compareTo(BigDecimal.ZERO) == 0) return "$0.00";
+        if (bd.compareTo(new BigDecimal("0.01")) < 0) return "<$0.01";
+        BigDecimal rounded2 = bd.setScale(2, RoundingMode.HALF_UP);
+        if (rounded2.compareTo(new BigDecimal("1000")) < 0) {
+            NumberFormat fmt = NumberFormat.getNumberInstance(Locale.US);
+            fmt.setMinimumFractionDigits(2);
+            fmt.setMaximumFractionDigits(2);
+            return "$" + fmt.format(rounded2);
+        }
+        BigDecimal rounded0 = bd.setScale(0, RoundingMode.HALF_UP);
+        return "$" + NumberFormat.getIntegerInstance(Locale.US).format(rounded0);
+    }
+    public static Double taskCacheHitPercent(String tool, Long input, Long cached, Long cacheWrite) {
+        if (input == null || cached == null || input < 0 || cached < 0) return null;
+        long totalIn;
+        if ("codex".equals(tool)) {
+            if (cached > input) return null;
+            totalIn = input;
+        } else {
+            long write = cacheWrite != null && cacheWrite > 0 ? cacheWrite : 0L;
+            totalIn = input + cached + write;
+        }
+        if (totalIn <= 0) return null;
+        return Math.min(100.0, Math.max(0.0, (cached * 100.0) / totalIn));
+    }
     public static String compact(Long tokens) {
         if (tokens == null || tokens < 0) return "—";
         if (tokens < 10000) return NumberFormat.getIntegerInstance(Locale.CHINA).format(tokens);

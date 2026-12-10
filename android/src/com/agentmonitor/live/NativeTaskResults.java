@@ -56,6 +56,12 @@ public final class NativeTaskResults {
         TrackingService.ApprovalReview takeNotificationReview();
     }
     private interface Received { void done(JSONObject value, NativeApi.Failure failure); }
+    private static final ExecutorService SHARED_IO = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "am-results-io");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final long STALE_TERMINAL_REPLY_MS = 15L * 60_000L;
     private final NativeUi ui;
     private final Activity activity;
     private final Host host;
@@ -63,7 +69,7 @@ public final class NativeTaskResults {
     private final SharedPreferences preferences;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable saveDraft = this::persistDraft;
-    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private final ExecutorService io = SHARED_IO;
     public static final class QuickChip {
         public final String label, prompt;
         public QuickChip(String label, String prompt) {
@@ -132,6 +138,20 @@ public final class NativeTaskResults {
         if (!submittedSelection.isEmpty()) try { submittedSelectionInvalid = !NativeSessionControlPolicy.selectionSnapshot(new JSONObject(submittedSelection)); } catch (Exception invalid) { submittedSelectionInvalid = true; }
         submittedAt = preferences.getLong(preferencesKey + ":created_at", 0);
         if (!requestId.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) { requestId = ""; submittedText = ""; commandState = ""; commandDelivered = false; settingsReceiptText = ""; }
+        if (("failed".equals(commandState) || "uncertain".equals(commandState) || "not_found".equals(commandState))
+                && (submittedAt <= 0 || System.currentTimeMillis() - submittedAt > STALE_TERMINAL_REPLY_MS)) {
+            requestId = "";
+            submittedText = "";
+            commandState = "";
+            commandDelivered = false;
+            preferences.edit()
+                    .remove(preferencesKey + ":id")
+                    .remove(preferencesKey + ":text")
+                    .remove(preferencesKey + ":state")
+                    .remove(preferencesKey + ":delivered")
+                    .remove(preferencesKey + ":created_at")
+                    .apply();
+        }
         view = ui.column();
         controls = interactive ? new NativeSessionControls(ui, taskId, host, (method, path, value, done) -> request(method, path, value, done::done), preferences, preferencesKey, this::updateSend) : null;
         attentionView = interactive ? controls.view : ui.column();
@@ -392,6 +412,21 @@ public final class NativeTaskResults {
         replyNoticeLine.setLineSpacing(ui.dp(2f), 1.05f);
         replyNoticeLine.setPaddingRelative(ui.dp(12), ui.dp(5), ui.dp(12), 0);
         replyNoticeLine.setVisibility(View.GONE);
+        replyNoticeLine.setOnClickListener(v -> {
+            if ("failed".equals(commandState)) {
+                ui.tickHaptic(v);
+                requestId = "";
+                submittedText = "";
+                commandState = "";
+                commandReason = "";
+                preferences.edit()
+                        .remove(preferencesKey + ":id")
+                        .remove(preferencesKey + ":text")
+                        .remove(preferencesKey + ":state")
+                        .apply();
+                updateSend();
+            }
+        });
         replyCard.addView(replyNoticeLine, wrap());
 
         replyToggle = ui.button("继续此会话", this::toggleReply);
@@ -868,7 +903,9 @@ public final class NativeTaskResults {
         }
         if (!knownReply || changed || continuationChanged) {
             if (continuationChanged && "continuable".equals(cont)) replyRefreshAt = 0;
-            fetchReply(changed || continuationChanged);
+            final boolean forceFetch = changed || continuationChanged;
+            if (streamMode && !knownReply) composerView.postOnAnimation(() -> fetchReply(forceFetch));
+            else fetchReply(forceFetch);
         }
     }
     public void tick() {
@@ -904,7 +941,7 @@ public final class NativeTaskResults {
         saved.putBoolean("reply_expanded", replyExpanded);
         if (pendingDownload != null) saved.putBundle("download", pendingDownload.save()); return saved;
     }
-    public void dispose() { pause(); if (interactive) controls.dispose(); clearAttachments(); disposed = true; resultRefresh.reset(); main.removeCallbacksAndMessages(null); io.shutdownNow(); }
+    public void dispose() { pause(); if (interactive) controls.dispose(); clearAttachments(); disposed = true; resultRefresh.reset(); main.removeCallbacksAndMessages(null); }
     private void request(String method, String path, JSONObject payload, Received done) {
         if (!current()) return;
         io.execute(() -> {

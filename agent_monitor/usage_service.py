@@ -103,6 +103,10 @@ def build_project_attribution(snapshot: dict, window_totals: dict) -> dict:
         t_tok = int(totals.get("today_tokens") or 0)
         if w_tok <= 0 and t_tok <= 0:
             continue
+        w_usd = float(totals.get("window_usd") or 0.0)
+        t_usd = float(totals.get("today_usd") or 0.0)
+        w_cached_in = int(totals.get("window_cached_input_tokens") or 0)
+        w_total_in = int(totals.get("window_total_input_tokens") or 0)
         key_lower = proj_label.lower()
         bucket = by_project.get(key_lower)
         if bucket is None:
@@ -110,16 +114,25 @@ def build_project_attribution(snapshot: dict, window_totals: dict) -> dict:
                 "project": proj_label,
                 "week_tokens": 0,
                 "today_tokens": 0,
+                "week_usd": 0.0,
+                "today_usd": 0.0,
+                "week_cached_in": 0,
+                "week_total_in": 0,
                 "task_count": 0,
                 "tools": {},
             }
             by_project[key_lower] = bucket
         bucket["week_tokens"] += w_tok
         bucket["today_tokens"] += t_tok
+        bucket["week_usd"] += w_usd
+        bucket["today_usd"] += t_usd
+        bucket["week_cached_in"] += w_cached_in
+        bucket["week_total_in"] += w_total_in
         bucket["task_count"] += 1
-        tool_entry = bucket["tools"].setdefault(tool, {"week_tokens": 0, "today_tokens": 0})
+        tool_entry = bucket["tools"].setdefault(tool, {"week_tokens": 0, "today_tokens": 0, "week_usd": 0.0})
         tool_entry["week_tokens"] += w_tok
         tool_entry["today_tokens"] += t_tok
+        tool_entry["week_usd"] += w_usd
 
     if not by_project:
         return base
@@ -137,16 +150,25 @@ def build_project_attribution(snapshot: dict, window_totals: dict) -> dict:
                 "tool": t,
                 "week_tokens": item["tools"][t]["week_tokens"],
                 "today_tokens": item["tools"][t]["today_tokens"],
+                "week_usd": round(item["tools"][t]["week_usd"], 4),
             }
             for t in _TOOL_ORDER
             if t in item["tools"] and item["tools"][t]["week_tokens"] > 0
         ]
         by_tool.sort(key=lambda x: (-x["week_tokens"], _TOOL_ORDER.index(x["tool"])))
         share = round(min(100.0, max(0.0, item["week_tokens"] * 100.0 / denom)), 1)
+        hit_pct = (
+            round(min(100.0, max(0.0, item["week_cached_in"] * 100.0 / item["week_total_in"])), 1)
+            if item["week_total_in"] > 0
+            else None
+        )
         projects_out.append({
             "project": item["project"],
             "week_tokens": item["week_tokens"],
             "today_tokens": item["today_tokens"],
+            "week_usd": round(item["week_usd"], 4),
+            "today_usd": round(item["today_usd"], 4),
+            "cache_hit_percent": hit_pct,
             "share_percent": share,
             "task_count": item["task_count"],
             "by_tool": by_tool,
@@ -398,6 +420,7 @@ class UsageService:
             "attributed_week_tokens": 0,
             "projects": [],
         }
+        self._token_analytics = {}
         # Public check metadata is independent of both numeric observations and
         # the private diagnostic file. Bind it only to a published local source.
         self._quota_source = None
@@ -437,6 +460,7 @@ class UsageService:
                 self._quota_source_seen = self._quota_source_seen or local_device is not None
         summary = self.ledger.summary(device_ids=[*names, "local"])
         window_totals = self.ledger.session_window_totals(days=7, device_ids=[*names, "local"])
+        token_analytics = window_totals.get("token_analytics") or {}
         project_attribution = build_project_attribution(snapshot, window_totals)
         for provider in summary.get("providers", []):
             for quota in provider.get("quotas", []):
@@ -458,6 +482,7 @@ class UsageService:
                 summary.update(loading=False, history_included=True)
                 self.cached, self.tasks = summary, tasks
                 self._project_attribution = project_attribution
+                self._token_analytics = token_analytics
                 self._quota_source = check_source
 
     def _refresh_safely(self):
@@ -604,6 +629,8 @@ class UsageService:
             result = copy.deepcopy(self.cached)
             if self._project_attribution.get("projects"):
                 result["project_attribution"] = copy.deepcopy(self._project_attribution)
+            if self._token_analytics.get("by_tool"):
+                result["token_analytics"] = copy.deepcopy(self._token_analytics)
             result["quota_checks"] = []
             if self.enabled and self.claude_quota_reader is not None and self._quota_source is not None:
                 check = self._claude_check or {"state": "waiting", "last_attempt_at": None,

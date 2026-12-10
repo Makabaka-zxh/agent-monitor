@@ -29,6 +29,7 @@ import android.text.InputType;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -77,6 +78,9 @@ public final class MainActivity extends Activity {
     private LinearLayout root, pageHeader, titleBar, titleHeading, titleActions, headerMeta, pageColumn;
     private FrameLayout stage, body;
     private NativeGlassNavigation bottomBar;
+    private View scrollToTopFab;
+    private long lastTopTapElapsed;
+    private float lastTopTapX, lastTopTapY;
     private View fixedBottomAction;
     private int listBaseBottomPadding;
     private int statusInsetTop, navInsetBottom;
@@ -154,6 +158,7 @@ public final class MainActivity extends Activity {
     private NativeTaskResults taskResults;
     private NativeSessionStreamView taskStreamView;
     private NativeWorkspaceActionsCard workspaceActionsCard;
+    private FrameLayout claudeTaskViewport;
     private ScrollView claudeChangesScroll, claudeFilesScroll;
     private NativeDiffCard claudeSessionDiffCard;
     private View claudeChangesEmpty;
@@ -318,9 +323,16 @@ public final class MainActivity extends Activity {
         };
         stage.addView(body, new FrameLayout.LayoutParams(-1, -1));
         stage.addView(pageHeader, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        attachDoubleTapToTop(pageHeader);
+        attachDoubleTapToTop(titleBar);
         bottomBar = new NativeGlassNavigation(ui, body, root, NativeNavigationPolicy.tabForPage(page, taskReturnDevice), key -> { if (!page.equals(key)) navigate(key, ""); });
         FrameLayout.LayoutParams navigation = new FrameLayout.LayoutParams(ui.dp(320), ui.dp(72), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         navigation.bottomMargin = ui.dp(10); stage.addView(bottomBar, navigation);
+        scrollToTopFab = buildScrollToTopFab();
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(ui.dp(40), ui.dp(40), Gravity.BOTTOM | Gravity.END);
+        fabLp.setMarginEnd(ui.dp(18));
+        fabLp.bottomMargin = ui.dp(96);
+        stage.addView(scrollToTopFab, fabLp);
         stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> { if (right - left != oldRight - oldLeft) updateNavigationInsets(); });
         setContentView(root); root.requestApplyInsets();
         if (Build.VERSION.SDK_INT >= 33) { backCallback = this::back; getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback); }
@@ -657,7 +669,8 @@ public final class MainActivity extends Activity {
         if (taskResults != null) { taskResults.dispose(); taskResults = null; }
         if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; }
         if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; }
-        claudeChangesScroll = null; claudeFilesScroll = null; claudeSessionDiffCard = null; claudeChangesEmpty = null; claudeTopTabPills = null; claudeSessionDiffFiles = 0;
+        claudeTaskViewport = null; claudeChangesScroll = null; claudeFilesScroll = null; claudeSessionDiffCard = null; claudeChangesEmpty = null; claudeTopTabPills = null; claudeSessionDiffFiles = 0;
+        syncScrollToTopFab(false);
         taskHeadingTitle = null; taskHeadingTool = null;
         taskPreviewSection = null; devicePreviewSection = null; deviceNewTaskButton = null;
         taskInfoBody = null; taskInfoSummary = null; taskInfoChevron = null;
@@ -688,6 +701,7 @@ public final class MainActivity extends Activity {
         if (loadedToken.isEmpty()) { buildLogin(); updateNavigationInsets(); return; }
         if (!rootPage()) addTitleAction(ui.headerIconButton("back", "返回", this::back));
         titleHeading = ui.column(); titleHeading.setGravity(Gravity.CENTER_VERTICAL); titleHeading.setMinimumHeight(ui.dp(48));
+        attachDoubleTapToTop(titleHeading);
         title = ui.heading(pageTitle(), page.equals("task") ? 18.5f : 19.5f);
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -763,10 +777,91 @@ public final class MainActivity extends Activity {
             case "profile": buildProfile(); break; case "sync": buildSync(); break; case "sync-diagnostics": buildSyncDiagnostics(); break; case "sessions": buildSessions(); break; case "usage": buildUsage(); break;
             case "pairing": buildPairing(); break; case "pairing-confirm": buildPairingConfirm(); break; default: break;
         }
-        updateConnection(); updateWorkspace(); updateNavigationInsets(); restorePosition();
+        updateConnection();
+        if ("task".equals(page)) updateTracking();
+        else updateWorkspace();
+        updateNavigationInsets(); restorePosition();
         settleCollapsingTitleBeforeDraw();
         if (animate) { ui.transitionPage(body, previousPage, page, taskReturnDevice); ui.transitionPage(titleBar, previousPage, page, taskReturnDevice); }
         bottomBar.refreshBackdrop();
+    }
+    private View buildScrollToTopFab() {
+        FrameLayout btn = new FrameLayout(this);
+        btn.setBackground(ui.specularCardRipple(ui.surface, 20, 0, false));
+        btn.setElevation(ui.dp(5));
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setContentDescription("一键回到顶部");
+        btn.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        NativeUi.Icon up = (NativeUi.Icon) ui.icon("arrow-up", 18);
+        up.setInk(ui.accent);
+        btn.addView(up, new FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER));
+        btn.setOnClickListener(v -> {
+            ui.tickHaptic(v);
+            scrollCurrentPageToTop();
+        });
+        btn.setVisibility(View.GONE);
+        return btn;
+    }
+    private void syncScrollToTopFab(boolean show) {
+        if (scrollToTopFab == null) return;
+        boolean allowed = show && !"task".equals(page) && !loadedToken.isEmpty() && !imeVisible;
+        int nextVis = allowed ? View.VISIBLE : View.GONE;
+        if (scrollToTopFab.getVisibility() != nextVis) {
+            scrollToTopFab.setVisibility(nextVis);
+        }
+    }
+    private void attachDoubleTapToTop(View target) {
+        if (target == null) return;
+        target.setOnTouchListener((v, ev) -> {
+            if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                long now = SystemClock.uptimeMillis();
+                float rx = ev.getRawX(), ry = ev.getRawY();
+                float maxDist = ui.dp(54);
+                if (now - lastTopTapElapsed <= 360L
+                        && Math.abs(rx - lastTopTapX) <= maxDist
+                        && Math.abs(ry - lastTopTapY) <= maxDist) {
+                    lastTopTapElapsed = 0L;
+                    ui.tickHaptic(stage);
+                    scrollCurrentPageToTop();
+                    return true;
+                }
+                lastTopTapElapsed = now;
+                lastTopTapX = rx;
+                lastTopTapY = ry;
+            }
+            return false;
+        });
+    }
+    private void scrollCurrentPageToTop() {
+        if ("task".equals(page)) {
+            if ("changes".equals(claudeTaskTab) && claudeChangesScroll != null) {
+                claudeChangesScroll.smoothScrollTo(0, 0);
+            } else if ("files".equals(claudeTaskTab) && claudeFilesScroll != null) {
+                claudeFilesScroll.smoothScrollTo(0, 0);
+            } else if (taskStreamView != null) {
+                taskStreamView.scrollToTop(true);
+            } else if (scroll != null) {
+                scroll.smoothScrollTo(0, 0);
+            }
+            return;
+        }
+        if (list != null) {
+            if (list.getFirstVisiblePosition() > 14) list.setSelection(14);
+            list.smoothScrollToPositionFromTop(0, 0, 220);
+            list.postDelayed(() -> {
+                if (list != null) {
+                    list.setSelection(0);
+                    updateListTitle(list);
+                    syncScrollToTopFab(false);
+                }
+            }, 235);
+            return;
+        }
+        if (scroll != null) {
+            scroll.smoothScrollTo(0, 0);
+            syncScrollToTopFab(false);
+        }
     }
     private boolean usesCollapsingTitle() { return page.equals("tasks") || page.equals("usage") || page.equals("account"); }
     private void addExpandedRootTitle(LinearLayout column) {
@@ -775,6 +870,8 @@ public final class MainActivity extends Activity {
         heading.setGravity(Gravity.CENTER);
         heading.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         heading.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        heading.setClickable(true);
+        attachDoubleTapToTop(heading);
         expandedRootActions = null;
         expandedRootTitle = heading;
         column.addView(heading, wrap());
@@ -946,19 +1043,30 @@ public final class MainActivity extends Activity {
             params.bottomMargin = bottomMargin;
             bottomBar.setLayoutParams(params);
         }
+        if (scrollToTopFab != null) {
+            FrameLayout.LayoutParams fabLp = (FrameLayout.LayoutParams) scrollToTopFab.getLayoutParams();
+            int targetFabBottom = show ? (bottomMargin + ui.dp(80)) : (navInsetBottom + ui.dp(18));
+            if (fabLp.bottomMargin != targetFabBottom) {
+                fabLp.bottomMargin = targetFabBottom;
+                scrollToTopFab.setLayoutParams(fabLp);
+            }
+        }
     }
     private void updateContentPadding(int top) {
         int clearance = navigationClearance();
         int bottomSafe = imeVisible ? 0 : navInsetBottom;
         boolean composerVisible = fixedBottomAction != null && fixedBottomAction.getVisibility() == View.VISIBLE;
-        if (scroll != null) setVerticalPadding(scroll, top, composerVisible ? ui.dp(14) : (clearance + ui.dp(12)));
-        if (taskStreamView != null) taskStreamView.setTopAndBottomPadding(top, composerVisible ? ui.dp(12) : (bottomSafe + ui.dp(18)));
-        if (claudeChangesScroll != null) setVerticalPadding(claudeChangesScroll, top, composerVisible ? ui.dp(14) : (bottomSafe + ui.dp(18)));
-        if (claudeFilesScroll != null) setVerticalPadding(claudeFilesScroll, top, composerVisible ? ui.dp(14) : (bottomSafe + ui.dp(18)));
         if (fixedBottomAction != null) {
             int actionBottom = "task".equals(page) ? Math.max(ui.dp(12), bottomSafe + ui.dp(8)) : (ui.dp(8) + clearance);
             setVerticalPadding(fixedBottomAction, fixedBottomAction.getPaddingTop(), actionBottom);
         }
+        int floatingComposerH = ("task".equals(page) && composerVisible)
+                ? (Math.max(ui.dp(116), fixedBottomAction.getHeight()) + ui.dp(10))
+                : 0;
+        if (scroll != null) setVerticalPadding(scroll, top, composerVisible ? (floatingComposerH > 0 ? floatingComposerH : ui.dp(14)) : (clearance + ui.dp(12)));
+        if (taskStreamView != null) taskStreamView.setTopAndBottomPadding(top, composerVisible ? floatingComposerH : (bottomSafe + ui.dp(18)));
+        if (claudeChangesScroll != null) setVerticalPadding(claudeChangesScroll, top, bottomSafe + ui.dp(18));
+        if (claudeFilesScroll != null) setVerticalPadding(claudeFilesScroll, top, bottomSafe + ui.dp(18));
         if (list != null) setVerticalPadding(list, top, listBaseBottomPadding + (fixedBottomAction == null ? clearance : 0));
     }
     private static void setVerticalPadding(View view, int top, int bottom) {
@@ -971,8 +1079,17 @@ public final class MainActivity extends Activity {
         LinearLayout column = ui.column(); column.setPadding(ui.dp(16), ui.dp(overlayHeader && usesCollapsingTitle() ? 0 : overlayHeader ? 10 : 16), ui.dp(16), ui.dp(24)); view.addView(column, new FrameLayout.LayoutParams(-1, -2)); body.addView(view, new FrameLayout.LayoutParams(-1, -1)); scroll = view; pageColumn = column;
         if (overlayHeader && usesCollapsingTitle()) {
             addExpandedRootTitle(column);
-            view.setOnScrollChangeListener((v, x, y, oldX, oldY) -> { if (scroll == view) updateCollapsingTitle(y); });
+            view.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+                if (scroll == view) {
+                    updateCollapsingTitle(y);
+                    syncScrollToTopFab(y > ui.dp(280));
+                }
+            });
             view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (scroll == view) updateCollapsingTitle(view.getScrollY()); });
+        } else {
+            view.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+                if (scroll == view) syncScrollToTopFab(y > ui.dp(280));
+            });
         }
         return column;
     }
@@ -1033,13 +1150,43 @@ public final class MainActivity extends Activity {
         addExpandedRootTitle(filters);
         addTaskSearchAffordance(filters);
 
+        // Row 1: Dedicated, full-width spacious Source Filter Pill Bar ([全部] [Claude] [Codex] [Antigravity])
+        LinearLayout sourceBar = ui.row();
+        sourceBar.setGravity(Gravity.CENTER_VERTICAL);
+        sourceBar.setBackground(ui.rounded(NativeUi.withAlpha(ui.soft, ui.dark ? 115 : 145), 18));
+        sourceBar.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
+        float[] sourceWeights = {0.82f, 1.0f, 0.96f, 1.30f};
+        taskSourcePills = new TextView[TASK_SOURCES.length];
+        for (int i = 0; i < TASK_SOURCES.length; i++) {
+            final String key = TASK_SOURCES[i];
+            TextView pill = buildFilterPill(() -> {
+                if (key.equals(tool)) return;
+                ui.tickHaptic(sourceBar);
+                tool = key;
+                filterInitialized = true;
+                saveFilters();
+                updateTaskFilterLabels();
+                updateWorkspace();
+                if (list != null) list.setSelection(0);
+                persistFilter();
+            });
+            float w = i < sourceWeights.length ? sourceWeights[i] : 1f;
+            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, -2, w);
+            if (i > 0) pillLp.setMarginStart(ui.dp(2));
+            sourceBar.addView(pill, pillLp);
+            taskSourcePills[i] = pill;
+        }
+        LinearLayout.LayoutParams sourceBarLp = wrap();
+        sourceBarLp.bottomMargin = ui.dp(8);
+        filters.addView(sourceBar, sourceBarLp);
+
+        // Row 2: Scope & Project View Pills on Left + Search & New Remote Task on Right
         LinearLayout toolbarRow = ui.row();
         toolbarRow.setGravity(Gravity.CENTER_VERTICAL);
 
         HorizontalScrollView stripScroll = new HorizontalScrollView(this);
         stripScroll.setHorizontalScrollBarEnabled(false);
-        stripScroll.setHorizontalFadingEdgeEnabled(true);
-        stripScroll.setFadingEdgeLength(ui.dp(16));
+        stripScroll.setHorizontalFadingEdgeEnabled(false);
         stripScroll.setClipToPadding(false);
         stripScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout strip = ui.row();
@@ -1057,34 +1204,6 @@ public final class MainActivity extends Activity {
         pendingParams.setMarginEnd(ui.dp(6));
         strip.addView(taskPendingEntry, pendingParams);
 
-        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
-        taskSourcePills = new TextView[TASK_SOURCES.length];
-        for (int i = 0; i < TASK_SOURCES.length; i++) {
-            final String key = TASK_SOURCES[i];
-            TextView pill = buildFilterPill(() -> {
-                if (key.equals(tool)) return;
-                ui.tickHaptic(strip);
-                tool = key;
-                filterInitialized = true;
-                saveFilters();
-                updateTaskFilterLabels();
-                updateWorkspace();
-                if (list != null) list.setSelection(0);
-                persistFilter();
-            });
-            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-            pillLp.setMarginEnd(wideToolbar ? ui.dp(1) : 0);
-            strip.addView(pill, pillLp);
-            taskSourcePills[i] = pill;
-        }
-
-        View sep = new View(this);
-        sep.setBackgroundColor(ui.line);
-        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, ui.dp(1)), ui.dp(14));
-        sepLp.setMarginStart(ui.dp(wideToolbar ? 4 : 3));
-        sepLp.setMarginEnd(ui.dp(wideToolbar ? 6 : 4));
-        strip.addView(sep, sepLp);
-
         taskScopeFilter = taskFilterButton(false);
         strip.addView(taskScopeFilter, new LinearLayout.LayoutParams(-2, -2));
 
@@ -1099,8 +1218,9 @@ public final class MainActivity extends Activity {
             }
             updateWorkspace();
         });
+        taskViewModePill.setPaddingRelative(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
         LinearLayout.LayoutParams vmLp = new LinearLayout.LayoutParams(-2, -2);
-        vmLp.setMarginStart(ui.dp(4));
+        vmLp.setMarginStart(ui.dp(6));
         strip.addView(taskViewModePill, vmLp);
 
         stripScroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
@@ -1111,12 +1231,13 @@ public final class MainActivity extends Activity {
         heroSearchButton = buildThumbIconAction("search", "展开搜索", () -> setTaskSearchExpanded(!taskSearchExpanded, true));
         thumbActions.addView(heroSearchButton);
         View newTaskBtn = buildThumbIconAction("plus", "新建远程任务", () -> showNewTaskSheet(""));
-        int actionBox = ui.dp(wideToolbar ? 38 : 34);
+        int actionBox = heroSearchButton.getLayoutParams() != null && heroSearchButton.getLayoutParams().width > 0
+                ? heroSearchButton.getLayoutParams().width : ui.dp(36);
         LinearLayout.LayoutParams plusLp = new LinearLayout.LayoutParams(actionBox, actionBox);
-        plusLp.setMarginStart(wideToolbar ? ui.dp(2) : 0);
+        plusLp.setMarginStart(ui.dp(2));
         thumbActions.addView(newTaskBtn, plusLp);
         LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-2, -2);
-        actionsLp.setMarginStart(ui.dp(wideToolbar ? 6 : 4));
+        actionsLp.setMarginStart(ui.dp(6));
         toolbarRow.addView(thumbActions, actionsLp);
         expandedRootActions = thumbActions;
 
@@ -1142,21 +1263,22 @@ public final class MainActivity extends Activity {
         final ListView workbench = list;
         workbench.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) { }
-            @Override public void onScroll(AbsListView view, int first, int visible, int total) { updateListTitle(workbench); }
+            @Override public void onScroll(AbsListView view, int first, int visible, int total) {
+                updateListTitle(workbench);
+                syncScrollToTopFab(first > 0 || firstListRowOffset(workbench) > ui.dp(240));
+            }
         });
         workbench.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateListTitle(workbench));
         column.requestFocus();
     }
     private TextView buildFilterPill(Runnable onTap) {
-        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
-        TextView pill = ui.text("", wideToolbar ? 13f : 12.5f, false);
+        TextView pill = ui.text("", 13f, false);
         ui.applyControlSpacing(pill);
         ui.applyTabular(pill);
         pill.setSingleLine(true);
         pill.setMinHeight(ui.dp(34));
         pill.setGravity(Gravity.CENTER);
-        int hPad = ui.dp(wideToolbar ? 8f : 6.5f);
-        pill.setPaddingRelative(hPad, ui.dp(6), hPad, ui.dp(6));
+        pill.setPaddingRelative(ui.dp(8f), ui.dp(6), ui.dp(8f), ui.dp(6));
         pill.setFocusable(true);
         pill.setClickable(true);
         pill.setAccessibilityDelegate(NativeUi.buttonAccessibility());
@@ -1167,7 +1289,7 @@ public final class MainActivity extends Activity {
     private static String shortToolFilterName(String key) {
         if ("claude".equals(key)) return "Claude";
         if ("codex".equals(key)) return "Codex";
-        if ("antigravity".equals(key)) return "AGY";
+        if ("antigravity".equals(key)) return "Antigravity";
         return "全部";
     }
     private void addTaskSearchAffordance(LinearLayout filters) {
@@ -1204,17 +1326,15 @@ public final class MainActivity extends Activity {
         updateSearchToggle();
     }
     private TextView taskFilterButton(boolean source) {
-        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
-        TextView button = ui.text("", wideToolbar ? 12.5f : 12f, false);
+        TextView button = ui.text("", 13f, false);
         button.setTypeface(ui.medium);
         ui.applyControlSpacing(button);
         button.setSingleLine(true);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        button.setTextColor(ui.muted);
+        button.setTextColor(ui.text);
         button.setMinHeight(ui.dp(34));
         button.setGravity(Gravity.CENTER);
-        int hPad = ui.dp(wideToolbar ? 11f : 8.5f);
-        button.setPaddingRelative(hPad, ui.dp(6.5f), hPad, ui.dp(6.5f));
+        button.setPaddingRelative(ui.dp(12), ui.dp(6.5f), ui.dp(12), ui.dp(6.5f));
         button.setBackground(ui.ripple(ui.soft, 17));
         button.setFocusable(true);
         button.setClickable(true);
@@ -1224,28 +1344,19 @@ public final class MainActivity extends Activity {
         return button;
     }
     private void updateTaskFilterLabels() {
-        boolean wideToolbar = getResources().getConfiguration().screenWidthDp >= 430;
         boolean byProject = isProjectView();
         if (taskScopeFilter != null) {
             int scopeIdx = filterIndex(TASK_SCOPES, scope);
             String fullScopeLabel = TASK_SCOPE_LABELS[scopeIdx];
-            String pillLabel;
-            if (wideToolbar) {
-                pillLabel = fullScopeLabel;
-            } else if (byProject) {
-                pillLabel = "all".equals(scope) ? "全项目" : ("archived".equals(scope) ? "归档项目" : "项目");
-            } else {
-                pillLabel = "all".equals(scope) ? "全部" : fullScopeLabel;
-            }
-            taskScopeFilter.setText(pillLabel + "\u00a0▾");
-            taskScopeFilter.setContentDescription(byProject ? (fullScopeLabel + "，按项目聚合视图") : fullScopeLabel);
-            boolean highlighted = !"active".equals(scope) || (!wideToolbar && byProject);
+            taskScopeFilter.setText(fullScopeLabel + "\u00a0▾");
+            taskScopeFilter.setContentDescription(fullScopeLabel);
+            boolean highlighted = !"active".equals(scope);
             taskScopeFilter.setTextColor(highlighted ? ui.text : ui.muted);
             taskScopeFilter.setTypeface(highlighted ? ui.medium : ui.regular);
-            taskScopeFilter.setBackground(ui.ripple(highlighted ? ui.soft : Color.TRANSPARENT, 17));
+            taskScopeFilter.setBackground(ui.ripple(ui.soft, 17));
         }
         if (taskViewModePill != null) {
-            taskViewModePill.setVisibility(wideToolbar ? View.VISIBLE : View.GONE);
+            taskViewModePill.setVisibility(View.VISIBLE);
             taskViewModePill.setText("按项目");
             taskViewModePill.setSelected(byProject);
             taskViewModePill.setContentDescription(byProject ? "当前按项目聚合视图，点按切换为平铺会话列表" : "切换为按项目聚合视图");
@@ -1273,13 +1384,13 @@ public final class MainActivity extends Activity {
                         ? ("，" + taskSourceCounts[i] + " 项") : "";
                 pill.setContentDescription(NativeScreenPolicy.toolLabel(key) + countDesc);
                 if (selected) {
-                    pill.setTextColor(ui.dark ? ui.bg : Color.WHITE);
+                    pill.setTextColor(ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE));
                     pill.setTypeface(ui.medium);
-                    pill.setBackground(ui.ripple(ui.text, 17));
+                    pill.setBackground(ui.ripple(ui.isMaterial ? ui.accent : ui.text, 15));
                 } else {
                     pill.setTextColor(ui.muted);
                     pill.setTypeface(ui.regular);
-                    pill.setBackground(ui.ripple(Color.TRANSPARENT, 17));
+                    pill.setBackground(ui.ripple(Color.TRANSPARENT, 15));
                 }
             }
         }
@@ -2057,6 +2168,8 @@ public final class MainActivity extends Activity {
     private void syncClaudeTaskTabVisibility() {
         updateClaudeTaskTopTabs();
         String activeKey = ("changes".equals(claudeTaskTab) || "files".equals(claudeTaskTab)) ? claudeTaskTab : "stream";
+        if ("changes".equals(activeKey)) ensureClaudeChangesTabMounted();
+        else if ("files".equals(activeKey)) ensureClaudeFilesTabMounted();
         if (taskStreamView != null) {
             taskStreamView.view.setVisibility("stream".equals(activeKey) ? View.VISIBLE : View.GONE);
         }
@@ -2071,41 +2184,21 @@ public final class MainActivity extends Activity {
             updateContentPadding(taskStreamView.scroll.getPaddingTop());
         }
     }
-    private void buildClaudeStreamTask(final JSONObject task, final JSONObject device) {
-        LinearLayout frame = ui.column();
-        body.addView(frame, new FrameLayout.LayoutParams(-1, -1));
-
-        FrameLayout viewport = new FrameLayout(this);
-        frame.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        taskDetail = new NativePages.TaskDetail(ui);
+    private void ensureClaudeChangesTabMounted() {
+        if (claudeChangesScroll != null || claudeTaskViewport == null) return;
+        JSONObject task = findTask(selectedId);
+        if (task == null) return;
+        JSONObject device = findDevice(task.optString("device_id"));
         final String resultTaskId = selectedId, resultToken = loadedToken;
         final long resultSession = sessionEpoch, resultPage = pageEpoch;
         final boolean interactive = NativeSessionControlPolicy.provider(task.optString("tool"));
 
-        taskResults = new NativeTaskResults(ui, resultTaskId, resultToken, interactive, new NativeTaskResults.Host() {
-            public TrackingService.ApprovalReview takeNotificationReview() {
-                TrackingService.ApprovalReview review = notificationReview;
-                notificationReview = null;
-                return review;
-            }
-            public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
-            public boolean visible() { return MainActivity.this.visible; }
-            public void failure(NativeApi.Failure failure) { if (failure.status == 401 || failure.status == 403) invalidate(resultToken); }
-            public void notice(String message) { if (MainActivity.this.visible) MainActivity.this.notice(message); }
-        }, taskResultsState);
-        taskResultsState = null;
-        taskResults.setStreamMode(true);
-        taskResults.setOnFilesChanged(this::updateClaudeTaskTopTabs);
-        final NativeTaskResults results = taskResults;
-
-        // Tab 2: Session Code Changes View ("变更") + Mobile Test Runner & Safe Git Checkpoint
         claudeChangesScroll = new ScrollView(this);
         claudeChangesScroll.setFillViewport(false);
         claudeChangesScroll.setClipToPadding(false);
         claudeChangesScroll.setVerticalScrollBarEnabled(false);
-        claudeChangesScroll.setVerticalFadingEdgeEnabled(true);
-        claudeChangesScroll.setFadingEdgeLength(ui.dp(20));
+        claudeChangesScroll.setVerticalFadingEdgeEnabled(false);
+        claudeChangesScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout changesCol = ui.column();
         changesCol.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(20));
         if (interactive) {
@@ -2123,9 +2216,13 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams waLp = wrap();
             waLp.bottomMargin = ui.dp(12);
             changesCol.addView(workspaceActionsCard.view, waLp);
+            workspaceActionsCard.updateTaskContext(task, device, stale());
         }
         LinearLayout diffContainer = ui.column();
         claudeSessionDiffCard = new NativeDiffCard(ui, diffContainer);
+        if (taskStreamView != null && taskStreamView.latestDiff() != null) {
+            claudeSessionDiffCard.bind(taskStreamView.latestDiff());
+        }
         changesCol.addView(diffContainer, wrap());
 
         LinearLayout emptyChanges = ui.card();
@@ -2144,17 +2241,26 @@ public final class MainActivity extends Activity {
         ecSub.setTextColor(ui.muted);
         ecSub.setGravity(Gravity.CENTER);
         emptyChanges.addView(ecSub, wrap());
+        emptyChanges.setVisibility(claudeSessionDiffFiles > 0 ? View.GONE : View.VISIBLE);
         claudeChangesEmpty = emptyChanges;
         changesCol.addView(emptyChanges, wrap());
         claudeChangesScroll.addView(changesCol, new FrameLayout.LayoutParams(-1, -2));
+        claudeTaskViewport.addView(claudeChangesScroll, new FrameLayout.LayoutParams(-1, -1));
+        if (taskStreamView != null) updateContentPadding(taskStreamView.scroll.getPaddingTop());
+    }
+    private void ensureClaudeFilesTabMounted() {
+        if (claudeFilesScroll != null || claudeTaskViewport == null || taskResults == null || taskDetail == null) return;
+        JSONObject task = findTask(selectedId);
+        if (task == null) return;
+        JSONObject device = findDevice(task.optString("device_id"));
+        final boolean interactive = NativeSessionControlPolicy.provider(task.optString("tool"));
 
-        // Tab 3: Deliverables, Dev Previews & Session Metadata ("文件")
         claudeFilesScroll = new ScrollView(this);
         claudeFilesScroll.setFillViewport(false);
         claudeFilesScroll.setClipToPadding(false);
         claudeFilesScroll.setVerticalScrollBarEnabled(false);
-        claudeFilesScroll.setVerticalFadingEdgeEnabled(true);
-        claudeFilesScroll.setFadingEdgeLength(ui.dp(20));
+        claudeFilesScroll.setVerticalFadingEdgeEnabled(false);
+        claudeFilesScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout filesCol = ui.column();
         filesCol.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(20));
 
@@ -2163,8 +2269,9 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams prevLp = wrap();
         prevLp.bottomMargin = ui.dp(12);
         filesCol.addView(taskPreviewSection, prevLp);
+        bindDevPreviewSection(taskPreviewSection, true, task, device);
 
-        filesCol.addView(results.view, wrap());
+        filesCol.addView(taskResults.view, wrap());
         filesCol.addView(ui.space(14));
 
         LinearLayout metaCard = ui.card();
@@ -2204,8 +2311,39 @@ public final class MainActivity extends Activity {
         metaCard.addView(bottomActions, baLp);
         filesCol.addView(metaCard, wrap());
         claudeFilesScroll.addView(filesCol, new FrameLayout.LayoutParams(-1, -2));
+        claudeTaskViewport.addView(claudeFilesScroll, new FrameLayout.LayoutParams(-1, -1));
+        if (taskStreamView != null) updateContentPadding(taskStreamView.scroll.getPaddingTop());
+    }
+    private void buildClaudeStreamTask(final JSONObject task, final JSONObject device) {
+        FrameLayout frame = new FrameLayout(this);
+        body.addView(frame, new FrameLayout.LayoutParams(-1, -1));
 
-        // Tab 1 (Default Option A): Full-Screen Immersive Claude Session Stream ("会话")
+        FrameLayout viewport = new FrameLayout(this);
+        claudeTaskViewport = viewport;
+        frame.addView(viewport, new FrameLayout.LayoutParams(-1, -1));
+
+        taskDetail = new NativePages.TaskDetail(ui);
+        final String resultTaskId = selectedId, resultToken = loadedToken;
+        final long resultSession = sessionEpoch, resultPage = pageEpoch;
+        final boolean interactive = NativeSessionControlPolicy.provider(task.optString("tool"));
+
+        taskResults = new NativeTaskResults(ui, resultTaskId, resultToken, interactive, new NativeTaskResults.Host() {
+            public TrackingService.ApprovalReview takeNotificationReview() {
+                TrackingService.ApprovalReview review = notificationReview;
+                notificationReview = null;
+                return review;
+            }
+            public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
+            public boolean visible() { return MainActivity.this.visible; }
+            public void failure(NativeApi.Failure failure) { if (failure.status == 401 || failure.status == 403) invalidate(resultToken); }
+            public void notice(String message) { if (MainActivity.this.visible) MainActivity.this.notice(message); }
+        }, taskResultsState);
+        taskResultsState = null;
+        taskResults.setStreamMode(true);
+        taskResults.setOnFilesChanged(this::updateClaudeTaskTopTabs);
+        final NativeTaskResults results = taskResults;
+
+        // Tab 1 (Default): Full-Screen Immersive Session Stream ("会话") — Tabs 2 & 3 mount lazily on demand
         taskStreamView = new NativeSessionStreamView(ui, resultTaskId, resultToken, new NativeSessionStreamView.Host() {
             @Override public boolean connected() { return valid(resultToken, resultSession) && samePage(resultPage) && page.equals("task") && resultTaskId.equals(selectedId); }
             @Override public boolean visible() { return MainActivity.this.visible; }
@@ -2269,13 +2407,18 @@ public final class MainActivity extends Activity {
         }
 
         viewport.addView(taskStreamView.view, new FrameLayout.LayoutParams(-1, -1));
-        viewport.addView(claudeChangesScroll, new FrameLayout.LayoutParams(-1, -1));
-        viewport.addView(claudeFilesScroll, new FrameLayout.LayoutParams(-1, -1));
 
-        // Sticky Liquid Glass Reply Composer (visible only on the "会话" tab)
+        // Floating Reply Composer overlaid at bottom of FrameLayout (zero horizontal cut-off seam line!)
         if (interactive) {
-            frame.addView(results.composerView, wrap());
+            FrameLayout.LayoutParams compLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+            frame.addView(results.composerView, compLp);
             fixedBottomAction = results.composerView;
+            final NativeSessionStreamView boundStream = taskStreamView;
+            results.composerView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if ((b - t) != (ob - ot) && taskStreamView == boundStream && "task".equals(page)) {
+                    updateContentPadding(boundStream.scroll.getPaddingTop());
+                }
+            });
         }
         focusPendingOnOpen = false;
         syncClaudeTaskTabVisibility();
@@ -2283,7 +2426,6 @@ public final class MainActivity extends Activity {
         boolean sync = syncOutput();
         taskDetail.update(task, device, stale(), sync);
         taskStreamView.updateTaskContext(task, device, stale(), sync, streamDepth());
-        if (workspaceActionsCard != null) workspaceActionsCard.updateTaskContext(task, device, stale());
         bindTaskHandoffAction(task, device);
         results.update(task, sync);
         if (hasPendingDocumentResult) {
@@ -2300,18 +2442,18 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        LinearLayout frame = ui.column();
+        FrameLayout frame = new FrameLayout(this);
         body.addView(frame, new FrameLayout.LayoutParams(-1, -1));
         ScrollView view = new ScrollView(this);
         view.setFillViewport(false);
         view.setClipToPadding(false);
         view.setVerticalScrollBarEnabled(false);
-        view.setVerticalFadingEdgeEnabled(true);
-        view.setFadingEdgeLength(ui.dp(18));
+        view.setVerticalFadingEdgeEnabled(false);
+        view.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout column = ui.column();
         column.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(24));
         view.addView(column, new FrameLayout.LayoutParams(-1, -2));
-        frame.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
+        frame.addView(view, new FrameLayout.LayoutParams(-1, -1));
         scroll = view;
         pageColumn = column;
 
@@ -2532,8 +2674,15 @@ public final class MainActivity extends Activity {
 
         // Sticky Bottom Liquid Glass Composer Dock (Zone 4)
         if (interactive) {
-            frame.addView(results.composerView, wrap());
+            FrameLayout.LayoutParams compLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+            frame.addView(results.composerView, compLp);
             fixedBottomAction = results.composerView;
+            final ScrollView boundScroll = view;
+            results.composerView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if ((b - t) != (ob - ot) && scroll == boundScroll && "task".equals(page)) {
+                    updateContentPadding(boundScroll.getPaddingTop());
+                }
+            });
         }
     }
     private void buildDevice() {

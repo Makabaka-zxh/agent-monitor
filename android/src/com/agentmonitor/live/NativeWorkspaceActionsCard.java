@@ -33,6 +33,12 @@ public final class NativeWorkspaceActionsCard {
         void prefillFixInChat(String prompt);
     }
 
+    private static final ExecutorService SHARED_IO = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "am-workspace-actions");
+        t.setDaemon(true);
+        return t;
+    });
+
     public final LinearLayout view;
     private final NativeUi ui;
     private final Activity activity;
@@ -40,7 +46,7 @@ public final class NativeWorkspaceActionsCard {
     private final String token;
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService io = SHARED_IO;
 
     private final TextView badgeView;
     private final TextView statusBtn;
@@ -516,7 +522,6 @@ public final class NativeWorkspaceActionsCard {
         disposed = true;
         dismissConfirmSheet();
         main.removeCallbacksAndMessages(null);
-        io.shutdownNow();
     }
 
     private static LinearLayout.LayoutParams wrap() {

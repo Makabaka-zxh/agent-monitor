@@ -583,10 +583,10 @@ public final class NativeUi {
         if (!motionEnabled()) return;
         int direction = NativeNavigationPolicy.transitionDirection(previous, next, taskReturnDevice);
         if (direction == 0) return;
-        incoming.setTranslationX(dp(direction > 0 ? 10 : -10));
-        incoming.setAlpha(.9f);
-        incoming.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(240)
-                .setInterpolator(new PathInterpolator(.2f, .8f, .2f, 1f)).start();
+        incoming.setTranslationX(dp(direction > 0 ? 12 : -12));
+        incoming.setAlpha(.92f);
+        incoming.animate().withLayer().alpha(1f).translationX(0f).translationY(0f).setDuration(200)
+                .setInterpolator(new PathInterpolator(.2f, .9f, .2f, 1f)).start();
     }
     public static View.AccessibilityDelegate buttonAccessibility() {
         return new View.AccessibilityDelegate() {
@@ -1106,6 +1106,9 @@ public final class NativeUi {
                 case "edit": path.moveTo(15.5f, 4.5f); path.lineTo(19.5f, 8.5f); path.lineTo(9, 19); path.lineTo(4.5f, 19.5f); path.lineTo(5, 15); path.close(); break;
                 case "copy": canvas.drawRoundRect(new RectF(8.5f, 8.5f, 19.5f, 19.5f), 2.2f, 2.2f, paint); path.moveTo(15.5f, 8.5f); path.lineTo(15.5f, 6.2f); path.quadTo(15.5f, 4.5f, 13.8f, 4.5f); path.lineTo(6.2f, 4.5f); path.quadTo(4.5f, 4.5f, 4.5f, 6.2f); path.lineTo(4.5f, 13.8f); path.quadTo(4.5f, 15.5f, 6.2f, 15.5f); path.lineTo(8.5f, 15.5f); break;
                 case "arrow-down": path.moveTo(12, 5); path.lineTo(12, 18.5f); path.moveTo(6.5f, 13.5f); path.lineTo(12, 19); path.lineTo(17.5f, 13.5f); break;
+                case "arrow-up": path.moveTo(12, 19); path.lineTo(12, 5.5f); path.moveTo(6.5f, 10.5f); path.lineTo(12, 5); path.lineTo(17.5f, 10.5f); break;
+                case "fold": path.moveTo(7.5f, 5.5f); path.lineTo(12, 10); path.lineTo(16.5f, 5.5f); path.moveTo(7.5f, 18.5f); path.lineTo(12, 14); path.lineTo(16.5f, 18.5f); break;
+                case "unfold": path.moveTo(7.5f, 9.5f); path.lineTo(12, 5); path.lineTo(16.5f, 9.5f); path.moveTo(7.5f, 14.5f); path.lineTo(12, 19); path.lineTo(16.5f, 14.5f); break;
                 case "bolt": path.moveTo(13, 3.5f); path.lineTo(5.5f, 13); path.lineTo(11.5f, 13); path.lineTo(11, 20.5f); path.lineTo(18.5f, 11); path.lineTo(12.5f, 11); path.close(); break;
                 case "palette": canvas.drawCircle(12, 12, 8.5f, paint); paint.setStyle(Paint.Style.FILL); canvas.drawCircle(9, 9.5f, 1.2f, paint); canvas.drawCircle(13.5f, 8.2f, 1.2f, paint); canvas.drawCircle(15.8f, 11.8f, 1.2f, paint); canvas.drawCircle(9.8f, 14.5f, 1.3f, paint); paint.setStyle(Paint.Style.STROKE); break;
                 case "logout": path.moveTo(10, 4); path.lineTo(6, 4); path.quadTo(4, 4, 4, 6); path.lineTo(4, 18); path.quadTo(4, 20, 6, 20); path.lineTo(10, 20); path.moveTo(10, 12); path.lineTo(20, 12); path.moveTo(16.5f, 8.5f); path.lineTo(20, 12); path.lineTo(16.5f, 15.5f); break;

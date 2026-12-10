@@ -21,6 +21,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .usage_pricing import accumulate_bucket, empty_bucket, estimate_cost_usd, finalize_bucket
+
 UTC = timezone.utc
 SHANGHAI = timezone(timedelta(hours=8), "Asia/Shanghai")
 MAX_TOKENS = 1_000_000_000_000
@@ -1540,14 +1542,15 @@ class UsageLedger:
         raw_id = source_id[len(tool) + 1:] if source_id.startswith(tool + ":") else source_id
         return _hash(tool, raw_id)
 
-    def session_window_totals(self, *, days: int = 7, now=None, device_ids=None) -> dict[str, Any]:
-        """Return numeric-only 7-day and today token totals keyed by opaque (tool, session_key)."""
+    def token_analytics(self, *, days: int = 7, now=None, device_ids=None) -> dict[str, Any]:
+        """Compute 7-day and today cache hit rate and official API list-price value across tools and sessions."""
         now = _now(now)
         if type(days) is not int or not 1 <= days <= 90:
             raise ValueError("invalid window days")
         today = now.astimezone(SHANGHAI).date()
         end_day = today.isoformat()
         start_day = (today - timedelta(days=days - 1)).isoformat()
+        now_iso = _iso(now)
         scope_sql, scope_args = "", []
         if device_ids is not None:
             if not isinstance(device_ids, (list, tuple, set)) or len(device_ids) > 1000 or any(not _id(item) for item in device_ids):
@@ -1556,45 +1559,291 @@ class UsageLedger:
             placeholders = ",".join("?" for _ in scope_args) or "NULL"
             scope_sql = (" AND EXISTS (SELECT 1 FROM usage_sources s WHERE s.event_key=usage_events.event_key "
                          f"AND s.device_id IN ({placeholders}))")
-        sessions: dict[tuple[str, str], dict[str, int]] = {}
-        total_window = 0
-        total_today = 0
+
+        global_today = empty_bucket()
+        global_week = empty_bucket()
+        tool_order = ("codex", "claude", "antigravity")
+        per_tool: dict[str, dict[str, dict[str, Any]]] = {
+            t: {"today": empty_bucket(), "week": empty_bucket()} for t in tool_order
+        }
+        per_session: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+
+        def record_delta(
+            tool_name: str,
+            owner_skey: str,
+            row_day: str,
+            model_name: str | None,
+            contrib: int,
+            u_in: int,
+            c_read: int,
+            c_write: int,
+            out_tok: int,
+        ) -> None:
+            if contrib <= 0:
+                return
+            act_usd, unc_usd = estimate_cost_usd(
+                tool_name,
+                model_name,
+                uncached_input=u_in,
+                cache_read=c_read,
+                cache_write=c_write,
+                output=out_tok,
+            )
+            accumulate_bucket(
+                global_week,
+                total_tokens=contrib,
+                uncached_input=u_in,
+                cache_read=c_read,
+                cache_write=c_write,
+                output=out_tok,
+                actual_usd=act_usd,
+                uncached_usd=unc_usd,
+            )
+            tb = per_tool.get(tool_name)
+            if tb is not None:
+                accumulate_bucket(
+                    tb["week"],
+                    total_tokens=contrib,
+                    uncached_input=u_in,
+                    cache_read=c_read,
+                    cache_write=c_write,
+                    output=out_tok,
+                    actual_usd=act_usd,
+                    uncached_usd=unc_usd,
+                )
+            sess = per_session.get((tool_name, owner_skey))
+            if sess is None:
+                sess = {"today": empty_bucket(), "week": empty_bucket()}
+                per_session[(tool_name, owner_skey)] = sess
+            accumulate_bucket(
+                sess["week"],
+                total_tokens=contrib,
+                uncached_input=u_in,
+                cache_read=c_read,
+                cache_write=c_write,
+                output=out_tok,
+                actual_usd=act_usd,
+                uncached_usd=unc_usd,
+            )
+            if row_day == end_day:
+                accumulate_bucket(
+                    global_today,
+                    total_tokens=contrib,
+                    uncached_input=u_in,
+                    cache_read=c_read,
+                    cache_write=c_write,
+                    output=out_tok,
+                    actual_usd=act_usd,
+                    uncached_usd=unc_usd,
+                )
+                if tb is not None:
+                    accumulate_bucket(
+                        tb["today"],
+                        total_tokens=contrib,
+                        uncached_input=u_in,
+                        cache_read=c_read,
+                        cache_write=c_write,
+                        output=out_tok,
+                        actual_usd=act_usd,
+                        uncached_usd=unc_usd,
+                    )
+                accumulate_bucket(
+                    sess["today"],
+                    total_tokens=contrib,
+                    uncached_input=u_in,
+                    cache_read=c_read,
+                    cache_write=c_write,
+                    output=out_tok,
+                    actual_usd=act_usd,
+                    uncached_usd=unc_usd,
+                )
+
         with self.lock:
-            rows = self.db.execute(
+            # 1. Per-event delta providers (Claude Code & Antigravity)
+            ca_rows = self.db.execute(
                 """SELECT usage_events.tool AS tool,
-                          CASE WHEN usage_events.tool='codex'
-                               THEN COALESCE(us.owner_key, COALESCE(usage_events.counter_key, usage_events.session_key))
-                               ELSE usage_events.session_key END AS owner_session_key,
-                          SUM(usage_events.contribution) AS window_tokens,
-                          SUM(CASE WHEN usage_events.day=? THEN usage_events.contribution ELSE 0 END) AS today_tokens
+                          usage_events.session_key AS owner_session_key,
+                          usage_events.day AS day,
+                          CASE WHEN usage_events.conflict=0 AND usage_events.model_conflict=0
+                               THEN usage_events.model ELSE NULL END AS model,
+                          SUM(usage_events.contribution) AS contrib,
+                          SUM(COALESCE(usage_events.input_tokens, 0)) AS inp,
+                          SUM(COALESCE(usage_events.output_tokens, 0)) AS out_tok,
+                          SUM(COALESCE(usage_events.cached_input_tokens, 0)) AS cached_in,
+                          SUM(COALESCE(usage_events.cache_write_tokens, 0)) AS cache_wr
                    FROM usage_events
-                   LEFT JOIN usage_sessions us
-                     ON usage_events.tool='codex'
-                    AND us.session_key=COALESCE(usage_events.counter_key, usage_events.session_key)
-                   WHERE usage_events.day>=? AND usage_events.day<=? AND usage_events.occurred_at<=?
+                   WHERE usage_events.tool IN ('claude', 'antigravity')
+                     AND usage_events.day>=? AND usage_events.day<=? AND usage_events.occurred_at<=?
                      AND usage_events.contribution IS NOT NULL"""
                 + scope_sql
-                + " GROUP BY usage_events.tool, owner_session_key",
-                (end_day, start_day, end_day, _iso(now), *scope_args),
+                + " GROUP BY usage_events.tool, usage_events.session_key, usage_events.day, model",
+                (start_day, end_day, now_iso, *scope_args),
             ).fetchall()
-            for row in rows:
-                w_tok = int(row["window_tokens"] or 0)
-                t_tok = int(row["today_tokens"] or 0)
-                if w_tok <= 0 and t_tok <= 0:
+            for row in ca_rows:
+                contrib = int(row["contrib"] or 0)
+                u_in = max(0, int(row["inp"] or 0))
+                out_tok = max(0, int(row["out_tok"] or 0))
+                c_read = max(0, int(row["cached_in"] or 0))
+                c_write = max(0, int(row["cache_wr"] or 0))
+                remainder = contrib - (u_in + c_read + c_write + out_tok)
+                if remainder > 0:
+                    u_in += remainder
+                record_delta(
+                    row["tool"],
+                    row["owner_session_key"],
+                    row["day"],
+                    row["model"],
+                    contrib,
+                    u_in,
+                    c_read,
+                    c_write,
+                    out_tok,
+                )
+
+            # 2. Cumulative session-counter provider (Codex)
+            codex_rows = self.db.execute(
+                """SELECT COALESCE(usage_events.counter_key, usage_events.session_key) AS seg_key,
+                          COALESCE(us.owner_key, COALESCE(usage_events.counter_key, usage_events.session_key)) AS owner_session_key,
+                          usage_events.day AS day,
+                          usage_events.occurred_at AS occurred_at,
+                          usage_events.input_tokens AS input_tokens,
+                          usage_events.output_tokens AS output_tokens,
+                          usage_events.cached_input_tokens AS cached_input_tokens,
+                          usage_events.cache_write_tokens AS cache_write_tokens,
+                          usage_events.contribution AS contribution,
+                          usage_events.anchor_input AS anchor_input,
+                          usage_events.anchor_output AS anchor_output,
+                          CASE WHEN usage_events.conflict=0 AND usage_events.model_conflict=0
+                               THEN usage_events.model ELSE NULL END AS model
+                   FROM usage_events
+                   LEFT JOIN usage_sessions us
+                     ON us.session_key=COALESCE(usage_events.counter_key, usage_events.session_key)
+                   WHERE usage_events.tool='codex'
+                     AND usage_events.occurred_at<=?
+                     AND COALESCE(usage_events.counter_key, usage_events.session_key) IN (
+                         SELECT DISTINCT COALESCE(usage_events.counter_key, usage_events.session_key)
+                         FROM usage_events
+                         WHERE usage_events.tool='codex'
+                           AND usage_events.day>=? AND usage_events.day<=? AND usage_events.occurred_at<=?
+                           AND usage_events.contribution IS NOT NULL"""
+                + scope_sql
+                + """    )
+                   ORDER BY seg_key ASC, usage_events.occurred_at ASC, usage_events.input_tokens ASC, usage_events.output_tokens ASC""",
+                (now_iso, start_day, end_day, now_iso, *scope_args),
+            ).fetchall()
+
+            cur_seg: str | None = None
+            prev_inp = prev_out = prev_cache = prev_write = 0
+            has_prev = False
+            ambiguous = False
+            for row in codex_rows:
+                seg = row["seg_key"]
+                if seg != cur_seg:
+                    cur_seg = seg
+                    has_prev = False
+                    ambiguous = False
+                    prev_inp = prev_out = prev_cache = prev_write = 0
+                inp_val = int(row["input_tokens"] or 0)
+                out_val = int(row["output_tokens"] or 0)
+                cache_raw = row["cached_input_tokens"]
+                write_raw = row["cache_write_tokens"]
+                cache_val = int(cache_raw) if cache_raw is not None else 0
+                write_val = int(write_raw) if write_raw is not None else 0
+
+                if has_prev and (inp_val < prev_inp or out_val < prev_out):
+                    ambiguous = True
+                if ambiguous:
                     continue
-                total_window += w_tok
-                total_today += t_tok
-                sessions[(row["tool"], row["owner_session_key"])] = {
-                    "window_tokens": w_tok,
-                    "today_tokens": t_tok,
-                }
+
+                row_day = row["day"]
+                contrib_raw = row["contribution"]
+                if row_day is not None and start_day <= row_day <= end_day and contrib_raw is not None and int(contrib_raw) > 0:
+                    contrib = int(contrib_raw)
+                    if has_prev:
+                        d_inp = max(0, inp_val - prev_inp)
+                        d_out = max(0, out_val - prev_out)
+                        d_cache = max(0, min(d_inp, cache_val - prev_cache)) if cache_raw is not None else 0
+                        d_write = max(0, min(d_inp - d_cache, write_val - prev_write)) if write_raw is not None else 0
+                    else:
+                        ai, ao = row["anchor_input"], row["anchor_output"]
+                        if ai is not None and ao is not None and 0 <= int(ai) <= inp_val and 0 <= int(ao) <= out_val:
+                            d_inp = inp_val - int(ai)
+                            d_out = out_val - int(ao)
+                            d_cache = min(d_inp, int(round(d_inp * (cache_val / inp_val)))) if (cache_raw is not None and inp_val > 0) else 0
+                            d_write = 0
+                        else:
+                            d_inp = inp_val
+                            d_out = out_val
+                            d_cache = min(d_inp, cache_val) if cache_raw is not None else 0
+                            d_write = min(d_inp - d_cache, write_val) if write_raw is not None else 0
+                    u_in = max(0, d_inp - d_cache - d_write)
+                    rem = contrib - (u_in + d_cache + d_write + d_out)
+                    if rem > 0:
+                        u_in += rem
+                    record_delta(
+                        "codex",
+                        row["owner_session_key"],
+                        row_day,
+                        row["model"],
+                        contrib,
+                        u_in,
+                        d_cache,
+                        d_write,
+                        d_out,
+                    )
+
+                has_prev = True
+                prev_inp = inp_val
+                prev_out = out_val
+                prev_cache = cache_val
+                prev_write = write_val
+
+        by_tool_out = []
+        for t in tool_order:
+            t_week = finalize_bucket(per_tool[t]["week"])
+            t_today = finalize_bucket(per_tool[t]["today"])
+            if t_week["total_tokens"] > 0 or t_today["total_tokens"] > 0:
+                by_tool_out.append({
+                    "tool": t,
+                    "today": t_today,
+                    "week": t_week,
+                })
+
+        session_metrics: dict[tuple[str, str], dict[str, Any]] = {}
+        for pair, buckets in per_session.items():
+            w_fin = finalize_bucket(buckets["week"])
+            t_fin = finalize_bucket(buckets["today"])
+            session_metrics[pair] = {
+                "window_tokens": w_fin["total_tokens"],
+                "today_tokens": t_fin["total_tokens"],
+                "window_usd": w_fin["estimated_usd"],
+                "today_usd": t_fin["estimated_usd"],
+                "window_cached_input_tokens": w_fin["cached_input_tokens"],
+                "window_total_input_tokens": w_fin["total_input_tokens"],
+                "cache_hit_percent": w_fin["cache_hit_percent"],
+            }
+
         return {
             "window_days": days,
             "start_day": start_day,
             "end_day": end_day,
-            "total_window_tokens": total_window,
-            "total_today_tokens": total_today,
-            "sessions": sessions,
+            "today": finalize_bucket(global_today),
+            "week": finalize_bucket(global_week),
+            "by_tool": by_tool_out,
+            "sessions": session_metrics,
+        }
+
+    def session_window_totals(self, *, days: int = 7, now=None, device_ids=None) -> dict[str, Any]:
+        """Return numeric-only 7-day and today token totals keyed by opaque (tool, session_key)."""
+        analytics = self.token_analytics(days=days, now=now, device_ids=device_ids)
+        return {
+            "window_days": analytics["window_days"],
+            "start_day": analytics["start_day"],
+            "end_day": analytics["end_day"],
+            "total_window_tokens": analytics["week"]["total_tokens"],
+            "total_today_tokens": analytics["today"]["total_tokens"],
+            "sessions": analytics["sessions"],
+            "token_analytics": {k: v for k, v in analytics.items() if k != "sessions"},
         }
 
     def task_usage(self, tool, source_id, now=None, device_id=None):
