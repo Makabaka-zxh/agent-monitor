@@ -367,4 +367,24 @@ final class MonitorTests: XCTestCase {
         XCTAssertEqual(L("隐私政策"), "개인정보처리방침")
         XCTAssertEqual(L("12.5 万"), "12.5만")
     }
+
+    func testFeedbackChannelAndOnboardingCopy() throws {
+        defer { MonitorI18n.setLanguageForTesting(nil) }
+        let diag = FeedbackChannel.diagnostics(appVersion: "v1.9.0", os: "Version 15.2\n", language: "en", connected: false)
+        XCTAssertTrue(diag.contains("Monitor v1.9.0 (macos)"))
+        XCTAssertFalse(diag.contains("http"))
+        let bug = try XCTUnwrap(FeedbackChannel.issueURL(kind: "bug", diagnostics: diag))
+        XCTAssertEqual(bug.host, "github.com")
+        XCTAssertEqual(bug.path, "/Makabaka-zxh/agent-monitor/issues/new")
+        let items = URLComponents(url: bug, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first(where: { $0.name == "labels" })?.value, "bug")
+        XCTAssertTrue(items.first(where: { $0.name == "body" })?.value?.contains(diag) == true)
+        XCTAssertTrue(FeedbackChannel.emailAvailable || FeedbackChannel.mailtoURL(diagnostics: diag) == nil)
+        XCTAssertEqual(OnboardingPage.all.count, 6)
+
+        MonitorI18n.setLanguageForTesting("en")
+        XCTAssertEqual(L("每日趋势"), "Trends")
+        XCTAssertEqual(L("欢迎使用 Monitor"), "Welcome to Monitor")
+        XCTAssertEqual(L("帮助与反馈"), "Help & Feedback")
+    }
 }

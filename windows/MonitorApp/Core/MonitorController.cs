@@ -1073,6 +1073,13 @@ public sealed class MonitorController : IDisposable
         catch { }
     }
 
+    public static void OpenMailto(string url)
+    {
+        if (!url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || url.Length > 8000) return;
+        try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); }
+        catch { }
+    }
+
     public static bool OpenDevPreviewUrl(string? url, bool allowLoopback)
     {
         if (!DevPreviewPolicy.ValidPreviewUrl(url, allowLoopback)) return false;

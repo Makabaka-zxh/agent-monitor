@@ -412,6 +412,8 @@ private struct LoginView: View {
     @State private var serverDraft = ""
     @State private var editingServer = false
     @State private var copiedLink = false
+    @AppStorage(OnboardingView.doneKey) private var onboardingDone = false
+    @State private var showingOnboarding = false
 
     private var envLocked: Bool { ServerOrigin.isEnvironmentControlled }
     private var showingEditor: Bool { !envLocked && !store.pendingLogin && (store.origin.isEmpty || editingServer) }
@@ -617,6 +619,10 @@ private struct LoginView: View {
                     .pickerStyle(.menu)
                     .fixedSize()
                     Text("·").foregroundStyle(.secondary)
+                    Button(L("新手引导")) { showingOnboarding = true }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    Text("·").foregroundStyle(.secondary)
                     Button(L("隐私政策")) { store.openPrivacyPolicy() }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
@@ -625,7 +631,9 @@ private struct LoginView: View {
                 .padding(.top, 6)
             }
             .padding(36)
+            .sheet(isPresented: $showingOnboarding) { OnboardingView() }
             .onAppear {
+                if !onboardingDone && !AcceptanceProbe.shared.active { showingOnboarding = true }
                 if !store.origin.isEmpty {
                     serverDraft = store.origin
                     if !store.pendingLogin && store.qrLogin == nil && !store.qrBusy {
@@ -1794,6 +1802,7 @@ private struct AccountView: View {
     @State private var confirmingLogout = false
     @State private var confirmingDeleteAccount = false
     @State private var showingAlerts = false
+    @State private var showingOnboarding = false
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -1841,6 +1850,9 @@ private struct AccountView: View {
                     Button(L("注销并删除账号"), role: .destructive) { confirmingDeleteAccount = true }.disabled(store.mutating)
                 }
                 GlassCard {
+                    HelpFeedbackCard(connected: store.connected, showingOnboarding: $showingOnboarding)
+                }
+                GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(L("开源与许可")).font(.custom("MiSans-Regular", size: 18)).fontWeight(.medium)
                         Text(L("本应用使用 MiSans 字体，由小米提供，按 MiSans 字体知识产权许可协议授权。Monitor 源码采用 MIT；第三方组件和商标遵循各自条款。"))
@@ -1859,6 +1871,7 @@ private struct AccountView: View {
         .task { await store.refreshAccount() }
         .sheet(isPresented: $editing) { ProfileEditor(profile: store.account?.user) }
         .sheet(isPresented: $showingAlerts) { UsageAlertSettingsView(alerts: store.usageAlerts) }
+        .sheet(isPresented: $showingOnboarding) { OnboardingView() }
         .confirmationDialog(L("退出这台 Mac 的登录？"), isPresented: $confirmingLogout) { Button(L("退出登录"), role: .destructive) { Task { await store.logout() } }; Button(L("取消"), role: .cancel) {} }
         .confirmationDialog(L("注销并删除账号"), isPresented: $confirmingDeleteAccount, titleVisibility: .visible) {
             Button(L("确认永久删除账号"), role: .destructive) { Task { await store.deleteAccount() } }

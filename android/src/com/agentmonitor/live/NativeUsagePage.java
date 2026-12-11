@@ -34,9 +34,9 @@ public final class NativeUsagePage {
     private String usageTab = "quota";
     private String analyticsWindow = "week";
     private TextView status, refresh;
-    private LinearLayout quotaHalfCard, tokensHalfCard;
-    private TextView quotaHalfTitle, quotaHalfMeta, tokensHalfTitle, tokensHalfMeta;
-    private View quotaHalfDot, tokensHalfDot;
+    private LinearLayout quotaHalfCard, tokensHalfCard, trendsHalfCard;
+    private TextView quotaHalfTitle, quotaHalfMeta, tokensHalfTitle, tokensHalfMeta, trendsHalfTitle, trendsHalfMeta;
+    private View quotaHalfDot, tokensHalfDot, trendsHalfDot;
     private LinearLayout officialSection, officialEmptyCard, tokenOverviewSection, projectSection, localSection, tokensEmptyCard;
     private JSONObject summary;
     private boolean busy, failed;
@@ -221,103 +221,86 @@ public final class NativeUsagePage {
         row.setGravity(Gravity.CENTER_VERTICAL);
 
         quotaHalfCard = ui.column();
-        quotaHalfCard.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        quotaHalfCard.setMinimumHeight(ui.dp(68));
-        quotaHalfCard.setClickable(true);
-        quotaHalfCard.setFocusable(true);
-        quotaHalfCard.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        ui.pressFeedback(quotaHalfCard, .98f);
-        LinearLayout qTop = ui.row();
-        qTop.setGravity(Gravity.CENTER_VERTICAL);
-        quotaHalfTitle = ui.text("官方额度", 15.5f, true);
-        quotaHalfTitle.setSingleLine(true);
-        qTop.addView(quotaHalfTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        quotaHalfTitle = ui.text("官方额度", 14.5f, true);
+        quotaHalfMeta = ui.text("实时窗口", 11.5f, false);
         quotaHalfDot = new View(ui.activity);
-        quotaHalfDot.setBackground(ui.rounded(ui.accent, 99));
-        qTop.addView(quotaHalfDot, new LinearLayout.LayoutParams(ui.dp(7), ui.dp(7)));
-        quotaHalfCard.addView(qTop, wrap());
-        quotaHalfCard.addView(ui.space(5));
-        quotaHalfMeta = ui.text("实时窗口读数", 12f, false);
-        quotaHalfMeta.setSingleLine(true);
-        quotaHalfMeta.setEllipsize(TextUtils.TruncateAt.END);
-        ui.applyTabular(quotaHalfMeta);
-        quotaHalfCard.addView(quotaHalfMeta, wrap());
-        quotaHalfCard.setOnClickListener(v -> {
-            if (!"quota".equals(usageTab)) {
-                ui.tickHaptic(v);
-                usageTab = "quota";
-                persistUsageTab(usageTab);
-                applyTopSplitVisuals();
-                updateSectionVisibility();
-                updateStatus();
-            }
-        });
+        assembleTabCard(quotaHalfCard, quotaHalfTitle, quotaHalfMeta, quotaHalfDot, "quota");
 
         tokensHalfCard = ui.column();
-        tokensHalfCard.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-        tokensHalfCard.setMinimumHeight(ui.dp(68));
-        tokensHalfCard.setClickable(true);
-        tokensHalfCard.setFocusable(true);
-        tokensHalfCard.setAccessibilityDelegate(NativeUi.buttonAccessibility());
-        ui.pressFeedback(tokensHalfCard, .98f);
-        LinearLayout tTop = ui.row();
-        tTop.setGravity(Gravity.CENTER_VERTICAL);
-        tokensHalfTitle = ui.text("Token 统计", 15.5f, true);
-        tokensHalfTitle.setSingleLine(true);
-        tTop.addView(tokensHalfTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        tokensHalfTitle = ui.text("Token 统计", 14.5f, true);
+        tokensHalfMeta = ui.text("API 折算", 11.5f, false);
         tokensHalfDot = new View(ui.activity);
-        tokensHalfDot.setBackground(ui.rounded(ui.accent, 99));
-        tTop.addView(tokensHalfDot, new LinearLayout.LayoutParams(ui.dp(7), ui.dp(7)));
-        tokensHalfCard.addView(tTop, wrap());
-        tokensHalfCard.addView(ui.space(5));
-        tokensHalfMeta = ui.text("价格折算 · 缓存率", 12f, false);
-        tokensHalfMeta.setSingleLine(true);
-        tokensHalfMeta.setEllipsize(TextUtils.TruncateAt.END);
-        ui.applyTabular(tokensHalfMeta);
-        tokensHalfCard.addView(tokensHalfMeta, wrap());
-        tokensHalfCard.setOnClickListener(v -> {
-            if (!"tokens".equals(usageTab)) {
-                ui.tickHaptic(v);
-                usageTab = "tokens";
-                persistUsageTab(usageTab);
-                applyTopSplitVisuals();
-                updateSectionVisibility();
-                updateStatus();
-            }
-        });
+        assembleTabCard(tokensHalfCard, tokensHalfTitle, tokensHalfMeta, tokensHalfDot, "tokens");
 
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        rightLp.setMarginStart(ui.dp(9));
-        row.addView(quotaHalfCard, leftLp);
-        row.addView(tokensHalfCard, rightLp);
+        trendsHalfCard = ui.column();
+        trendsHalfTitle = ui.text("每日趋势", 14.5f, true);
+        trendsHalfMeta = ui.text("模型构成", 11.5f, false);
+        trendsHalfDot = new View(ui.activity);
+        assembleTabCard(trendsHalfCard, trendsHalfTitle, trendsHalfMeta, trendsHalfDot, "trends");
+
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams c = new LinearLayout.LayoutParams(0, -2, 1f);
+        b.setMarginStart(ui.dp(7));
+        c.setMarginStart(ui.dp(7));
+        row.addView(quotaHalfCard, a);
+        row.addView(tokensHalfCard, b);
+        row.addView(trendsHalfCard, c);
         return row;
     }
 
-    private void applyTopSplitVisuals() {
-        if (quotaHalfCard == null || tokensHalfCard == null) return;
-        boolean quotaActive = !"tokens".equals(usageTab);
-        int quietFill = NativeUi.withAlpha(ui.soft, ui.dark ? 100 : 135);
-
-        quotaHalfCard.setBackground(quotaActive
-                ? ui.specularCardRipple(ui.surface, 18, ui.accent, true)
-                : ui.borderedRipple(quietFill, 18));
-        quotaHalfTitle.setTextColor(quotaActive ? ui.text : ui.muted);
-        quotaHalfTitle.setTypeface(quotaActive ? ui.strong : ui.medium);
-        quotaHalfMeta.setTextColor(quotaActive ? ui.accent : ui.muted);
-        quotaHalfDot.setVisibility(quotaActive ? View.VISIBLE : View.INVISIBLE);
-        quotaHalfCard.setSelected(quotaActive);
-
-        tokensHalfCard.setBackground(!quotaActive
-                ? ui.specularCardRipple(ui.surface, 18, ui.accent, true)
-                : ui.borderedRipple(quietFill, 18));
-        tokensHalfTitle.setTextColor(!quotaActive ? ui.text : ui.muted);
-        tokensHalfTitle.setTypeface(!quotaActive ? ui.strong : ui.medium);
-        tokensHalfMeta.setTextColor(!quotaActive ? ui.accent : ui.muted);
-        tokensHalfDot.setVisibility(!quotaActive ? View.VISIBLE : View.INVISIBLE);
-        tokensHalfCard.setSelected(!quotaActive);
+    private void assembleTabCard(LinearLayout card, TextView title, TextView meta, View dot, String key) {
+        card.setPadding(ui.dp(12), ui.dp(11), ui.dp(10), ui.dp(11));
+        card.setMinimumHeight(ui.dp(62));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        ui.pressFeedback(card, .98f);
+        LinearLayout top = ui.row();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        dot.setBackground(ui.rounded(ui.accent, 99));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(ui.dp(6), ui.dp(6));
+        dotLp.setMarginStart(ui.dp(4));
+        top.addView(dot, dotLp);
+        card.addView(top, wrap());
+        card.addView(ui.space(4));
+        meta.setSingleLine(true);
+        meta.setEllipsize(TextUtils.TruncateAt.END);
+        ui.applyTabular(meta);
+        card.addView(meta, wrap());
+        card.setOnClickListener(v -> {
+            if (!key.equals(usageTab)) {
+                ui.tickHaptic(v);
+                usageTab = key;
+                persistUsageTab(usageTab);
+                applyTopSplitVisuals();
+                updateSectionVisibility();
+                updateStatus();
+            }
+        });
     }
 
+    private void applyTopSplitVisuals() {
+        if (quotaHalfCard == null || tokensHalfCard == null || trendsHalfCard == null) return;
+        styleTabCard(quotaHalfCard, quotaHalfTitle, quotaHalfMeta, quotaHalfDot, "quota".equals(usageTab));
+        styleTabCard(tokensHalfCard, tokensHalfTitle, tokensHalfMeta, tokensHalfDot, "tokens".equals(usageTab));
+        styleTabCard(trendsHalfCard, trendsHalfTitle, trendsHalfMeta, trendsHalfDot, "trends".equals(usageTab));
+    }
+
+    private void styleTabCard(LinearLayout card, TextView title, TextView meta, View dot, boolean active) {
+        int quietFill = NativeUi.withAlpha(ui.soft, ui.dark ? 100 : 135);
+        card.setBackground(active
+                ? ui.specularCardRipple(ui.surface, 18, ui.accent, true)
+                : ui.borderedRipple(quietFill, 18));
+        title.setTextColor(active ? ui.text : ui.muted);
+        title.setTypeface(active ? ui.strong : ui.medium);
+        meta.setTextColor(active ? ui.accent : ui.muted);
+        dot.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+        card.setSelected(active);
+    }
     private void updateTopSplitSummary(long now) {
         if (quotaHalfMeta == null || tokensHalfMeta == null) return;
         int activeTools = 0;
@@ -339,9 +322,9 @@ public final class NativeUsagePage {
             }
         }
         String qMeta = activeTools > 0 && peakUsed != null
-                ? activeTools + " 项在线 · 最高已用 " + NativeUsageFormat.percentage(peakUsed)
-                : activeTools > 0 ? activeTools + " 项工具实时窗口"
-                : "各工具登录窗口读数";
+                ? "最高已用 " + NativeUsageFormat.percentage(peakUsed)
+                : activeTools > 0 ? activeTools + " 项在线"
+                : "实时窗口";
         setText(quotaHalfMeta, qMeta);
         quotaHalfCard.setContentDescription("官方额度，" + qMeta);
 
@@ -351,14 +334,20 @@ public final class NativeUsagePage {
         Long tok = bucket != null ? number(bucket, "total_tokens") : fallbackWindowTokens(isToday);
         Double usd = bucket != null ? NativeUsageFormat.money(bucket.opt("estimated_usd")) : null;
         String tMeta;
-        if (tok != null && tok > 0) {
-            tMeta = (isToday ? "今日 " : "7天 ") + nbspCompact(tok)
-                    + (usd != null && usd > 0 ? " · ≈" + NativeUsageFormat.usd(usd) : "\u00a0Token");
+        if (usd != null && usd > 0) {
+            tMeta = "≈" + NativeUsageFormat.usd(usd);
+        } else if (tok != null && tok > 0) {
+            tMeta = (isToday ? "今日 " : "7天 ") + nbspCompact(tok);
         } else {
-            tMeta = "Token · API 折算 · 缓存率";
+            tMeta = "API 折算";
         }
         setText(tokensHalfMeta, tMeta);
         tokensHalfCard.setContentDescription("Token 统计，" + tMeta);
+
+        Long todayTok = fallbackWindowTokens(true);
+        String dMeta = todayTok != null && todayTok > 0 ? "今日 " + nbspCompact(todayTok) : "模型构成";
+        setText(trendsHalfMeta, dMeta);
+        trendsHalfCard.setContentDescription("每日趋势，" + dMeta);
     }
 
     private Long fallbackWindowTokens(boolean todayOnly) {
@@ -697,10 +686,12 @@ public final class NativeUsagePage {
             official |= card.quotaView.getVisibility() == View.VISIBLE;
             local |= card.view.getVisibility() == View.VISIBLE;
         }
-        boolean quotaMode = !"tokens".equals(usageTab);
+        boolean quotaMode = "quota".equals(usageTab);
+        boolean tokensMode = "tokens".equals(usageTab);
+        boolean trendsMode = "trends".equals(usageTab);
         boolean hasTokenOverview = tokenOverviewSection != null && tokenOverviewSection.getChildCount() > 0;
         boolean hasProjects = projectSection != null && projectSection.getChildCount() > 0;
-        boolean hasAnyTokenContent = hasTokenOverview || hasProjects || local;
+        boolean hasAnyTokenContent = tokensMode ? (hasTokenOverview || hasProjects) : local;
 
         if (officialEmptyCard != null) {
             officialEmptyCard.setVisibility(quotaMode && !official && summary != null ? View.VISIBLE : View.GONE);
@@ -708,17 +699,17 @@ public final class NativeUsagePage {
         officialSection.setVisibility(quotaMode && (official || summary != null) ? View.VISIBLE : View.GONE);
 
         if (tokenOverviewSection != null) {
-            tokenOverviewSection.setVisibility(!quotaMode && hasTokenOverview ? View.VISIBLE : View.GONE);
+            tokenOverviewSection.setVisibility(tokensMode && hasTokenOverview ? View.VISIBLE : View.GONE);
         }
         if (projectSection != null) {
-            projectSection.setVisibility(!quotaMode && hasProjects ? View.VISIBLE : View.GONE);
+            projectSection.setVisibility(tokensMode && hasProjects ? View.VISIBLE : View.GONE);
             LinearLayout.LayoutParams pLp = (LinearLayout.LayoutParams) projectSection.getLayoutParams();
-            int pGap = !quotaMode && hasProjects && hasTokenOverview ? ui.dp(28) : 0;
+            int pGap = tokensMode && hasProjects && hasTokenOverview ? ui.dp(28) : 0;
             if (pLp.topMargin != pGap) { pLp.topMargin = pGap; projectSection.setLayoutParams(pLp); }
         }
-        localSection.setVisibility(!quotaMode && local ? View.VISIBLE : View.GONE);
+        localSection.setVisibility(trendsMode && local ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams spacing = (LinearLayout.LayoutParams) localSection.getLayoutParams();
-        int gap = !quotaMode && local && (hasTokenOverview || hasProjects) ? ui.dp(28) : 0;
+        int gap = 0;
         if (spacing.topMargin != gap) { spacing.topMargin = gap; localSection.setLayoutParams(spacing); }
 
         if (tokensEmptyCard != null) {

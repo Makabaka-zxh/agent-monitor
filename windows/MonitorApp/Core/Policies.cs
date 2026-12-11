@@ -751,6 +751,7 @@ public sealed class LocalUiSettings
     public string ClaudeQuotaHorizon { get; set; } = "5h"; // "5h" | "weekly"
     public string AntigravityQuotaHorizon { get; set; } = "5h"; // "5h" | "weekly"
     public string ViewMode { get; set; } = "list"; // "list" | "projects"
+    public bool OnboardingDone { get; set; }
 
     public static (double Opacity, double Blur) PresetValues(string? style) => style switch
     {

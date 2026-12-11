@@ -1770,9 +1770,16 @@ async function fiveLanguageSwitchingAndAccountDeletion({ page, count, routeTo })
   await page.getByRole('heading', { name: 'Workbench', exact: true }).waitFor();
   await page.getByText('Codex 测试任务', { exact: true }).waitFor();
 
-  // Switch back to Account in English and test permanent account deletion confirmation + POST /api/account/delete
+  // Switch back to Account in English, replay the first-run guide, then test permanent account deletion
   await page.locator('#navigation [data-page="account"]').click();
   await page.getByRole('heading', { name: 'Account', exact: true }).waitFor();
+  await page.locator('#main [data-action="onboarding"]').click();
+  await page.getByRole('heading', { name: 'Welcome to Monitor', exact: true }).waitFor();
+  assert.equal(await page.locator('#onboarding-dialog .onboarding-steps li').count(), 4);
+  assert.match(await page.locator('#onboarding-dialog a.button').getAttribute('href'), /\/releases\/latest$/);
+  await page.locator('[data-action="close-onboarding"]').click();
+  await page.locator('#onboarding-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#main [data-action="feedback"]').count(), 1);
   await page.locator('[data-action="delete-account"]').click();
   await page.getByRole('heading', { name: 'Delete Account & Data', exact: true }).waitFor();
   assert.equal(count('POST', '/api/account/delete'), 0);

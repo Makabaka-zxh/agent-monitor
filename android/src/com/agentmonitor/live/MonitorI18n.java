@@ -319,7 +319,7 @@ public final class MonitorI18n {
         EXACT.put("运行测试检查状态", new String[]{"Run Test Suite", "執行測試檢查狀態", "テストスイートを実行", "테스트 스위트 실행"});
         EXACT.put("总结进展与待办", new String[]{"Summarize Progress & TODOs", "總結進展與待辦", "進捗と残タスクを要約", "진행 상황 및 할 일 요약"});
         EXACT.put("用量与折算", new String[]{"Usage & API Valuation", "用量與折算", "使用量とAPI換算", "사용량 및 API 환산"});
-        EXACT.put("官方额度", new String[]{"Official Quotas", "官方額度", "公式クォータ", "공식 한도"});
+        EXACT.put("官方额度", new String[]{"Quotas", "官方額度", "公式クォータ", "공식 한도"});
         EXACT.put("官方额度说明", new String[]{"About Official Quotas", "官方額度說明", "公式クォータについて", "공식 한도 안내"});
         EXACT.put("真实窗口读数 · 不同电脑账号独立展示", new String[]{"Direct provider window readings · isolated per account", "真實視窗讀數 · 不同電腦帳號獨立展示", "プロバイダ実測値・PCアカウント別に表示", "실제 제공자 한도 측정값 · 계정별 개별 표시"});
         EXACT.put("Token 统计与 API 折算", new String[]{"Tokens & API Cost", "Token 統計與 API 折算", "トークン統計とAPI換算", "토큰 통계 및 API 비용 환산"});
@@ -754,6 +754,63 @@ public final class MonitorI18n {
         EXACT.put("浏览与检索文件", new String[]{"Explored files", "瀏覽與檢索檔案", "ファイルの探索・検索", "파일 탐색 및 검색"});
         EXACT.put("文件变更", new String[]{"File edit", "檔案變更", "ファイル変更", "파일 변경"});
         EXACT.put("错误报告摘要", new String[]{"Error Summary", "錯誤報告摘要", "エラー概要", "오류 요약"});
+        EXACT.put("Token 统计", new String[]{"Tokens", "Token 統計", "トークン", "토큰"});
+        EXACT.put("每日趋势", new String[]{"Trends", "每日趨勢", "日次推移", "일별 추이"});
+        EXACT.put("实时窗口", new String[]{"Live windows", "即時視窗", "リアルタイム", "실시간 윈도우"});
+        EXACT.put("API 折算", new String[]{"API value", "API 折算", "API換算", "API 환산"});
+        EXACT.put("模型构成", new String[]{"Model mix", "模型構成", "モデル内訳", "모델 구성"});
+        EXACT.put("90 天趋势", new String[]{"90-day trend", "90 天趨勢", "90日間の推移", "90일 추이"});
+        EXACT.put("按周查看每日 Token 与模型构成", new String[]{"Weekly view of daily tokens & model mix", "按週檢視每日 Token 與模型構成", "週ごとの日次トークンとモデル内訳", "주별 일일 토큰 및 모델 구성"});
+        EXACT.put("查看 Token 统计", new String[]{"View Tokens", "檢視 Token 統計", "トークン統計を見る", "토큰 통계 보기"});
+        EXACT.put("帮助与反馈", new String[]{"Help & Feedback", "幫助與回饋", "ヘルプとフィードバック", "도움말 및 피드백"});
+        EXACT.put("新手引导", new String[]{"Getting Started", "新手引導", "はじめに", "시작 가이드"});
+        EXACT.put("反馈与建议", new String[]{"Feedback", "回饋與建議", "フィードバック", "피드백"});
+        EXACT.put("报告问题", new String[]{"Report a Problem", "回報問題", "問題を報告", "문제 신고"});
+        EXACT.put("功能建议", new String[]{"Suggest a Feature", "功能建議", "機能をリクエスト", "기능 제안"});
+        EXACT.put("邮件反馈", new String[]{"Email Us", "郵件回饋", "メールで連絡", "이메일 문의"});
+        EXACT.put("复制诊断信息", new String[]{"Copy Diagnostics", "複製診斷資訊", "診断情報をコピー", "진단 정보 복사"});
+        EXACT.put("下载电脑端", new String[]{"Get Desktop App", "下載電腦端", "デスクトップ版を入手", "데스크톱 앱 받기"});
+        EXACT.put("下载手机 App", new String[]{"Get Android App", "下載手機 App", "Android アプリを入手", "Android 앱 받기"});
+        EXACT.put("遇到问题或有新想法？提交时会自动附带应用版本、系统版本与设备型号，不包含服务器地址、账号或任务内容。", new String[]{"Found a problem or have an idea? Reports include the app version, OS version and device model — never your server address, account or task content.", "遇到問題或有新想法？提交時會自動附帶應用版本、系統版本與裝置型號，不包含伺服器位址、帳號或任務內容。", "問題やアイデアがありますか？送信時にアプリ・OS バージョンと端末モデルを自動添付します。サーバーアドレス、アカウント、タスク内容は含まれません。", "문제나 아이디어가 있나요? 앱 버전, OS 버전, 기기 모델이 자동 첨부되며 서버 주소, 계정, 작업 내용은 포함되지 않습니다."});
+        EXACT.put("遇到问题或有新想法？提交时会自动附带应用版本与系统信息，不包含服务器地址、账号或任务内容。", new String[]{"Found a problem or have an idea? Reports include the app version and system info — never your server address, account or task content.", "遇到問題或有新想法？提交時會自動附帶應用版本與系統資訊，不包含伺服器位址、帳號或任務內容。", "問題やアイデアがありますか？送信時にアプリのバージョンとシステム情報を自動添付します。サーバーアドレス、アカウント、タスク内容は含まれません。", "문제나 아이디어가 있나요? 앱 버전과 시스템 정보가 자동 첨부되며 서버 주소, 계정, 작업 내용은 포함되지 않습니다."});
+        EXACT.put("请先安装或启用邮件应用", new String[]{"Please install or enable an email app", "請先安裝或啟用郵件應用", "メールアプリをインストールまたは有効にしてください", "이메일 앱을 설치하거나 활성화하세요"});
+        EXACT.put("分享到电脑", new String[]{"Send to Computer", "分享到電腦", "PCに送る", "컴퓨터로 보내기"});
+        EXACT.put("在电脑上下载 Monitor 桌面端：", new String[]{"Download the Monitor desktop app on your computer:", "在電腦上下載 Monitor 桌面端：", "PCで Monitor デスクトップ版をダウンロード：", "컴퓨터에서 Monitor 데스크톱 앱 다운로드:"});
+        EXACT.put("跳过", new String[]{"Skip", "略過", "スキップ", "건너뛰기"});
+        EXACT.put("跳过引导", new String[]{"Skip guide", "略過引導", "ガイドをスキップ", "가이드 건너뛰기"});
+        EXACT.put("开始了解", new String[]{"Take a Tour", "開始了解", "ツアーを開始", "둘러보기"});
+        EXACT.put("下一步", new String[]{"Next", "下一步", "次へ", "다음"});
+        EXACT.put("上一步", new String[]{"Back", "上一步", "戻る", "이전"});
+        EXACT.put("开始使用", new String[]{"Get Started", "開始使用", "はじめる", "시작하기"});
+        EXACT.put("设置服务器地址", new String[]{"Set Server Address", "設定伺服器位址", "サーバーアドレスを設定", "서버 주소 설정"});
+        EXACT.put("查看部署指南", new String[]{"View Deployment Guide", "檢視部署指南", "デプロイガイドを見る", "배포 가이드 보기"});
+        EXACT.put("打开下载页", new String[]{"Open Download Page", "開啟下載頁", "ダウンロードページを開く", "다운로드 페이지 열기"});
+        EXACT.put("欢迎使用 Monitor", new String[]{"Welcome to Monitor", "歡迎使用 Monitor", "Monitor へようこそ", "Monitor에 오신 것을 환영합니다"});
+        EXACT.put("一部手机，随时掌握每台电脑上 Codex、Claude Code 与 Antigravity 的 AI 编程任务。", new String[]{"Keep track of Codex, Claude Code and Antigravity coding tasks on every computer — right from your phone.", "一支手機，隨時掌握每台電腦上 Codex、Claude Code 與 Antigravity 的 AI 程式設計任務。", "スマホひとつで、すべての PC の Codex・Claude Code・Antigravity のタスクを把握できます。", "휴대폰 하나로 모든 컴퓨터의 Codex, Claude Code, Antigravity 코딩 작업을 확인하세요."});
+        EXACT.put("在桌面上统一查看所有电脑的 AI 编程任务，离开座位后也能用手机继续跟进。", new String[]{"See AI coding tasks from all your computers in one place, and keep following up on your phone when you step away.", "在桌面上統一檢視所有電腦的 AI 程式設計任務，離開座位後也能用手機繼續跟進。", "すべての PC の AI コーディングタスクをデスクトップで一元管理し、席を離れてもスマホで続きを追えます。", "모든 컴퓨터의 AI 코딩 작업을 한곳에서 보고, 자리를 비워도 휴대폰으로 계속 확인하세요."});
+        EXACT.put("离开电脑，也不错过进度", new String[]{"Away from your desk, never out of the loop", "離開電腦，也不錯過進度", "席を離れても進捗を見逃さない", "자리를 비워도 진행 상황을 놓치지 마세요"});
+        EXACT.put("实时查看对话流与代码变更，远程回复、回答提问、单次批准操作；实况通知会提醒等待处理的任务。", new String[]{"Watch live streams and code changes, reply remotely, answer questions and approve single actions. Live notifications flag tasks that need you.", "即時檢視對話流與程式碼變更，遠端回覆、回答提問、單次批准操作；實況通知會提醒等待處理的任務。", "ストリームやコード変更をリアルタイムで確認し、リモート返信・質問への回答・単発の承認ができます。対応が必要なタスクはライブ通知でお知らせします。", "실시간 스트림과 코드 변경을 보고, 원격으로 답장·질문 응답·단일 승인을 할 수 있습니다. 처리할 작업은 실시간 알림으로 알려 드립니다."});
+        EXACT.put("第 1 步：部署你的服务", new String[]{"Step 1: Deploy your server", "第 1 步：部署你的服務", "ステップ 1：サーバーを用意", "1단계: 서버 배포"});
+        EXACT.put("在一台常开的电脑或服务器上运行 Monitor 服务，并通过 HTTPS 地址访问。所有数据只保存在你自己的服务器上。", new String[]{"Run the Monitor service on an always-on computer or server and reach it over HTTPS. All data stays on your own server.", "在一台常開的電腦或伺服器上執行 Monitor 服務，並透過 HTTPS 位址存取。所有資料只保存在你自己的伺服器上。", "常時稼働の PC またはサーバーで Monitor サービスを動かし、HTTPS でアクセスします。データはすべてご自身のサーバーにのみ保存されます。", "항상 켜져 있는 컴퓨터나 서버에서 Monitor 서비스를 실행하고 HTTPS로 접속하세요. 모든 데이터는 본인 서버에만 저장됩니다."});
+        EXACT.put("第 2 步：安装电脑端", new String[]{"Step 2: Install the desktop app", "第 2 步：安裝電腦端", "ステップ 2：デスクトップ版をインストール", "2단계: 데스크톱 앱 설치"});
+        EXACT.put("在每台写代码的 Windows 或 Mac 上下载 Monitor 桌面端，并填写同一个服务器地址。", new String[]{"Download the Monitor desktop app on every Windows PC or Mac you code on, and enter the same server address.", "在每台寫程式的 Windows 或 Mac 上下載 Monitor 桌面端，並填寫同一個伺服器位址。", "コードを書くすべての Windows / Mac に Monitor デスクトップ版をダウンロードし、同じサーバーアドレスを入力します。", "코딩하는 모든 Windows PC나 Mac에 Monitor 데스크톱 앱을 설치하고 같은 서버 주소를 입력하세요."});
+        EXACT.put("第 3 步：扫码连接电脑", new String[]{"Step 3: Scan to connect", "第 3 步：掃碼連線電腦", "ステップ 3：QR で PC を接続", "3단계: QR로 컴퓨터 연결"});
+        EXACT.put("在手机上设置服务器地址并登录，然后点「扫一扫」，扫描电脑端显示的二维码即可完成配对。", new String[]{"Set the server address on your phone and sign in, then tap Scan QR and scan the code shown on your computer to pair.", "在手機上設定伺服器位址並登入，然後點「掃一掃」，掃描電腦端顯示的 QR Code 即可完成配對。", "スマホでサーバーアドレスを設定してサインインし、「QRスキャン」で PC に表示された QR コードを読み取るとペアリング完了です。", "휴대폰에서 서버 주소를 설정하고 로그인한 뒤 'QR 스캔'으로 컴퓨터에 표시된 코드를 스캔하면 페어링이 완료됩니다."});
+        EXACT.put("一切就绪", new String[]{"You're all set", "一切就緒", "準備完了", "모든 준비 완료"});
+        EXACT.put("现在设置服务器地址开始使用；也可以先体验演示模式，无需服务器即可浏览全部功能。", new String[]{"Set your server address to begin, or try Demo Mode to explore every feature without a server.", "現在設定伺服器位址開始使用；也可以先體驗展示模式，無需伺服器即可瀏覽全部功能。", "サーバーアドレスを設定して始めましょう。デモモードならサーバーなしで全機能を試せます。", "서버 주소를 설정해 시작하거나, 데모 모드로 서버 없이 모든 기능을 둘러보세요."});
+        EXACT.put("第 2 步：连接这台电脑", new String[]{"Step 2: Connect this computer", "第 2 步：連線這台電腦", "ステップ 2：この PC を接続", "2단계: 이 컴퓨터 연결"});
+        EXACT.put("填写服务器地址后，用手机 Monitor 点「扫一扫」扫描登录页的二维码，即可登录并把这台电脑连接为任务来源。", new String[]{"After entering the server address, tap Scan QR in Monitor on your phone and scan the sign-in QR code to log in and add this computer as a task source.", "填寫伺服器位址後，用手機 Monitor 點「掃一掃」掃描登入頁的 QR Code，即可登入並把這台電腦連線為任務來源。", "サーバーアドレスを入力したら、スマホの Monitor で「QRスキャン」からサインイン画面の QR コードを読み取ると、ログインしてこの PC をタスク元として接続できます。", "서버 주소를 입력한 뒤 휴대폰 Monitor에서 'QR 스캔'으로 로그인 화면의 QR 코드를 스캔하면 로그인과 함께 이 컴퓨터가 작업 소스로 연결됩니다."});
+        EXACT.put("第 3 步：安装手机 App", new String[]{"Step 3: Install the phone app", "第 3 步：安裝手機 App", "ステップ 3：スマホアプリをインストール", "3단계: 휴대폰 앱 설치"});
+        EXACT.put("在 Android 手机上安装 Monitor，随时接收实况通知，远程回复与审批。", new String[]{"Install Monitor on your Android phone for live notifications, remote replies and approvals.", "在 Android 手機上安裝 Monitor，隨時接收實況通知，遠端回覆與審批。", "Android スマホに Monitor を入れると、ライブ通知の受信やリモート返信・承認ができます。", "Android 휴대폰에 Monitor를 설치하면 실시간 알림을 받고 원격으로 답장·승인할 수 있습니다."});
+        EXACT.put("填写服务器地址即可开始使用。之后可随时在「我的 → 帮助与反馈」重新打开本引导。", new String[]{"Enter your server address to begin. You can reopen this guide anytime from Account → Help & Feedback.", "填寫伺服器位址即可開始使用。之後可隨時在「我的 → 幫助與回饋」重新開啟本引導。", "サーバーアドレスを入力すれば利用開始です。このガイドは「アカウント → ヘルプとフィードバック」からいつでも再表示できます。", "서버 주소를 입력하면 바로 시작할 수 있습니다. 이 가이드는 '계정 → 도움말 및 피드백'에서 언제든 다시 열 수 있습니다."});
+        EXACT.put("一部手机或浏览器，随时掌握每台电脑上的 AI 编程任务。", new String[]{"Follow AI coding tasks on every computer from your phone or browser.", "一支手機或瀏覽器，隨時掌握每台電腦上的 AI 程式設計任務。", "スマホやブラウザから、すべての PC の AI コーディングタスクを把握できます。", "휴대폰이나 브라우저로 모든 컴퓨터의 AI 코딩 작업을 확인하세요."});
+        EXACT.put("部署你的服务", new String[]{"Deploy your server", "部署你的服務", "サーバーを用意", "서버 배포"});
+        EXACT.put("在一台常开的电脑或服务器上运行 Monitor 服务，并通过 HTTPS 地址访问。", new String[]{"Run the Monitor service on an always-on computer or server, reachable over HTTPS.", "在一台常開的電腦或伺服器上執行 Monitor 服務，並透過 HTTPS 位址存取。", "常時稼働の PC またはサーバーで Monitor サービスを動かし、HTTPS でアクセスします。", "항상 켜져 있는 컴퓨터나 서버에서 Monitor 서비스를 실행하고 HTTPS로 접속하세요."});
+        EXACT.put("安装电脑端", new String[]{"Install the desktop app", "安裝電腦端", "デスクトップ版をインストール", "데스크톱 앱 설치"});
+        EXACT.put("在每台写代码的 Windows 或 Mac 上安装 Monitor 桌面端，填写同一个服务器地址。", new String[]{"Install the Monitor desktop app on each Windows PC or Mac you code on, using the same server address.", "在每台寫程式的 Windows 或 Mac 上安裝 Monitor 桌面端，填寫同一個伺服器位址。", "コードを書く各 Windows / Mac に Monitor デスクトップ版を入れ、同じサーバーアドレスを入力します。", "코딩하는 각 Windows PC나 Mac에 Monitor 데스크톱 앱을 설치하고 같은 서버 주소를 입력하세요."});
+        EXACT.put("用手机 Monitor 点「扫一扫」，扫描电脑端显示的二维码即可完成配对。", new String[]{"Tap Scan QR in Monitor on your phone and scan the code shown on the computer to pair.", "用手機 Monitor 點「掃一掃」，掃描電腦端顯示的 QR Code 即可完成配對。", "スマホの Monitor で「QRスキャン」から PC に表示された QR コードを読み取るとペアリング完了です。", "휴대폰 Monitor에서 'QR 스캔'으로 컴퓨터에 표시된 코드를 스캔하면 페어링됩니다."});
+        EXACT.put("随时跟进", new String[]{"Follow along anywhere", "隨時跟進", "どこでも確認", "어디서나 확인"});
+        EXACT.put("在浏览器或手机上查看任务进度、远程回复与审批。", new String[]{"Check progress, reply and approve from your browser or phone.", "在瀏覽器或手機上檢視任務進度、遠端回覆與審批。", "ブラウザやスマホから進捗確認・返信・承認ができます。", "브라우저나 휴대폰에서 진행 상황을 보고 답장·승인하세요."});
         SUBS = new String[][]{
             {"当前轮停稳后自动发出，遇报错自动熔断", "sends after current turn · auto-halts on error", "本輪停穩後自動發出，遇報錯自動熔斷", "現在のターン完了後に自動送信（エラー時は自動停止）", "현재 턴 완료 후 자동 전송 (오류 시 자동 중단)"},
             {"手机已发送 → 等待电脑接收", "Sent → Waiting for computer", "手機已傳送 → 等待電腦接收", "送信済 → PCの受信待ち", "전송됨 → 컴퓨터 수신 대기"},
@@ -809,7 +866,10 @@ public final class MonitorI18n {
             {"任务来源：", "Sources: ", "任務來源：", "タスク取得元: ", "작업 출처: "},
             {"最近在线 ", "Last online ", "最近在線 ", "最終オンライン: ", "최근 온라인: "},
             {"最近活动 ", "Last active ", "最近活動 ", "最終アクティブ: ", "최근 활동: "},
-            {"共监控 ", "Monitoring ", "共監控 ", "監視中: ", "모니터링: "},
+            {"最高已用 ", "Peak ", "最高已用 ", "最大使用 ", "최대 사용 "},
+        {" 项在线", " online", " 項在線", " 件オンライン", "개 온라인"},
+        {"7天 ", "7d ", "7天 ", "7日間 ", "7일 "},
+        {"共监控 ", "Monitoring ", "共監控 ", "監視中: ", "모니터링: "},
             {"已归因 ", " Attributed ", "已歸因 ", " 集計済 ", " 귀속됨 "},
             {"已查阅 ", "Explored ", "已查閱 ", "閲覧: ", "열람: "},
             {"1 会话", "1 session", "1 對話", "1 セッション", "1 세션"},

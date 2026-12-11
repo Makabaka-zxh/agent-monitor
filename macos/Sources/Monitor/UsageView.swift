@@ -11,7 +11,7 @@ struct UsageView: View {
 
     init(store: MonitorStore, initialTopTab: String = "quota") {
         self.store = store
-        _usageTopTab = State(initialValue: initialTopTab == "tokens" ? "tokens" : "quota")
+        _usageTopTab = State(initialValue: ["tokens", "trends"].contains(initialTopTab) ? initialTopTab : "quota")
     }
 
     private var displayedTools: [String] {
@@ -72,6 +72,14 @@ struct UsageView: View {
         return "等值 API 价格 · 缓存命中率 · 项目归因"
     }
 
+    private var trendHalfSummary: String {
+        let todaySum = displayedTools.compactMap { store.usage?.provider(tool: $0)?.todayTokens }.reduce(Int64(0), +)
+        if todaySum > 0 {
+            return "今日 \(UsageFormat.compact(todaySum)) Token"
+        }
+        return "按周查看每日 Token 与模型构成"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -96,7 +104,8 @@ struct UsageView: View {
                 UsageTopSplitSwitcher(
                     activeTab: $usageTopTab,
                     quotaSummary: L(quotaHalfSummary),
-                    tokenSummary: L(tokenHalfSummary)
+                    tokenSummary: L(tokenHalfSummary),
+                    trendSummary: L(trendHalfSummary)
                 )
 
                 if usageTopTab == "quota" {
@@ -131,7 +140,7 @@ struct UsageView: View {
                             Text("当已连接电脑上的 Codex、Claude Code 或 Antigravity 上报套餐额度后将在此展示；你也可以切换到右侧查看本地 Token 与等值 API 折算。")
                                 .font(.custom("MiSans-Regular", size: 13))
                                 .foregroundStyle(.secondary)
-                            Button("查看 Token 统计与 API 折算") {
+                            Button(L("查看 Token 统计")) {
                                 usageTopTab = "tokens"
                             }
                             .buttonStyle(.bordered)
@@ -142,7 +151,7 @@ struct UsageView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.7) }
                     }
-                } else {
+                } else if usageTopTab == "tokens" {
                     if let analytics = store.usage?.tokenAnalytics {
                         UsageTokenAnalyticsSection(analytics: analytics, window: $analyticsWindow)
                     }
@@ -152,9 +161,9 @@ struct UsageView: View {
                        !projects.isEmpty {
                         UsageProjectAttributionSection(attribution: attr, projects: projects)
                     }
-
+                } else {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(L("本地 Token 历史"))
+                        Text(L("每日趋势与模型构成"))
                             .font(.custom("MiSans-Regular", size: 18))
                             .fontWeight(.semibold)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
@@ -688,6 +697,7 @@ private struct UsageTopSplitSwitcher: View {
     @Binding var activeTab: String
     let quotaSummary: String
     let tokenSummary: String
+    let trendSummary: String
 
     private func splitCard(
         key: String,
@@ -748,9 +758,15 @@ private struct UsageTopSplitSwitcher: View {
             )
             splitCard(
                 key: "tokens",
-                title: L("Token 统计与 API 折算"),
+                title: L("Token 统计"),
                 symbol: "dollarsign.circle",
                 summary: tokenSummary
+            )
+            splitCard(
+                key: "trends",
+                title: L("每日趋势"),
+                symbol: "chart.bar.xaxis",
+                summary: trendSummary
             )
         }
     }

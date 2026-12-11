@@ -54,6 +54,7 @@ public final class NativeUsageSelectionPolicyTest {
         check(NativeUsageSelectionPolicy.matchesHorizon(10080, "weekly") && !NativeUsageSelectionPolicy.matchesHorizon(300, "weekly"), "weekly filter selects 7d windows");
         check(NativeUsageSelectionPolicy.usageTab(null).equals("quota") && NativeUsageSelectionPolicy.usageTab("other").equals("quota"), "default usage tab is quota");
         check(NativeUsageSelectionPolicy.usageTab("tokens").equals("tokens"), "tokens tab selection preserved");
+        check(NativeUsageSelectionPolicy.usageTab("trends").equals("trends"), "daily trends tab selection preserved");
         check(NativeUsageSelectionPolicy.analyticsWindow(null).equals("week") && NativeUsageSelectionPolicy.analyticsWindow("week").equals("week"), "default analytics window is week");
         check(NativeUsageSelectionPolicy.analyticsWindow("today").equals("today"), "today analytics window preserved");
         System.out.println("NativeUsageSelectionPolicyTest: " + checks + " checks passed");

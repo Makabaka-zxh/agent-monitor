@@ -129,6 +129,37 @@
   };
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const tr = (value) => window.MonitorI18n ? window.MonitorI18n.tr(String(value ?? "")) : String(value ?? "");
+  const REPOSITORY = "https://github.com/Makabaka-zxh/agent-monitor";
+  const ONBOARDING_KEY = "monitor_onboarding_v1";
+  function feedbackUrl() {
+    const diag = `App: Monitor web\nBrowser: ${String(navigator.userAgent || "").replace(/[\r\n]/g, " ").slice(0, 120)}\nLanguage: ${window.MonitorI18n ? window.MonitorI18n.getLanguage() : "zh-CN"}`;
+    const body = `### 问题描述 / What happened\n\n\n### 复现步骤 / Steps to reproduce\n1. \n2. \n\n---\n${diag}`;
+    return `${REPOSITORY}/issues/new?labels=feedback&title=${encodeURIComponent("[Feedback] ")}&body=${encodeURIComponent(body)}`;
+  }
+  function openOnboarding() {
+    const dialog = $("#onboarding-dialog");
+    if (!dialog || dialog.open) return;
+    const steps = [
+      ["部署你的服务", "在一台常开的电脑或服务器上运行 Monitor 服务，并通过 HTTPS 地址访问。"],
+      ["安装电脑端", "在每台写代码的 Windows 或 Mac 上安装 Monitor 桌面端，填写同一个服务器地址。"],
+      ["扫码连接电脑", "用手机 Monitor 点「扫一扫」，扫描电脑端显示的二维码即可完成配对。"],
+      ["随时跟进", "在浏览器或手机上查看任务进度、远程回复与审批。"]
+    ];
+    dialog.innerHTML = `<div class="onboarding-hero" aria-hidden="true"><span class="onboarding-device laptop">${icon("laptop")}</span><span class="onboarding-pulse"></span><span class="onboarding-device phone">${icon("phone")}</span></div><h2 id="onboarding-title">${esc(tr("欢迎使用 Monitor"))}</h2><p>${esc(tr("一部手机或浏览器，随时掌握每台电脑上的 AI 编程任务。"))}</p><ol class="steps onboarding-steps">${steps.map(([title, text]) => `<li><div><strong>${esc(tr(title))}</strong><br><span class="muted">${esc(tr(text))}</span></div></li>`).join("")}</ol><div class="dialog-actions"><a class="button secondary" href="${REPOSITORY}/releases/latest" target="_blank" rel="noopener">${esc(tr("下载电脑端"))}</a><button type="button" class="button" data-action="close-onboarding">${esc(tr("知道了"))}</button></div>`;
+    dialog.showModal();
+  }
+  function closeOnboarding() {
+    try { localStorage.setItem(ONBOARDING_KEY, "1"); } catch (_) {}
+    const dialog = $("#onboarding-dialog");
+    if (dialog?.open) dialog.close();
+  }
+  function maybeOpenOnboarding() {
+    if (state.onboardingChecked) return;
+    state.onboardingChecked = true;
+    if (navigator.webdriver) return;
+    try { if (localStorage.getItem(ONBOARDING_KEY)) return; } catch (_) { return; }
+    setTimeout(openOnboarding, 300);
+  }
   function languageSelectMarkup(compact = false) {
     if (!window.MonitorI18n) return "";
     const pref = window.MonitorI18n.getPreference();
@@ -136,7 +167,7 @@
       `<option value="${esc(item.value)}"${item.value === pref ? " selected" : ""}>${esc(item.value === "system" ? tr("跟随系统") : item.label)}</option>`
     ).join("");
     if (compact) {
-      return `<div class="auth-meta-links" data-key="auth-meta-links"><label><span>界面语言</span><select id="lang-select" class="lang-select" aria-label="界面语言">${opts}</select></label><span aria-hidden="true">·</span><a href="/privacy.html" target="_blank" rel="noopener">隐私政策</a></div>`;
+      return `<div class="auth-meta-links" data-key="auth-meta-links"><label><span>界面语言</span><select id="lang-select" class="lang-select" aria-label="界面语言">${opts}</select></label><span aria-hidden="true">·</span><button type="button" class="text-button" data-action="onboarding">新手引导</button><span aria-hidden="true">·</span><a href="/privacy.html" target="_blank" rel="noopener">隐私政策</a></div>`;
     }
     return `<div class="card setting" data-key="lang-setting"><h3 class="grow">界面语言</h3><select id="lang-select" class="lang-select" aria-label="界面语言">${opts}</select></div>`;
   }
@@ -578,8 +609,9 @@
     const privacyRow = `<a class="${menuClasses}" data-key="privacy-link" href="/privacy.html" target="_blank" rel="noopener" style="text-decoration:none">${icon("info")}<div class="grow"><h3>隐私政策</h3></div>${icon("chevron", "chevron")}</a>`;
     const logout = native?.connected ? nativeLink("logout", "退出登录", "logout", "", "button secondary full spaced")
       : '<button type="button" class="button secondary full spaced" data-action="logout">' + icon("logout") + '退出登录</button>';
+    const helpRows = `<button type="button" class="${menuClasses}" data-action="onboarding">${icon("info")}<div class="grow"><h3>新手引导</h3></div>${icon("chevron", "chevron")}</button><button type="button" class="${menuClasses}" data-action="feedback">${icon("output")}<div class="grow"><h3>反馈与建议</h3></div>${icon("chevron", "chevron")}</button>`;
     const deleteBtn = !native ? '<button type="button" class="button danger full spaced" data-action="delete-account">注销并删除账号</button>' : "";
-    setMain(`<button type="button" class="profile profile-button" data-page="profile" aria-label="个人资料">${avatarMarkup(state.user.avatar)}<span class="grow"><h2 data-raw-content="1">${esc(state.user.display_name || state.user.username)}</h2></span>${icon("chevron","chevron")}</button><div class="stack">${menu("sync", "cloud", "个人同步服务")}${menu("sessions", "shield", "登录设备")}${menu("pairing", "link", "添加电脑")}${controls}${languageSelectMarkup(false)}${privacyRow}</div>${logout}${deleteBtn}`);
+    setMain(`<button type="button" class="profile profile-button" data-page="profile" aria-label="个人资料">${avatarMarkup(state.user.avatar)}<span class="grow"><h2 data-raw-content="1">${esc(state.user.display_name || state.user.username)}</h2></span>${icon("chevron","chevron")}</button><div class="stack">${menu("sync", "cloud", "个人同步服务")}${menu("sessions", "shield", "登录设备")}${menu("pairing", "link", "添加电脑")}${controls}${languageSelectMarkup(false)}${helpRows}${privacyRow}</div>${logout}${deleteBtn}`);
   }
   function renderProfile() {
     heading("个人资料", "", back("account", "我的"));
@@ -705,6 +737,7 @@
       ? nativeLink("connect", "使用 Google 登录", "user", "", "button secondary full spaced google-button")
       : '<button type="button" class="button secondary full spaced google-button" data-action="google-login">使用 Google 登录</button>') : "";
     setMain(`<section class="auth"><img class="auth-mark" src="/assets/app-icon.svg" alt="">${titleRow(state.needsSetup ? "建立账号" : "登录", "auth")}${connect}<form class="auth-form" id="auth-form"><label class="field"><span>邮箱 / 账号</span><input name="username" type="text" inputmode="email" enterkeyhint="next" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label><label class="field"><span>${state.needsSetup ? "密码 · 至少 12 位" : "密码"}</span><input name="password" type="password" enterkeyhint="next" required minlength="12" maxlength="128" autocomplete="${state.needsSetup ? "new-password" : "current-password"}"></label><label class="field"><span>设备名称</span><input name="device_name" type="text" enterkeyhint="done" required maxlength="60" autocomplete="off" value="${esc(tr(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? "我的手机" : "我的浏览器"))}"></label><p class="form-error" id="auth-error" role="alert" ${error ? "" : "hidden"}>${esc(tr(error))}</p><button type="submit" class="button full">${state.needsSetup ? "建立账号" : "登录"}</button></form>${google}${languageSelectMarkup(true)}</section>`);
+    maybeOpenOnboarding();
   }
   function cancelBootstrap() {
     const request = state.bootstrapRequest;
@@ -1199,6 +1232,9 @@
   });
 
   async function handleAction(action, button) {
+    if (action === "onboarding") { openOnboarding(); return; }
+    if (action === "close-onboarding") { closeOnboarding(); return; }
+    if (action === "feedback") { window.open(feedbackUrl(), "_blank", "noopener"); return; }
     if (action === "start-camera") { startCamera(); return; }
     if (action === "open-pairing-link") { try { acceptScan($("#pairing-link").value.trim()); } catch (error) { showError(error.message); } return; }
     if (action === "approve-pairing" || action === "reject-pairing") { decidePairing(action === "approve-pairing"); return; }

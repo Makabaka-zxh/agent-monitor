@@ -64,6 +64,25 @@ public final class MonitorI18nAndPlayComplianceTest {
         NativeDemoMode.exit();
         check(!NativeDemoMode.active(), "Demo Mode inactive after exit()");
 
+        // 5. Feedback channel: anonymous diagnostics, GitHub issue prefill, optional e-mail
+        String diag = FeedbackChannel.diagnostics("v1.9.0", "google-play", 36, "16", "Google", "Pixel 9\nPro", "en", false);
+        check(diag.contains("Monitor v1.9.0 (google-play)") && diag.contains("API 36") && diag.contains("Pixel 9 Pro"), "diagnostics summary: " + diag);
+        check(!diag.contains("http") && !diag.contains("token"), "diagnostics exclude server and credentials");
+        String bug = FeedbackChannel.issueUrl("bug", diag);
+        check(bug.startsWith(FeedbackChannel.REPOSITORY + "/issues/new?labels=bug&title="), "bug issue url");
+        check(!bug.contains(" ") && !bug.contains("\n") && bug.contains("%20"), "issue url percent-encoded");
+        check(FeedbackChannel.issueUrl("feature", diag).contains("labels=enhancement"), "feature issue url");
+        check(FeedbackChannel.emailAvailable() || FeedbackChannel.mailtoUrl(diag).isEmpty(), "mailto hidden without support inbox");
+        check(FeedbackChannel.RELEASES.endsWith("/releases/latest"), "desktop download points to latest release");
+
+        // 6. Usage tabs and first-run guide copy are localized
+        check("Trends".equals(MonitorI18n.tr("每日趋势")), "en daily trends tab");
+        check("Tokens".equals(MonitorI18n.tr("Token 统计")), "en tokens tab");
+        check("Welcome to Monitor".equals(MonitorI18n.tr("欢迎使用 Monitor")), "en onboarding welcome");
+        check("Feedback".equals(MonitorI18n.tr("反馈与建议")), "en feedback entry");
+        MonitorI18n.setLanguageForTest("ja");
+        check("日次推移".equals(MonitorI18n.tr("每日趋势")), "ja daily trends tab");
+
         // Reset to zh-CN
         MonitorI18n.setLanguageForTest("zh-CN");
         System.out.println("MonitorI18nAndPlayComplianceTest: " + checks + " checks passed");

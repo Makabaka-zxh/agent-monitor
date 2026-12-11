@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using MonitorApp.Core;
 using MonitorApp.UI;
 using Xunit;
@@ -1202,6 +1202,36 @@ public class CoreTests
             var ui = new LocalUiSettings { Language = "ko" };
             var roundTripped = JsonSerializer.Deserialize<LocalUiSettings>(JsonSerializer.Serialize(ui))!;
             Assert.Equal("ko", roundTripped.Language);
+        }
+        finally
+        {
+            AppI18n.SetPreference("zh-CN");
+        }
+    }
+
+    [Fact]
+    public void FeedbackChannel_BuildsAnonymousIssueLinksAndLocalizedGuideCopy()
+    {
+        var diag = FeedbackChannel.Diagnostics("v1.9.0", "Microsoft Windows 10.0.26100\n", "X64", "en", connected: false);
+        Assert.Contains("Monitor v1.9.0 (windows)", diag);
+        Assert.Contains("Connected: no", diag);
+        Assert.DoesNotContain("http", diag);
+        var bug = FeedbackChannel.IssueUrl("bug", diag);
+        Assert.StartsWith(FeedbackChannel.Repository + "/issues/new?labels=bug&title=", bug);
+        Assert.DoesNotContain(" ", bug);
+        Assert.Contains("labels=enhancement", FeedbackChannel.IssueUrl("feature", diag));
+        Assert.True(FeedbackChannel.EmailAvailable || FeedbackChannel.MailtoUrl(diag).Length == 0);
+        Assert.EndsWith("/releases/latest", FeedbackChannel.Releases);
+        Assert.Equal(6, Onboarding.PageCount);
+        Assert.False(new LocalUiSettings().OnboardingDone);
+
+        AppI18n.SetPreference("en");
+        try
+        {
+            Assert.Equal("Trends", AppI18n.Tr("每日趋势"));
+            Assert.Equal("Tokens", AppI18n.Tr("Token 统计"));
+            Assert.Equal("Welcome to Monitor", AppI18n.Tr("欢迎使用 Monitor"));
+            Assert.Equal("Help & Feedback", AppI18n.Tr("帮助与反馈"));
         }
         finally
         {

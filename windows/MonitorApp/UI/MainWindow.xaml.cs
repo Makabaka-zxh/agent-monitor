@@ -185,6 +185,19 @@ public partial class MainWindow : Window
         {
             _ = RefreshBingWallpaperIfNeededAsync(force: false);
             RenderAll(forceShell: true);
+            var firstRunUi = _controller.ReadUiSettings();
+            if (!firstRunUi.OnboardingDone && TryGetSelfTestOutputDir() is null)
+            {
+                if (_controller.Connected)
+                {
+                    firstRunUi.OnboardingDone = true;
+                    _controller.SaveUiSettings(firstRunUi);
+                }
+                else
+                {
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ShowOnboardingGuide));
+                }
+            }
             if (_controller.Connected)
             {
                 await Task.WhenAll(
@@ -397,7 +410,19 @@ public partial class MainWindow : Window
                 RenderAll(forceShell: false);
                 await Task.Delay(200);
                 CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_13_en_usage_tokens.png"), 1220, 780, applyWindowSize: true);
+
+                _usageTopTab = "trends";
+                _lastUsageSignature = "";
+                RenderAll(forceShell: false);
+                await Task.Delay(200);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_13b_en_usage_trends.png"), 1220, 780, applyWindowSize: true);
                 _usageTopTab = "quota";
+
+                foreach (var (idx, label) in new[] { (0, "welcome"), (3, "pair"), (5, "ready") })
+                {
+                    var guide = Onboarding.BuildSelfTestVisual(idx);
+                    CaptureElementPng(guide, Path.Combine(outDir, $"win_15_en_onboarding_{label}.png"), 600, 470, applyWindowSize: false);
+                }
 
                 _accountScrollOffset = 0;
                 SwitchPage(NavPage.Account);
@@ -1463,13 +1488,56 @@ public partial class MainWindow : Window
         langSeg.HorizontalAlignment = HorizontalAlignment.Center;
         inner.Children.Add(langSeg);
 
-        var privBtn = UiKit.LinkButton("隐私政策", OpenPrivacyPolicy, color: UiKit.MutedBrush);
-        privBtn.HorizontalAlignment = HorizontalAlignment.Center;
-        inner.Children.Add(privBtn);
+        var privRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        privRow.Children.Add(UiKit.LinkButton("新手引导", ShowOnboardingGuide, color: UiKit.MutedBrush));
+        var privSep = UiKit.Body(" · ", 13, UiKit.MutedBrush);
+        privSep.Margin = new Thickness(8, 0, 8, 0);
+        privRow.Children.Add(privSep);
+        privRow.Children.Add(UiKit.LinkButton("隐私政策", OpenPrivacyPolicy, color: UiKit.MutedBrush));
+        inner.Children.Add(privRow);
 
         cardStack.Children.Add(UiKit.ElevatedGlass(inner, 32, UiKit.CardRadius));
         outer.Children.Add(cardStack);
         return outer;
+    }
+
+    private void ShowOnboardingGuide()
+    {
+        if (!IsLoaded || OwnedWindows.Count > 0) return;
+        Onboarding.Show(this);
+        var ui = _controller.ReadUiSettings();
+        if (!ui.OnboardingDone)
+        {
+            ui.OnboardingDone = true;
+            _controller.SaveUiSettings(ui);
+        }
+    }
+
+    private Border BuildHelpFeedbackCard()
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(UiKit.Heading("帮助与反馈", 17));
+        var desc = UiKit.Body("遇到问题或有新想法？提交时会自动附带应用版本与系统信息，不包含服务器地址、账号或任务内容。", 13, UiKit.MutedBrush);
+        desc.Margin = new Thickness(0, 8, 0, 12);
+        stack.Children.Add(desc);
+        var row = new WrapPanel { Orientation = Orientation.Horizontal };
+        void Add(Button b) { b.Margin = new Thickness(0, 0, 10, 8); row.Children.Add(b); }
+        Add(UiKit.SecondaryButton("新手引导", ShowOnboardingGuide, glyph: "help"));
+        Add(UiKit.SecondaryButton("报告问题", () => MonitorController.OpenBrowserUrl(FeedbackChannel.IssueUrl("bug", FeedbackChannel.CurrentDiagnostics(_controller.Connected)))));
+        Add(UiKit.SecondaryButton("功能建议", () => MonitorController.OpenBrowserUrl(FeedbackChannel.IssueUrl("feature", FeedbackChannel.CurrentDiagnostics(_controller.Connected)))));
+        if (FeedbackChannel.EmailAvailable)
+            Add(UiKit.SecondaryButton("邮件反馈", () => MonitorController.OpenMailto(FeedbackChannel.MailtoUrl(FeedbackChannel.CurrentDiagnostics(_controller.Connected)))));
+        Add(UiKit.SecondaryButton("复制诊断信息", () =>
+        {
+            try { Clipboard.SetText(FeedbackChannel.CurrentDiagnostics(_controller.Connected)); } catch { return; }
+            _controller.Notice = AppI18n.Tr("已复制");
+            RenderAll(false);
+        }, glyph: "copy"));
+        Add(UiKit.SecondaryButton("下载手机 App", () => MonitorController.OpenBrowserUrl(FeedbackChannel.Releases)));
+        stack.Children.Add(row);
+        var card = UiKit.Card(stack, 22);
+        card.Margin = new Thickness(0, 0, 0, 18);
+        return card;
     }
 
     private void OpenPrivacyPolicy()
@@ -8485,7 +8553,7 @@ public partial class MainWindow : Window
             ? $"{MonitorTask.BrandFor(lq.Tool)} 最低余 {UsageFormatting.Percentage(lqRem)}"
             : (activeQuotaToolsCount > 0 ? $"{activeQuotaToolsCount} 个工具在线监控" : "等待同步额度");
         var quotaSubline = activeQuotaToolsCount > 0
-            ? $"共监控 {activeQuotaToolsCount} 个工具官方窗口 · 真实剩余比例与重置倒计时"
+            ? $"共监控 {activeQuotaToolsCount} 个工具官方窗口"
             : "各工具登录账号独立读取，不以 Token 混合估算";
 
         var summaryBucket = _tokenAnalyticsWindow == "today"
@@ -8501,6 +8569,8 @@ public partial class MainWindow : Window
             : "切换查看等值 API 价格换算、缓存命中率与 90 天趋势";
 
         var topSplitGrid = new Grid { Margin = new Thickness(0, 0, 0, 18) };
+        topSplitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topSplitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         topSplitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topSplitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         topSplitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -8587,9 +8657,18 @@ public partial class MainWindow : Window
         Grid.SetColumn(leftHalfBtn, 0);
         topSplitGrid.Children.Add(leftHalfBtn);
 
-        var rightHalfBtn = BuildHalfSwitcherCard("tokens", "Token 统计与 API 折算", tokenHeadline, tokenSubline, UiKit.OkEmeraldBrush);
+        var rightHalfBtn = BuildHalfSwitcherCard("tokens", "Token 统计", tokenHeadline, tokenSubline, UiKit.OkEmeraldBrush);
         Grid.SetColumn(rightHalfBtn, 2);
         topSplitGrid.Children.Add(rightHalfBtn);
+
+        var trendTodaySum = providers.Sum(p => p.TodayTokens ?? 0);
+        var trendHeadline = trendTodaySum > 0
+            ? $"今日 {UsageFormatting.CompactTokens(trendTodaySum)} Token"
+            : "90 天趋势";
+        var trendSubline = "按周查看每日 Token 与模型构成";
+        var trendsBtn = BuildHalfSwitcherCard("trends", "每日趋势", trendHeadline, trendSubline, UiKit.LiveCyanBrush);
+        Grid.SetColumn(trendsBtn, 4);
+        topSplitGrid.Children.Add(trendsBtn);
 
         stack.Children.Add(topSplitGrid);
 
@@ -8617,9 +8696,9 @@ public partial class MainWindow : Window
                     20, UiKit.CardRadius));
             }
         }
-        else
+        else if (_usageTopTab == "tokens")
         {
-            // View 2: Token Analytics + Equivalent API Pricing + Cache Hit Rate + Project Attribution + 90-Day Trends
+            // View 2: Token Analytics + Equivalent API Pricing + Cache Hit Rate + Project Attribution
             if (tokenAnalytics is not null)
             {
                 var analyticsCard = BuildTokenAnalyticsOverviewCard(tokenAnalytics, plan.UsageColumns >= 3 ? 4 : 2);
@@ -8643,7 +8722,9 @@ public partial class MainWindow : Window
                 pCard.Margin = new Thickness(0, 0, 0, 18);
                 stack.Children.Add(pCard);
             }
-
+        }
+        else
+        {
             var lHead = new DockPanel { Margin = new Thickness(2, 0, 2, 9) };
             var lSub = UiKit.Body("北京时间周一至周日 · 最近 90 天去重统计与模型构成", 12, UiKit.MutedBrush);
             DockPanel.SetDock(lSub, Dock.Right);
@@ -9964,7 +10045,8 @@ public partial class MainWindow : Window
             stack.Children.Add(devCard);
         }
 
-        // 4. Open-Source & MiSans Attribution Card
+        // 4. Help & Feedback, then Open-Source & MiSans Attribution Card
+        stack.Children.Add(BuildHelpFeedbackCard());
         var licStack = new StackPanel();
         licStack.Children.Add(UiKit.Heading("开源与许可", 17));
         var licBody = UiKit.Body("本应用使用 MiSans 字体，由小米提供，按 MiSans 字体知识产权许可协议授权。Monitor 自有源码采用 MIT 许可证；二维码编码使用 QRCoder (MIT)；第三方组件与商标遵循各自条款。", 13, UiKit.MutedBrush);

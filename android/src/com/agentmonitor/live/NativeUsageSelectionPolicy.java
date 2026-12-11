@@ -35,7 +35,7 @@ public final class NativeUsageSelectionPolicy {
     }
 
     public static String usageTab(String value) {
-        return "tokens".equals(value) ? "tokens" : "quota";
+        return "tokens".equals(value) || "trends".equals(value) ? value : "quota";
     }
 
     public static String analyticsWindow(String value) {

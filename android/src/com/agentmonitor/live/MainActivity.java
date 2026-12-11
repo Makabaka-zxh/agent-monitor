@@ -189,6 +189,8 @@ public final class MainActivity extends Activity {
     private Switch outputSwitch;
     private boolean updatingSwitch;
     private Dialog durationDialog;
+    private Dialog onboardingDialog;
+    private boolean onboardingChecked;
     private LivePresentationSheet serverSettingsDialog;
     private NativeHelpDialog helpDialog;
     private String helpPage = "";
@@ -1136,7 +1138,63 @@ public final class MainActivity extends Activity {
         footer.addView(ui.quietButton(MonitorI18n.tr("界面语言") + " · " + MonitorI18n.preferenceLabel(MonitorI18n.currentPreference()), this::showLanguagePickerSheet));
         footer.addView(ui.quietButton("隐私政策", this::showPrivacyPolicySheet));
         column.addView(footer, wrap());
+        LinearLayout footer2 = ui.row();
+        footer2.setGravity(Gravity.CENTER);
+        footer2.addView(ui.quietButton("新手引导", this::showOnboarding));
+        footer2.addView(ui.quietButton("反馈与建议", this::showFeedbackSheet));
+        column.addView(footer2, wrap());
         updateLogin();
+        maybeShowOnboarding();
+    }
+    private void maybeShowOnboarding() {
+        if (onboardingChecked) return;
+        onboardingChecked = true;
+        if (!loadedToken.isEmpty() || ServerSettings.configured(this) || !NativeOnboarding.shouldShow(this)) return;
+        handler.post(() -> { if (visible && loadedToken.isEmpty() && !isFinishing() && !isDestroyed()) showOnboarding(); });
+    }
+    private void showOnboarding() {
+        if (isFinishing() || isDestroyed()) return;
+        if (onboardingDialog != null && onboardingDialog.isShowing()) return;
+        onboardingDialog = NativeOnboarding.show(ui, new NativeOnboarding.Actions() {
+            @Override public void setupServer() { if (loadedToken.isEmpty()) showServerSettings(); }
+            @Override public void tryDemo() { if (loadedToken.isEmpty()) enterDemoMode(); }
+            @Override public void openUrl(String url) { openPublicUrl(url); }
+            @Override public void share(String text) { shareText(text); }
+        });
+    }
+    private void openPublicUrl(String url) {
+        if (url == null || !(url.startsWith(FeedbackChannel.REPOSITORY) || url.startsWith("mailto:"))) return;
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        if (!url.startsWith("mailto:")) intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        try { startActivity(intent); } catch (Exception unavailable) { notice(url.startsWith("mailto:") ? "请先安装或启用邮件应用" : "请先安装或启用浏览器"); }
+    }
+    private void shareText(String text) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+        try { startActivity(Intent.createChooser(send, MonitorI18n.tr("分享到电脑"))); } catch (Exception unavailable) { copyText(text); }
+    }
+    private void copyText(String text) {
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null) return;
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Monitor", text));
+        notice("已复制");
+    }
+    private String feedbackDiagnostics() {
+        return FeedbackChannel.diagnostics(installedVersionLabel(),
+                DistributionChannelPolicy.isGooglePlay(this) ? "google-play" : "github",
+                Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MANUFACTURER, Build.MODEL,
+                MonitorI18n.currentLanguage(), isDemoMode());
+    }
+    private void showFeedbackSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        LivePresentationSheet sheet = new LivePresentationSheet(this, "反馈与建议");
+        sheet.note(MonitorI18n.tr("遇到问题或有新想法？提交时会自动附带应用版本、系统版本与设备型号，不包含服务器地址、账号或任务内容。"));
+        String diag = feedbackDiagnostics();
+        sheet.action("报告问题", () -> openPublicUrl(FeedbackChannel.issueUrl("bug", diag)));
+        sheet.action("功能建议", () -> openPublicUrl(FeedbackChannel.issueUrl("feature", diag)));
+        if (FeedbackChannel.emailAvailable()) sheet.action("邮件反馈", () -> openPublicUrl(FeedbackChannel.mailtoUrl(diag)));
+        sheet.action("复制诊断信息", () -> copyText(diag));
+        sheet.action("关闭", () -> { });
+        sheet.show();
     }
     private void updateLogin() {
         if (!loadedToken.isEmpty() || loginButton == null) return;
@@ -3035,6 +3093,11 @@ public final class MainActivity extends Activity {
                 modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
                 modernMenuRow("link", ui.text, "服务与关于", "", installedVersionLabel(), () -> navigate("settings-support", ""))));
 
+        addAccountSection(column, "帮助与反馈", menuGroup(
+                modernMenuRow("help", ui.text, "新手引导", "", "", this::showOnboarding),
+                modernMenuRow("edit", ui.text, "反馈与建议", "", "", this::showFeedbackSheet),
+                modernMenuRow("monitor", ui.text, "下载电脑端", "", "", () -> openPublicUrl(FeedbackChannel.RELEASES))));
+
         LinearLayout.LayoutParams secLp = wrap();
         secLp.topMargin = ui.dp(16);
         if (isDemoMode()) {
@@ -4624,6 +4687,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() { pendingSettingsSheet = showingSettingsSheet(); visible = false; if (eventStream != null) eventStream.stop(); dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); if (newTaskSheet != null && !newTaskSheet.isAwaitingExternalPicker()) dismissNewTaskSheet(); if (bingWallpaper != null) bingWallpaper.cancel(); if (taskResults != null) taskResults.pause(); if (taskStreamView != null) taskStreamView.pause(); captureDraft(); savePosition(); dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); handler.removeCallbacks(heartbeat); handler.removeCallbacks(refreshWorkspace); super.onPause(); }
     @Override protected void onDestroy() {
+        if (onboardingDialog != null && onboardingDialog.isShowing()) onboardingDialog.dismiss();
         if (eventStream != null) eventStream.stop();
         if (bingWallpaper != null) bingWallpaper.close();
         visible = false; dismissTaskFilterSheet(); dismissTaskPendingSheet(); dismissDevPreviewSheet(); dismissTaskMoreSheet(); dismissStreamDepthSheet(); dismissNewTaskSheet(); cancelSearchAnimation(); if (taskResults != null) { taskResults.dispose(); taskResults = null; } if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; } if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; } sessionEpoch++; pageEpoch++; actionRevision++; dismissHelp(); dismissServerSettings(); UsageAlerts.dismissSettings(this); cancelDuration(); liveSettings.dismiss(); clearNotificationRequest(); handler.removeCallbacksAndMessages(null); workbenchReader.shutdown(); worker.shutdown();
