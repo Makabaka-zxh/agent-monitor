@@ -365,7 +365,10 @@ private struct OnboardingPainter {
             }
         } else {
             let p = phase(0.72, 0.9)
-            var link = Path(); link.move(to: CGPoint(x: lx + 86, y: c.y - 10)); link.addLine(to: CGPoint(x: lx + 86 + (px - 46 - lx - 86) * Self.ease(p), y: c.y - 10))
+            let linkStart: CGFloat = lx + 86
+            let linkSpan: CGFloat = px - 46 - linkStart
+            let linkEnd: CGFloat = linkStart + linkSpan * CGFloat(Self.ease(p))
+            var link = Path(); link.move(to: CGPoint(x: linkStart, y: c.y - 10)); link.addLine(to: CGPoint(x: linkEnd, y: c.y - 10))
             ctx.stroke(link, with: .color(ok), lineWidth: 2.4)
             let ring = 20 + p * 26
             ctx.fill(Path(ellipseIn: CGRect(x: px - ring, y: screen.minY + 56 - ring, width: ring * 2, height: ring * 2)), with: .color(ok.opacity(0.28 * (1 - p))))
