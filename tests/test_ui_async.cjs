@@ -1777,10 +1777,10 @@ async function fiveLanguageSwitchingAndAccountDeletion({ page, count, routeTo })
   await page.getByRole('heading', { name: 'Delete Account & Data', exact: true }).waitFor();
   assert.equal(count('POST', '/api/account/delete'), 0);
   await page.locator('#confirm-action').click();
-  await page.locator('#auth-form').waitFor();
+  await page.getByRole('heading', { name: 'Create Account', exact: true }).waitFor();
   assert.equal(count('POST', '/api/account/delete'), 1);
 
-  // Switch language back to zh-CN on the auth screen
+  // Switch language back to zh-CN on the post-deletion setup screen
   await page.locator('#lang-select').selectOption('zh-CN');
   await page.getByRole('heading', { name: '建立账号', exact: true }).waitFor();
 }

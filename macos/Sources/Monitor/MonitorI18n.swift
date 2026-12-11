@@ -927,7 +927,13 @@ enum MonitorI18n {
         let override = testOverride
         lock.unlock()
         if let override { return override == "system" ? resolveSystemLanguage() : normalize(override) }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        let env = ProcessInfo.processInfo.environment
+        let isTesting = NSClassFromString("XCTestCase") != nil
+            || env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || env["XCTestSessionIdentifier"] != nil
+            || CommandLine.arguments.contains(where: { $0.contains("xctest") || $0.contains("PackageTests") })
+        if isTesting {
             return "zh-CN"
         }
         let saved = normalize(UserDefaults.standard.string(forKey: prefsKey))
