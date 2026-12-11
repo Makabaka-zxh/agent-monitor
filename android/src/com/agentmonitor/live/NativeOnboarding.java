@@ -95,6 +95,13 @@ public final class NativeOnboarding {
             LinearLayout column = ui.column();
             column.setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(24));
             root.addView(column, new FrameLayout.LayoutParams(-1, -1));
+            // The guide window draws behind the system bars; keep its header and button clear of them.
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                int top = insets.getSystemWindowInsetTop(), bottom = insets.getSystemWindowInsetBottom();
+                int left = insets.getSystemWindowInsetLeft(), right = insets.getSystemWindowInsetRight();
+                column.setPadding(ui.dp(24) + left, ui.dp(12) + top, ui.dp(24) + right, ui.dp(24) + bottom);
+                return insets;
+            });
 
             LinearLayout top = ui.row();
             top.setGravity(Gravity.CENTER_VERTICAL);
@@ -152,6 +159,7 @@ public final class NativeOnboarding {
             content.setOnTouchListener((v, event) -> swipe.onTouchEvent(event));
 
             dialog.setContentView(root);
+            root.requestApplyInsets();
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);

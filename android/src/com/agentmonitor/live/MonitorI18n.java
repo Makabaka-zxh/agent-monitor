@@ -797,7 +797,7 @@ public final class MonitorI18n {
         EXACT.put("第 3 步：扫码连接电脑", new String[]{"Step 3: Scan to connect", "第 3 步：掃碼連線電腦", "ステップ 3：QR で PC を接続", "3단계: QR로 컴퓨터 연결"});
         EXACT.put("在电脑端打开配对二维码，用手机扫一下，就会自动填好服务器地址、登录并完成配对。", new String[]{"Open the pairing QR code on your computer and scan it with your phone — the server address, sign-in and pairing are all handled for you.", "在電腦端開啟配對 QR Code，用手機掃一下，就會自動填好伺服器位址、登入並完成配對。", "PC でペアリング用 QR コードを表示し、スマホで読み取るだけ。サーバーアドレスの入力、サインイン、ペアリングまで自動で進みます。", "컴퓨터에서 페어링 QR 코드를 열고 휴대폰으로 스캔하세요. 서버 주소 입력, 로그인, 페어링까지 자동으로 진행됩니다."});
         EXACT.put("手动输入服务器地址", new String[]{"Enter Server Address Manually", "手動輸入伺服器位址", "サーバーアドレスを手動入力", "서버 주소 직접 입력"});
-        EXACT.put("在电脑端打开 Monitor 配对二维码，扫一下即可完成设置", new String[]{"Open the Monitor pairing QR code on your computer and scan it to finish setup", "在電腦端開啟 Monitor 配對 QR Code，掃一下即可完成設定", "PC で Monitor のペアリング QR コードを表示し、読み取るだけで設定完了", "컴퓨터에서 Monitor 페어링 QR 코드를 열고 스캔하면 설정이 끝납니다"});
+        EXACT.put("扫一下电脑端的配对二维码，即可完成设置", new String[]{"Open the Monitor pairing QR code on your computer and scan it to finish setup", "在電腦端開啟 Monitor 配對 QR Code，掃一下即可完成設定", "PC で Monitor のペアリング QR コードを表示し、読み取るだけで設定完了", "컴퓨터에서 Monitor 페어링 QR 코드를 열고 스캔하면 설정이 끝납니다"});
         EXACT.put("地址已保存，正在重新启动 Monitor…", new String[]{"Address saved. Restarting Monitor…", "位址已儲存，正在重新啟動 Monitor…", "アドレスを保存しました。Monitor を再起動しています…", "주소를 저장했습니다. Monitor를 다시 시작하는 중…"});
         EXACT.put("立即重新启动", new String[]{"Restart Now", "立即重新啟動", "今すぐ再起動", "지금 다시 시작"});
         EXACT.put("连接到这台电脑的服务？", new String[]{"Connect to this computer's server?", "連線到這台電腦的服務？", "この PC のサーバーに接続しますか？", "이 컴퓨터의 서버에 연결할까요?"});

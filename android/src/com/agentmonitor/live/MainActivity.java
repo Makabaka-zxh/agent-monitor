@@ -1257,7 +1257,7 @@ public final class MainActivity extends Activity {
             loginCheckButton.setVisibility(View.GONE); return;
         }
         if (!ServerSettings.configured(this)) {
-            loginStatus.setText(MonitorI18n.tr("连接你的电脑")); loginNote.setText(MonitorI18n.tr("在电脑端打开 Monitor 配对二维码，扫一下即可完成设置"));
+            loginStatus.setText(MonitorI18n.tr("连接你的电脑")); loginNote.setText(MonitorI18n.tr("扫一下电脑端的配对二维码，即可完成设置"));
             loginButton.setText(MonitorI18n.tr("扫码连接电脑")); loginButton.setEnabled(true); loginButton.setAlpha(1f);
             loginCheckButton.setVisibility(View.GONE); return;
         }

@@ -4,6 +4,35 @@ This guide covers everything required to build, verify, and submit **Agent Monit
 
 ---
 
+## 0. 上线清单（2.0.0）
+
+| 项目 | 状态 | 说明 |
+| --- | --- | --- |
+| 版本 | ✅ | `2.0.0` / versionCode `200`，targetSdk 36，minSdk 26 |
+| 开发者联系邮箱 | ✅ | `monitor_support@makabaka.dev`（Play 商店页「联系方式」必填；App 内「帮助与反馈」同一地址） |
+| 隐私政策网址 | ✅ | `https://makabaka-zxh.github.io/agent-monitor/privacy.html`（`.github/workflows/pages.yml` 自动发布） |
+| 账号删除网址 | ✅ | `https://makabaka-zxh.github.io/agent-monitor/account-deletion.html`；App 内路径：我的 → 注销并删除账号 |
+| 网站 | ✅ | `https://makabaka-zxh.github.io/agent-monitor/` |
+| 应用图标 512×512 | ✅ | [`store/google-play/icon-512.png`](../store/google-play/icon-512.png) |
+| 置顶大图 1024×500 | ✅ | [`store/google-play/feature-graphic.png`](../store/google-play/feature-graphic.png) |
+| 手机截图（2–8 张，9:16） | ✅ | [`store/google-play/screenshots/`](../store/google-play/screenshots/)，由演示模式实机截取，`make_assets.py shots` 统一加框 |
+| 审核员访问方式 | ✅ | 首次启动的引导可点「跳过」，登录页点「体验演示模式」即可离线体验全部功能（见 2.A） |
+| 上传密钥 / Play 应用签名 | ⏳ 需本人 | 按 1. 生成 upload keystore，首次上传时启用 Play App Signing；密钥不要放进仓库 |
+| 封闭测试 | ⏳ 需本人 | 2023-11-13 之后注册的**个人**开发者账号：至少 12 名测试者连续加入封闭测试 14 天后，才能申请正式版（内部测试不计入） |
+| 内容分级问卷 | ⏳ 需本人 | 工具类，无暴力/色情/赌博/用户间公开互动内容，预计 IARC 3+ / Everyone |
+| 目标受众 | ⏳ 需本人 | 18 岁以上；不面向儿童 |
+| 广告声明 | ⏳ 需本人 | 不含广告 |
+
+### 2.0.0 版本说明（Play「此版本的新功能」，≤500 字符）
+
+- **zh-CN**：全新首次引导：扫一下电脑端的配对二维码即可自动填好服务器、登录并完成配对；用量页拆分为官方额度 / Token 统计 / 每日趋势；新增帮助与反馈；五种语言完整适配。
+- **en-US**: New first-run setup: scan your computer's pairing QR code to fill in the server, sign in and pair in one go. Usage is now split into Quotas, Tokens and Trends. New Help & Feedback. Full support for five languages.
+- **zh-TW**：全新首次引導：掃一下電腦端的配對 QR Code 即可自動填好伺服器、登入並完成配對；用量頁拆分為官方額度 / Token 統計 / 每日趨勢；新增說明與回饋；五種語言完整支援。
+- **ja-JP**：初回セットアップを刷新。PC のペアリング QR コードを読み取るだけで、サーバー入力・サインイン・ペアリングまで完了します。使用量は「クォータ / トークン / 推移」に分割。ヘルプとフィードバックを追加し、5 言語に完全対応。
+- **ko-KR**: 새로운 첫 실행 설정: 컴퓨터의 페어링 QR 코드를 스캔하면 서버 입력, 로그인, 페어링이 한 번에 끝납니다. 사용량을 한도 / 토큰 / 추이로 나누었고, 도움말 및 피드백을 추가했으며 5개 언어를 완전 지원합니다.
+
+---
+
 ## 1. Dual-Channel Android Packaging (`google-play` vs `github`)
 
 Agent Monitor supports two isolated distribution channels from the same codebase via `android/build.ps1`:
@@ -49,14 +78,15 @@ Select **"All or some functionality is restricted"** and add the following instr
 - **Instruction Name:** `One-Tap Offline Demo Mode (No Server Required)`
 - **Instructions for Reviewers:**
   > Agent Monitor is a client for user-deployed self-hosted sync servers. To allow immediate full-feature review without setting up a server or entering credentials:
-  > 1. Launch the app.
-  > 2. On the Welcome screen, tap **"Try Demo Mode"** (`体验演示模式`).
+  > 1. Launch the app. A short welcome guide appears on first launch — tap **"Skip"** (`跳过`) in the top corner, or swipe to its last page.
+  > 2. Tap **"Try Demo Mode"** (`体验演示模式`).
   > 3. You will enter the complete 4-tab workbench preloaded with realistic multi-computer AI coding sessions, live conversation streams, code diff hunks, interactive remote approval/reply simulation, 7-day Token & Equivalent API Cost analytics, and 5-language switching (`Account -> Language`).
 
 ### B. Privacy Policy & Account Deletion URLs
-Host your hub (or static copies of `web/privacy.html`, `web/account-deletion.html`, `web/legal.js`, and `web/style.css`) over HTTPS and configure:
-- **Privacy Policy URL:** `https://<your-domain>/privacy.html`
-- **Account Deletion URL (Data Safety -> Manage how data is deleted):** `https://<your-domain>/account-deletion.html`
+The repository publishes static copies to GitHub Pages (`.github/workflows/pages.yml`, built by `scripts/build_pages.py`):
+- **Privacy Policy URL:** `https://makabaka-zxh.github.io/agent-monitor/privacy.html`
+- **Account Deletion URL (Data Safety -> Manage how data is deleted):** `https://makabaka-zxh.github.io/agent-monitor/account-deletion.html`
+- Self-hosted hubs also serve the same pages at `https://<your-domain>/privacy.html` and `/account-deletion.html` (the hub copy can delete the account directly).
 - **In-App Deletion Path:** `Account (bottom tab) -> Delete Account & Data -> Delete Permanently`
 
 ### C. Data Safety Questionnaire Answers
