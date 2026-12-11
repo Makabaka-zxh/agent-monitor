@@ -72,7 +72,7 @@ public final class MonitorI18nAndPlayComplianceTest {
         check(bug.startsWith(FeedbackChannel.REPOSITORY + "/issues/new?labels=bug&title="), "bug issue url");
         check(!bug.contains(" ") && !bug.contains("\n") && bug.contains("%20"), "issue url percent-encoded");
         check(FeedbackChannel.issueUrl("feature", diag).contains("labels=enhancement"), "feature issue url");
-        check(FeedbackChannel.emailAvailable() || FeedbackChannel.mailtoUrl(diag).isEmpty(), "mailto hidden without support inbox");
+        check(FeedbackChannel.emailAvailable() && FeedbackChannel.mailtoUrl(diag).startsWith("mailto:monitor_support@makabaka.dev?"), "support inbox is published for Play contact");
         check(FeedbackChannel.RELEASES.endsWith("/releases/latest"), "desktop download points to latest release");
 
         // 6. Usage tabs and first-run guide copy are localized

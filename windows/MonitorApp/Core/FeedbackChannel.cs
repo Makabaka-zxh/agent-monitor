@@ -16,7 +16,7 @@ public static class FeedbackChannel
     public const string DeploymentGuide = Repository + "/blob/main/docs/DEPLOYMENT.md";
 
     /// <summary>Maintainer support inbox. Leave empty to hide the e-mail option until one is configured.</summary>
-    public const string SupportEmail = "";
+    public const string SupportEmail = "monitor_support@makabaka.dev";
 
     public static bool EmailAvailable => SupportEmail.Contains('@');
 

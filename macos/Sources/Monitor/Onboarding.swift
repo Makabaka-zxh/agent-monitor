@@ -9,7 +9,7 @@ enum FeedbackChannel {
     static let issues = repository + "/issues"
     static let deploymentGuide = repository + "/blob/main/docs/DEPLOYMENT.md"
     /// Maintainer support inbox. Leave empty to hide the e-mail option until one is configured.
-    static let supportEmail = ""
+    static let supportEmail = "monitor_support@makabaka.dev"
 
     static var emailAvailable: Bool { supportEmail.contains("@") }
 
@@ -66,7 +66,7 @@ struct OnboardingPage {
         OnboardingPage(title: "欢迎使用 Monitor", body: "在桌面上统一查看所有电脑的 AI 编程任务，离开座位后也能用手机继续跟进。", scene: .welcome),
         OnboardingPage(title: "离开电脑，也不错过进度", body: "实时查看对话流与代码变更，远程回复、回答提问、单次批准操作；实况通知会提醒等待处理的任务。", scene: .features),
         OnboardingPage(title: "第 1 步：部署你的服务", body: "在一台常开的电脑或服务器上运行 Monitor 服务，并通过 HTTPS 地址访问。所有数据只保存在你自己的服务器上。", scene: .server),
-        OnboardingPage(title: "第 2 步：连接这台电脑", body: "填写服务器地址后，用手机 Monitor 点「扫一扫」扫描登录页的二维码，即可登录并把这台电脑连接为任务来源。", scene: .pair),
+        OnboardingPage(title: "第 2 步：连接这台电脑", body: "填写服务器地址后，登录页会显示二维码。用手机 Monitor 扫一下即可登录并连接这台电脑；手机首次使用时也会自动填好服务器地址。", scene: .pair),
         OnboardingPage(title: "第 3 步：安装手机 App", body: "在 Android 手机上安装 Monitor，随时接收实况通知，远程回复与审批。", scene: .phone),
         OnboardingPage(title: "一切就绪", body: "填写服务器地址即可开始使用。之后可随时在「我的 → 帮助与反馈」重新打开本引导。", scene: .ready)
     ]

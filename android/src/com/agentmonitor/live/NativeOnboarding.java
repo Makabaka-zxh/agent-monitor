@@ -36,6 +36,7 @@ public final class NativeOnboarding {
 
     public interface Actions {
         void setupServer();
+        void scanComputer();
         void tryDemo();
         void openUrl(String url);
         void share(String text);
@@ -47,8 +48,8 @@ public final class NativeOnboarding {
             {"离开电脑，也不错过进度", "实时查看对话流与代码变更，远程回复、回答提问、单次批准操作；实况通知会提醒等待处理的任务。"},
             {"第 1 步：部署你的服务", "在一台常开的电脑或服务器上运行 Monitor 服务，并通过 HTTPS 地址访问。所有数据只保存在你自己的服务器上。"},
             {"第 2 步：安装电脑端", "在每台写代码的 Windows 或 Mac 上下载 Monitor 桌面端，并填写同一个服务器地址。"},
-            {"第 3 步：扫码连接电脑", "在手机上设置服务器地址并登录，然后点「扫一扫」，扫描电脑端显示的二维码即可完成配对。"},
-            {"一切就绪", "现在设置服务器地址开始使用；也可以先体验演示模式，无需服务器即可浏览全部功能。"},
+            {"第 3 步：扫码连接电脑", "在电脑端打开配对二维码，用手机扫一下，就会自动填好服务器地址、登录并完成配对。"},
+            {"一切就绪", "扫一下电脑端显示的二维码即可开始；也可以先体验演示模式，无需服务器即可浏览全部功能。"},
     };
 
     private NativeOnboarding() {}
@@ -181,7 +182,7 @@ public final class NativeOnboarding {
         void primaryFinal() {
             markDone(ui.activity);
             dialog.dismiss();
-            actions.setupServer();
+            actions.scanComputer();
         }
 
         void finish() {
@@ -194,7 +195,7 @@ public final class NativeOnboarding {
             body.setText(MonitorI18n.tr(PAGES[page][1]));
             scene.setScene(page);
             boolean last = page == PAGES.length - 1;
-            next.setText(MonitorI18n.tr(last ? "设置服务器地址" : page == 0 ? "开始了解" : "下一步"));
+            next.setText(MonitorI18n.tr(last ? "扫码连接电脑" : page == 0 ? "开始了解" : "下一步"));
             skip.setVisibility(last ? View.INVISIBLE : View.VISIBLE);
             extra.removeAllViews();
             if (page == SCENE_SERVER) {
@@ -212,6 +213,11 @@ public final class NativeOnboarding {
                     dialog.dismiss();
                     actions.tryDemo();
                 }), lp);
+                extra.addView(ui.quietButton("手动输入服务器地址", () -> {
+                    markDone(ui.activity);
+                    dialog.dismiss();
+                    actions.setupServer();
+                }));
             }
             dots.removeAllViews();
             for (int i = 0; i < PAGES.length; i++) {

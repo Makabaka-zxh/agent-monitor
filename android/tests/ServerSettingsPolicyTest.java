@@ -53,6 +53,23 @@ public final class ServerSettingsPolicyTest {
         Cleanup exception = new Cleanup(); exception.fail = true;
         check(ServerSettings.prepareOrigin(next, true, exception).isEmpty(), "storage exception fails closed");
         check(ServerSettings.prepareOrigin("http://next.example.com", false, untouched).isEmpty(), "invalid saved origin never activates");
+        check("https://monitor.example.com".equals(ServerSettings.normalizeAddress("  Monitor.Example.com ")), "bare host gets https and lower case");
+        check("https://monitor.example.com".equals(ServerSettings.normalizeAddress("https://monitor.example.com/")), "trailing slash accepted");
+        check(ServerSettings.normalizeAddress("http://monitor.example.com").isEmpty(), "plain http still rejected");
+        check(ServerSettings.normalizeAddress("monitor.example.com/path").isEmpty(), "paths still rejected");
+        check(ServerSettings.normalizeAddress("monitor.example.com:8443").isEmpty(), "non-standard ports still rejected");
+        String request = "abcdefghijklmnopqrstuvwxyzABCDEF";
+        String link = "https://Monitor.Example.com/#/pairing-confirm/" + request;
+        check(request.equals(ServerSettings.pairingIdFromLink(link)), "pairing request id read from computer QR");
+        check("https://monitor.example.com".equals(ServerSettings.originFromPairingLink(link)), "computer QR proposes its service origin");
+        check("https://monitor.example.com".equals(ServerSettings.originFromPairingLink("https://monitor.example.com")), "plain service QR proposes origin");
+        check(ServerSettings.originFromPairingLink("http://monitor.example.com/#/pairing-confirm/" + request).isEmpty(), "http computer QR rejected");
+        check(ServerSettings.originFromPairingLink("https://user@monitor.example.com/#/pairing-confirm/" + request).isEmpty(), "credentials in QR rejected");
+        check(ServerSettings.originFromPairingLink("https://evil.example.com/login?next=x").isEmpty(), "arbitrary web links rejected");
+        check(ServerSettings.originFromPairingLink("hello").isEmpty() && ServerSettings.pairingIdFromLink(null).isEmpty(), "plain text rejected");
+        check(ServerSettings.pendingPairingFresh(1000, 1000 + ServerSettings.PENDING_PAIRING_TTL_MS), "pairing resumes within ttl");
+        check(!ServerSettings.pendingPairingFresh(1000, 1001 + ServerSettings.PENDING_PAIRING_TTL_MS), "stale pairing dropped");
+        check(!ServerSettings.pendingPairingFresh(5000, 1000) && !ServerSettings.pendingPairingFresh(0, 1000), "clock skew and missing time dropped");
         System.out.println("ServerSettingsPolicyTest: " + checks + " checks passed");
     }
     private static final class Cleanup implements ServerSettings.OriginCleanup {

@@ -14,7 +14,7 @@ public final class FeedbackChannel {
     public static final String ISSUES = REPOSITORY + "/issues";
     public static final String DOCS_DEPLOYMENT = REPOSITORY + "/blob/main/docs/DEPLOYMENT.md";
     /** Maintainer support inbox. Leave empty to hide the e-mail option until one is configured. */
-    public static final String SUPPORT_EMAIL = "";
+    public static final String SUPPORT_EMAIL = "monitor_support@makabaka.dev";
 
     private FeedbackChannel() {}
 

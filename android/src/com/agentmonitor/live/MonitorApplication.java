@@ -7,6 +7,8 @@ import android.content.res.Configuration;
 public final class MonitorApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        // The restart helper process only relaunches the app; it must not touch session storage.
+        if (RestartActivity.isRestartProcess(this)) return;
         MonitorI18n.initialize(this);
         NativeApi.demoHandler = NativeDemoMode::handle;
         ServerSettings.initialize(this);

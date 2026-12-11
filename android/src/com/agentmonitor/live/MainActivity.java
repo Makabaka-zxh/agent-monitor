@@ -356,7 +356,7 @@ public final class MainActivity extends Activity {
         UsageAlerts.sync(this);
         if (saved != null && !tokenFingerprint(loadedToken).equals(saved.getString("state_fingerprint", ""))) { profileDraft = false; draftName = ""; draftAvatar = ""; pendingAvatarUri = ""; pairingCode = ""; pairingExpires = ""; taskReturnDevice = ""; selectedId = ""; page = "tasks"; listPositions.clear(); scrollPositions.clear(); workbenchHeaderScroll = 0; }
         if (saved != null && !loadedToken.isEmpty() && tokenFingerprint(loadedToken).equals(saved.getString("picker_fingerprint", ""))) { pickerToken = loadedToken; pickerPage = saved.getString("picker_page", ""); pickerEpoch = saved.getLong("picker_epoch", -1); }
-        openNotification(getIntent()); handleReturn(getIntent()); showPage(false);
+        openNotification(getIntent()); handleReturn(getIntent()); showPage(false); resumePendingPairing();
     }
     private static String safePage(String value) { return NativeNavigationPolicy.safePage(value); }
     private String pageKey() { return page + ":" + selectedId; }
@@ -407,6 +407,7 @@ public final class MainActivity extends Activity {
         pendingDocumentResult = null; hasPendingDocumentResult = false;
         syncEventStream();
         showPage(false); loadCurrentPage();
+        resumePendingPairing();
     }
     private boolean isProjectView() { return "projects".equals(viewMode) && page.equals("tasks"); }
     private void syncEventStream() {
@@ -1120,14 +1121,12 @@ public final class MainActivity extends Activity {
         loginButton = ui.button("登录 Monitor", () -> {
             if (ServerSettings.legacyConnection(this)) { showServerSettings(); return; }
             if (SessionStore.read(this).optBoolean("logout_pending")) { logout(); return; }
-            if (!ServerSettings.configured(this)) { showServerSettings(); return; }
-            if (!NativeConnection.loginState(this).primaryEnabled) return;
-            NativeConnection.start(this, url -> { if (visible && !isDestroyed()) external(url); updateLogin(); });
-            updateLogin();
+            if (!ServerSettings.configured(this)) { scanFirstRunComputer(); return; }
+            startLogin();
         }); column.addView(loginButton, wrap());
         loginCheckButton = ui.button("我已确认，检查连接", false, () -> { NativeConnection.check(this); updateLogin(); });
         LinearLayout.LayoutParams checkParams = wrap(); checkParams.topMargin = ui.dp(12); column.addView(loginCheckButton, checkParams);
-        column.addView(ui.space(18)); column.addView(ui.button("服务器地址", false, this::showServerSettings), wrap());
+        column.addView(ui.space(18)); column.addView(ui.button(ServerSettings.configured(this) ? "服务器地址" : "手动输入服务器地址", false, this::showServerSettings), wrap());
         column.addView(ui.space(10)); column.addView(ui.button("体验演示模式", false, this::enterDemoMode), wrap());
         if (!DistributionChannelPolicy.isGooglePlay(this)) {
             column.addView(ui.space(10)); column.addView(ui.button("应用更新", false, () -> DistributionChannelPolicy.openUpdatePage(this)), wrap());
@@ -1145,6 +1144,49 @@ public final class MainActivity extends Activity {
         column.addView(footer2, wrap());
         updateLogin();
         maybeShowOnboarding();
+        maybeAutoLogin();
+    }
+    private void startLogin() {
+        if (!NativeConnection.loginState(this).primaryEnabled) return;
+        NativeConnection.start(this, url -> { if (visible && !isDestroyed()) external(url); updateLogin(); });
+        updateLogin();
+    }
+    /** Right after a first-run address save the app restarts itself; continue straight into sign-in once. */
+    private void maybeAutoLogin() {
+        if (!loadedToken.isEmpty() || !ServerSettings.configured(this) || ServerSettings.requiresRestart(this)
+                || SessionStore.read(this).optBoolean("logout_pending") || !ServerSettings.consumeAutoLogin(this)) return;
+        handler.postDelayed(() -> { if (visible && loadedToken.isEmpty() && !isFinishing() && !isDestroyed()) startLogin(); }, 450);
+    }
+    /** First run: scanning the computer's pairing QR fills in the server, signs in and resumes pairing. */
+    private void scanFirstRunComputer() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            LivePresentationSheet.confirm(this, "相机权限说明",
+                    "Monitor 仅在您主动使用「扫一扫」配对电脑或扫码登录时使用相机识别二维码，不会采集、存储或上传任何照片与视频。",
+                    "继续打开相机", false, this::launchFirstRunScanner);
+            return;
+        }
+        launchFirstRunScanner();
+    }
+    private void launchFirstRunScanner() {
+        try { startActivityForResult(new Intent(this, NativeQrScanner.class), 24); }
+        catch (Exception failure) { notice("暂时无法打开相机"); }
+    }
+    private void handleFirstRunScan(String text) {
+        if (!loadedToken.isEmpty() || isFinishing() || isDestroyed()) return;
+        dismissServerSettings();
+        serverSettingsDialog = ServerSettings.confirmScanned(this, text);
+        if (serverSettingsDialog == null) notice("没有识别到 Monitor 服务地址，请扫描电脑端的配对二维码");
+    }
+    /** After the first sign-in, open the computer that was scanned before login so pairing needs no second scan. */
+    private void resumePendingPairing() {
+        if (loadedToken.isEmpty() || isDemoMode()) return;
+        String request = ServerSettings.consumePendingPairing(this);
+        if (request.isEmpty()) return;
+        handler.post(() -> {
+            if (isFinishing() || isDestroyed() || loadedToken.isEmpty()) return;
+            notice("登录成功，请确认要连接的电脑");
+            navigate("pairing-confirm", request);
+        });
     }
     private void maybeShowOnboarding() {
         if (onboardingChecked) return;
@@ -1157,6 +1199,7 @@ public final class MainActivity extends Activity {
         if (onboardingDialog != null && onboardingDialog.isShowing()) return;
         onboardingDialog = NativeOnboarding.show(ui, new NativeOnboarding.Actions() {
             @Override public void setupServer() { if (loadedToken.isEmpty()) showServerSettings(); }
+            @Override public void scanComputer() { if (loadedToken.isEmpty()) { if (ServerSettings.configured(MainActivity.this)) startLogin(); else scanFirstRunComputer(); } }
             @Override public void tryDemo() { if (loadedToken.isEmpty()) enterDemoMode(); }
             @Override public void openUrl(String url) { openPublicUrl(url); }
             @Override public void share(String text) { shareText(text); }
@@ -1214,8 +1257,8 @@ public final class MainActivity extends Activity {
             loginCheckButton.setVisibility(View.GONE); return;
         }
         if (!ServerSettings.configured(this)) {
-            loginStatus.setText(MonitorI18n.tr("连接你的电脑")); loginNote.setText(MonitorI18n.tr("先填写部署好的 HTTPS 服务器地址"));
-            loginButton.setText(MonitorI18n.tr("设置服务器地址")); loginButton.setEnabled(true); loginButton.setAlpha(1f);
+            loginStatus.setText(MonitorI18n.tr("连接你的电脑")); loginNote.setText(MonitorI18n.tr("在电脑端打开 Monitor 配对二维码，扫一下即可完成设置"));
+            loginButton.setText(MonitorI18n.tr("扫码连接电脑")); loginButton.setEnabled(true); loginButton.setAlpha(1f);
             loginCheckButton.setVisibility(View.GONE); return;
         }
         NativeConnection.LoginState state = NativeConnection.loginState(this);
@@ -4580,6 +4623,7 @@ public final class MainActivity extends Activity {
             if (!loadedToken.isEmpty() && newTaskSheet != null) newTaskSheet.voiceInputResult(resultCode, data);
             return;
         }
+        if (requestCode == 24) { if (resultCode == RESULT_OK && data != null) handleFirstRunScan(data.getStringExtra(NativeQrScanner.EXTRA_TEXT)); return; }
         if (resultCode != RESULT_OK || data == null || !pickerToken.equals(loadedToken) || !pageKey().equals(pickerPage) || pageEpoch != pickerEpoch) return;
         if (requestCode == 23) { if (!openComputerPairing(data.getStringExtra(NativeQrScanner.EXTRA_TEXT), true)) notice("这个二维码不是当前个人服务的电脑配对链接"); return; }
         if (requestCode != 22 || !page.equals("profile")) return;
