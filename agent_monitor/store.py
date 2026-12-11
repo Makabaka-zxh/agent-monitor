@@ -298,6 +298,51 @@ class Store:
                 self.db.execute("DELETE FROM native_readers WHERE id=?", (row["native_reader_id"],))
             self.db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
 
+    def _delete_account_rows(self) -> bool:
+        existed = self.db.execute("SELECT 1 FROM account").fetchone() is not None
+        existing_tables = {
+            row[0]
+            for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        for table in (
+            "native_web_tickets",
+            "native_pairings",
+            "native_readers",
+            "google_identity",
+            "task_interactions",
+            "claude_question_host",
+            "task_replies",
+            "workspace_actions",
+            "final_files",
+            "final_results",
+            "session_streams",
+            "task_archive",
+            "tasks",
+            "devices",
+            "pairing",
+            "qr_pairing",
+            "sessions",
+            "profile",
+            "account",
+        ):
+            if table in existing_tables:
+                self.db.execute(f"DELETE FROM {table}")
+        if "preferences" in existing_tables:
+            self.db.execute(
+                "UPDATE preferences SET tool_filter='all',sync_output=0,stream_depth='light' WHERE id=1"
+            )
+        self._device_task_digests.clear()
+        return existed
+
+    def delete_account(self, *, in_transaction: bool = False) -> dict:
+        if in_transaction:
+            deleted = self._delete_account_rows()
+        else:
+            with self.lock, self.db:
+                deleted = self._delete_account_rows()
+            self.notify_event("snapshot")
+        return {"ok": True, "deleted": deleted}
+
     def preferences(self):
         with self.lock:
             row = self.db.execute("SELECT tool_filter,sync_output,stream_depth FROM preferences WHERE id=1").fetchone()

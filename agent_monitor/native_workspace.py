@@ -205,3 +205,10 @@ def install_workspace_routes(app, access, store, bearer, reader_gate, same_origi
     @app.delete("/api/native/connections/{reader_id}")
     def revoke_connection(reader_id: str, request: Request):
         return perform(request, lambda reader: access.revoke(identity(reader_id, native=True)), write=True)
+
+    @app.post("/api/native/account/delete")
+    def delete_native_account(request: Request):
+        result = perform(request, lambda reader: store.delete_account(in_transaction=True), write=True)
+        app.state.usage.clear_all()
+        store.notify_event("snapshot")
+        return result

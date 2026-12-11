@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Monitor · Account &amp; Data Deletion / 账号与数据删除</title>
+  <style>
+    :root {
+      --bg: #f6f8fb; --card: #ffffff; --ink: #111827; --muted: #4b5563;
+      --line: #e5e7eb; --accent: #2563eb; --danger: #dc2626; --danger-soft: #fef2f2;
+      --ok: #15803d; --ok-soft: #f0fdf4;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b101b; --card: #131b2e; --ink: #f3f4f6; --muted: #9ca3af;
+        --line: #243049; --accent: #60a5fa; --danger: #ef4444; --danger-soft: #2c1519;
+        --ok: #4ade80; --ok-soft: #132a1c;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", "Noto Sans JP", "Noto Sans KR", sans-serif;
+      background: var(--bg); color: var(--ink); line-height: 1.65; padding: 28px 16px 56px;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+    .brand { font-weight: 700; font-size: 18px; text-decoration: none; color: var(--ink); }
+    .langs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .langs button {
+      border: 1px solid var(--line); background: var(--card); color: var(--muted);
+      padding: 6px 11px; border-radius: 999px; font-size: 13px; cursor: pointer; font-weight: 600;
+    }
+    .langs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+      padding: 26px 24px; margin-bottom: 18px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.04);
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    h2 { margin: 18px 0 8px; font-size: 17px; }
+    p, li { font-size: 14.5px; }
+    ul, ol { padding-left: 20px; margin: 8px 0; }
+    .danger-panel {
+      border: 1px solid var(--danger); background: var(--danger-soft);
+      border-radius: 14px; padding: 20px; margin-top: 18px;
+    }
+    .field-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+    .field-row input {
+      flex: 1 1 200px; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 14px;
+    }
+    .btn {
+      padding: 10px 16px; border-radius: 10px; border: none; font-weight: 600;
+      font-size: 14px; cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; width: 100%; margin-top: 12px; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .check-row { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; margin-top: 10px; }
+    .notice { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 14px; border: 1px solid var(--line); }
+    .notice.error { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+    .notice.success { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+    .footer-links { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+  <script src="/legal.js" defer></script>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <a class="brand" href="/">Monitor</a>
+      <div class="langs" role="group" aria-label="Language">
+        <button type="button" data-lang-btn="zh-CN">简体中文</button>
+        <button type="button" data-lang-btn="en">English</button>
+        <button type="button" data-lang-btn="zh-TW">繁體中文</button>
+        <button type="button" data-lang-btn="ja">日本語</button>
+        <button type="button" data-lang-btn="ko">한국어</button>
+      </div>
+    </div>
+
+    <article class="card" data-lang-section="zh-CN">
+      <h1>账号与关联数据永久删除</h1>
+      <p>根据 Google Play 用户数据政策与自托管数据自主原则，您可以随时在此网页或任意客户端应用内永久注销并清除此服务器上的账号及全部关联数据。</p>
+      <h2>删除范围（立即生效、无保留期）</h2>
+      <ul>
+        <li><strong>立即永久清除</strong>：账号凭证与个人资料、所有 Web 登录会话、所有移动端/桌面端访问令牌（Native Readers）、已绑定 Google 登录关联、所有已配对电脑记录、全部同步任务状态、对话流缓存、最终结果与本地 Token 用量账本。</li>
+        <li><strong>不影响您的开发电脑源文件</strong>：删除操作仅清除 Monitor 同步服务中的数据，不会修改或删除您电脑本地磁盘上的任何代码仓库与原始 AI 工具目录。</li>
+      </ul>
+      <h2>应用内删除路径</h2>
+      <ol>
+        <li>打开 Monitor（Android / Windows / macOS / Web）并进入底部或侧边栏的 <strong>「我的」</strong> 页面。</li>
+        <li>在底部账号管理区域点击 <strong>「注销并删除账号」</strong> 并确认，即可立即清除服务器数据与本机保存的登录凭证。</li>
+      </ol>
+    </article>
+
+    <article class="card" data-lang-section="en" hidden>
+      <h1>Permanent Account &amp; Data Deletion</h1>
+      <p>In accordance with Google Play's User Data policy and Monitor's self-hosted privacy architecture, you can permanently delete your Monitor account and all associated server data either directly on this web page or inside the app.</p>
+      <h2>What Gets Deleted Immediately (Zero Retention Period)</h2>
+      <ul>
+        <li><strong>Erased Immediately</strong>: Your account credentials and profile, all active browser sessions, all mobile/desktop native tokens, linked Google identity metadata, all paired computer registrations, synced task histories, conversation stream caches, final deliverables cache, and token usage ledger records on this server.</li>
+        <li><strong>Local Source Code Untouched</strong>: Deleting your Monitor account never alters or deletes source code repositories or local CLI files on your computers.</li>
+      </ul>
+      <h2>In-App Deletion Steps</h2>
+      <ol>
+        <li>Open Monitor (Android, Windows, macOS, or Web) and navigate to the <strong>Account</strong> tab.</li>
+        <li>Tap <strong>Delete Account &amp; Data</strong> and confirm to immediately wipe server records and local device tokens.</li>
+      </ol>
+    </article>
+
+    <article class="card" data-lang-section="zh-TW" hidden>
+      <h1>帳號與關聯資料永久刪除</h1>
+      <p>依據 Google Play 使用者資料政策與自託管隱私原則，您可隨時透過本網頁或應用程式內永久註銷並刪除此伺服器上的帳號及所有關聯資料。</p>
+      <h2>立即清除範圍（無保留期）</h2>
+      <ul>
+        <li><strong>立即永久刪除</strong>：帳號憑證與個人資料、所有瀏覽器與行動端登入權杖、已配對電腦記錄、所有同步任務狀態、對話流快取、交付檔案快取與 Token 用量帳本。</li>
+        <li><strong>不影響電腦本機原始碼</strong>：此操作僅清除 Monitor 同步伺服器上的資料，不會刪除您電腦硬碟上的任何專案程式碼。</li>
+      </ul>
+      <h2>應用程式內刪除步驟</h2>
+      <ol>
+        <li>開啟 Monitor 並前往 <strong>「我的」</strong> 頁面，點擊 <strong>「註銷並刪除帳號」</strong> 並確認即可立即完成清除。</li>
+      </ol>
+    </article>
+
+    <article class="card" data-lang-section="ja" hidden>
+      <h1>アカウントと関連データの完全削除</h1>
+      <p>Google Play のユーザーデータポリシーおよびセルフホスト設計に基づき、本ウェブページまたはアプリ内からいつでもアカウントと全関連データを永久に削除できます。</p>
+      <h2>即時削除されるデータ（保持期間なし）</h2>
+      <ul>
+        <li><strong>即時消去の対象</strong>：アカウント認証情報・プロフィール、全ブラウザセッションおよび端末トークン、接続済み PC 情報、同期タスク履歴、ストリームキャッシュ、トークン使用量台帳が即座に完全消去されます。</li>
+        <li><strong>PC 内のソースコードは保護</strong>：PC ローカル上のソースコードや開発ファイルが削除されることはありません。</li>
+      </ul>
+      <h2>アプリ内での削除手順</h2>
+      <ol>
+        <li>Monitor アプリの <strong>「アカウント」</strong> タブを開き、<strong>「アカウントとデータを完全削除」</strong> を選択して確認します。</li>
+      </ol>
+    </article>
+
+    <article class="card" data-lang-section="ko" hidden>
+      <h1>계정 및 관련 데이터 영구 삭제</h1>
+      <p>Google Play 사용자 데이터 정책에 따라 이 웹페이지 또는 앱 내에서 언제든지 계정과 서버에 저장된 모든 관련 데이터를 즉시 영구 삭제할 수 있습니다.</p>
+      <h2>즉시 삭제되는 항목 (보관 기간 없음)</h2>
+      <ul>
+        <li><strong>즉시 영구 삭제</strong>: 계정 자격 증명 및 프로필, 모든 브라우저 세션 및 기기 토큰, 연결된 컴퓨터 목록, 동기화된 작업 기록, 대화 스트림 캐시 및 토큰 사용량 원장 데이터.</li>
+        <li><strong>로컬 소스코드 안전 보장</strong>: 컴퓨터 디스크의 로컬 코드 저장소나 파일은 전혀 변경되거나 삭제되지 않습니다.</li>
+      </ul>
+      <h2>앱 내 삭제 경로</h2>
+      <ol>
+        <li>Monitor 앱의 <strong>'계정'</strong> 탭에서 <strong>'계정 및 데이터 영구 삭제'</strong>를 누르고 확인하면 즉시 삭제됩니다.</li>
+      </ol>
+    </article>
+
+    <!-- Interactive Web Account Deletion Panel -->
+    <section class="card">
+      <div id="del-auth-status" style="font-weight:600;font-size:14.5px;"></div>
+      <form id="del-login-form" class="field-row" hidden>
+        <input id="del-username" type="text" autocomplete="username" placeholder="Username / 用户名" required>
+        <input id="del-password" type="password" autocomplete="current-password" placeholder="Password / 密码" required>
+        <button id="del-login-btn" type="submit" class="btn btn-primary">Sign In</button>
+      </form>
+      <div id="del-action-box" class="danger-panel" hidden>
+        <label class="check-row">
+          <input id="del-confirm-check" type="checkbox">
+          <span>I understand this permanently deletes my Monitor account, paired devices, task history, and usage records on this server and cannot be undone. / 我已知晓此操作将永久删除此服务器上的账号及全部关联数据且不可恢复。</span>
+        </label>
+        <button id="del-submit-btn" type="button" class="btn btn-danger">Permanently Delete Account &amp; All Data</button>
+      </div>
+      <div id="del-result-msg" class="notice" hidden></div>
+      <div class="footer-links">
+        <a href="/privacy.html">Privacy Policy / 隐私政策</a>
+        <a href="/">Monitor Workbench / 返回工作台</a>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

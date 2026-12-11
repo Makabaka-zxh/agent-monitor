@@ -72,6 +72,16 @@ $dtdSource = Join-Path $sourceDirectory 'with-dtd.xml'
 [IO.File]::WriteAllText($dtdSource, '<!DOCTYPE manifest [<!ENTITY value "synthetic">]><manifest><application/></manifest>')
 Reject { New-MonitorBuildInputs -SourceManifest $dtdSource -OutputDirectory (Join-Path $testDirectory 'dtd') } 'Manifest parsing must not permit DTD or external entity resolution.'
 Check ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq $initialHash) 'Source manifest bytes must remain unchanged.'
+$playSource = Join-Path $sourceDirectory 'play-source.xml'
+[IO.File]::WriteAllText($playSource, '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.agentmonitor.live"><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><queries><package android:name="com.android.chrome"/><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="application/vnd.android.package-archive"/></intent><intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent></queries><application android:debuggable="false"><activity android:name=".MainActivity" android:exported="true"/><activity android:name=".NativeUpdateActivity" android:exported="false"/><provider android:name=".UpdateInstallProvider" android:authorities="com.agentmonitor.live.updates" android:exported="false"/><service android:name=".TrackingService" android:exported="false" android:foregroundServiceType="dataSync"/><service android:name=".TrackingRemovalListener" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true"/></application></manifest>')
+$playResult = New-MonitorBuildInputs -SourceManifest $playSource -OutputDirectory (Join-Path $testDirectory 'google-play-channel') -DistributionChannel 'google-play'
+$playXmlRaw = Get-Content -LiteralPath $playResult.ManifestPath -Raw
+Check (-not $playXmlRaw.Contains('REQUEST_INSTALL_PACKAGES')) 'Google Play manifest must strip REQUEST_INSTALL_PACKAGES.'
+Check (-not $playXmlRaw.Contains('package-archive')) 'Google Play manifest must strip APK installer query.'
+Check (-not $playXmlRaw.Contains('NativeUpdateActivity') -and -not $playXmlRaw.Contains('UpdateInstallProvider')) 'Google Play manifest must strip self-updater components.'
+Check (-not $playXmlRaw.Contains('TrackingRemovalListener') -and -not $playXmlRaw.Contains('BIND_NOTIFICATION_LISTENER_SERVICE')) 'Google Play manifest must strip NotificationListenerService.'
+Check ($playXmlRaw.Contains('com.agentmonitor.live.DISTRIBUTION_CHANNEL') -and $playXmlRaw.Contains('google-play')) 'Google Play manifest must record google-play channel metadata.'
+Check ($playXmlRaw.Contains('TrackingService') -and $playXmlRaw.Contains('RECOGNIZE_SPEECH')) 'Unrelated services and queries must remain intact in Google Play manifest.'
 $parseErrors = $null; $tokens = $null
 $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $projectDirectory 'build.ps1'), [ref]$tokens, [ref]$parseErrors)
 Check ($parseErrors.Count -eq 0) 'Modified build entry must parse without executing the APK build.'

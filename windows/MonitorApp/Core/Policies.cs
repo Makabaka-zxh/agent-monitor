@@ -731,6 +731,7 @@ public sealed class UsageAlertSettings
 
 public sealed class LocalUiSettings
 {
+    public string Language { get; set; } = "system"; // "system" | "zh-CN" | "en" | "zh-TW" | "ja" | "ko"
     public string ThemeMode { get; set; } = "system"; // "system" | "light" | "dark"
     public bool CloseToTray { get; set; } = true;
 

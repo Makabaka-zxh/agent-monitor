@@ -40,8 +40,10 @@ final class LiveActivitySettings {
 
     private void showSection(LiveSettingsSections.Section section) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
+        boolean googlePlay = DistributionChannelPolicy.isGooglePlay(activity);
         LivePresentationSheet current = new LivePresentationSheet(activity, section.title);
         for (LiveSettingsSections.Entry entry : LiveSettingsSections.entries(section, deviceBrand, Build.VERSION.SDK_INT)) {
+            if (googlePlay && entry == LiveSettingsSections.Entry.CLEAR_ALL) continue;
             current.action(entry.label, actionFor(entry));
         }
         showSheet(current);
@@ -235,9 +237,10 @@ final class LiveActivitySettings {
     }
 
     private void openClearAllSettings() {
+        if (DistributionChannelPolicy.isGooglePlay(activity)) return;
         if (Build.VERSION.SDK_INT >= 30) {
             try {
-                ComponentName component = new ComponentName(activity, TrackingRemovalListener.class);
+                ComponentName component = new ComponentName(activity.getPackageName(), "com.agentmonitor.live.TrackingRemovalListener");
                 activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                         .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString()));
                 return;

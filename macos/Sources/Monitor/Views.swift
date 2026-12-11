@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 private enum MonitorPage: String, CaseIterable, Identifiable {
     case tasks, devices, usage, account
     var id: String { rawValue }
-    var title: String { switch self { case .tasks: "任务"; case .devices: "电脑"; case .usage: "用量"; case .account: "我的" } }
+    var title: String { switch self { case .tasks: L("任务"); case .devices: L("电脑"); case .usage: L("用量"); case .account: L("我的") } }
     var symbol: String { switch self { case .tasks: "square.stack.3d.up"; case .devices: "desktopcomputer"; case .usage: "chart.bar.xaxis"; case .account: "person.crop.circle" } }
 }
 struct GlassCard<Content: View>: View {
@@ -80,7 +80,7 @@ private struct StatusBadge: View {
         switch task.effectiveStatus { case "running": return .green; case "waiting", "error": return .orange; default: return .secondary }
     }
     var body: some View {
-        HStack(spacing: 6) { Circle().fill(tint).frame(width: 6, height: 6); Text(fresh && task.stale != true ? task.statusTitle : "状态待更新") }
+        HStack(spacing: 6) { Circle().fill(tint).frame(width: 6, height: 6); Text(fresh && task.stale != true ? task.statusTitle : L("状态待更新")) }
             .font(.custom("MiSans-Regular", size: 12)).foregroundStyle(tint)
     }
 }
@@ -89,6 +89,7 @@ private struct StatusBadge: View {
 struct RootView: View {
     @EnvironmentObject private var store: MonitorStore
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(MonitorI18n.prefsKey) private var appLanguage = "system"
     @State private var page: MonitorPage? = .tasks
     @State private var taskSelection: String?
     @State private var search = ""
@@ -104,7 +105,9 @@ struct RootView: View {
         Group {
             if store.connected { workspace } else { LoginView() }
         }
-        .alert("Monitor", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) { Button("知道了", role: .cancel) { store.notice = nil } } message: { Text(store.notice ?? "") }
+        .id(appLanguage)
+        .onChange(of: appLanguage) { _, _ in MonitorI18n.clearCache() }
+        .alert("Monitor", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) { Button(L("知道了"), role: .cancel) { store.notice = nil } } message: { Text(L(store.notice ?? "")) }
         .onAppear {
             store.openMainWindow = { openWindow(id: "main") }
             if store.usageNavigationRequest != nil { page = .usage }
@@ -134,7 +137,7 @@ struct RootView: View {
                     }.padding(.horizontal, 14).padding(.bottom, 8).accessibilityElement(children: .combine)
                 }
                 .safeAreaInset(edge: .bottom) {
-                    HStack(spacing: 8) { Circle().fill(store.fresh ? Color.green : Color.secondary).frame(width: 6, height: 6); Text(store.fresh ? "\(store.onlineCount) 台在线" : "连接待更新").foregroundStyle(.secondary); Spacer() }
+                    HStack(spacing: 8) { Circle().fill(store.fresh ? Color.green : Color.secondary).frame(width: 6, height: 6); Text(store.fresh ? L("\(store.onlineCount) 台在线") : L("连接待更新")).foregroundStyle(.secondary); Spacer() }
                         .font(.custom("MiSans-Regular", size: 12)).padding(18)
                 }
         } detail: {
@@ -152,11 +155,11 @@ struct RootView: View {
                             ).id(store.tokenFingerprint + id)
                         } else {
                             ContentUnavailableView {
-                                Label("选择一个任务", systemImage: "square.stack.3d.up")
+                                Label(L("选择一个任务"), systemImage: "square.stack.3d.up")
                             } description: {
-                                Text("查看最终结果、继续回复，或选择电脑与项目目录直接远程发起新任务")
+                                Text(L("查看最终结果、继续回复，或选择电脑与项目目录直接远程发起新任务"))
                             } actions: {
-                                Button("新建远程任务") {
+                                Button(L("新建远程任务")) {
                                     newTaskPreferredDevice = nil
                                     newTaskPreferredProject = nil
                                     showingNewTask = true
@@ -306,7 +309,7 @@ struct RootView: View {
                         HStack(spacing: 4) {
                             Image(systemName: byProject ? "folder.fill" : "folder")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text("按项目")
+                            Text(L("按项目"))
                                 .font(.custom("MiSans-Regular", size: 11.5))
                         }
                         .foregroundStyle(byProject ? Color.accentColor : Color.secondary)
@@ -347,10 +350,10 @@ struct RootView: View {
                 }
             }
             .listStyle(.inset)
-            .overlay { if filteredTasks.isEmpty { ContentUnavailableView(search.isEmpty ? "这里很清爽" : "没有找到任务", systemImage: "tray", description: Text(search.isEmpty ? "切换任务范围，查看其他工作" : "试试其他关键词")) } }
+            .overlay { if filteredTasks.isEmpty { ContentUnavailableView(L(search.isEmpty ? "这里很清爽" : "没有找到任务"), systemImage: "tray", description: Text(L(search.isEmpty ? "切换任务范围，查看其他工作" : "试试其他关键词"))) } }
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "搜索任务")
-        .navigationTitle("工作台")
+        .searchable(text: $search, placement: .toolbar, prompt: L("搜索任务"))
+        .navigationTitle(L("工作台"))
     }
 
     private func projectSectionHeader(_ group: ProjectGroupItem) -> some View {
@@ -405,6 +408,7 @@ struct RootView: View {
 @MainActor
 private struct LoginView: View {
     @EnvironmentObject var store: MonitorStore
+    @AppStorage(MonitorI18n.prefsKey) private var appLanguage = "system"
     @State private var serverDraft = ""
     @State private var editingServer = false
     @State private var copiedLink = false
@@ -428,8 +432,8 @@ private struct LoginView: View {
                 if let image = MonitorResources.image("AppIcon") {
                     Image(nsImage: image).resizable().scaledToFit().frame(width: 72, height: 72)
                 }
-                Text("工作，尽在眼前").font(.custom("MiSans-Regular", size: 30)).fontWeight(.semibold)
-                Text(envLocked && store.origin.isEmpty
+                Text(L("工作，尽在眼前")).font(.custom("MiSans-Regular", size: 30)).fontWeight(.semibold)
+                Text(L(envLocked && store.origin.isEmpty
                      ? "环境变量 MONITOR_SERVER_URL 无效，请改为有效的 HTTPS 根地址后重启 Monitor。"
                      : store.pendingLogin
                      ? "请在打开的浏览器页面确认本次连接，确认后自动进入工作台"
@@ -437,14 +441,14 @@ private struct LoginView: View {
                      ? (store.qrLogin?.includeCollector == true
                         ? "打开手机 Monitor 点右上角「扫一扫」，一键登录并连接这台 Mac"
                         : "打开手机 Monitor 点右上角「扫一扫」，确认登录桌面端")
-                     : "查看每台电脑上的 Claude Code、Codex 与 Antigravity")
+                     : "查看每台电脑上的 Claude Code、Codex 与 Antigravity"))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
 
                 if showingEditor {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("自建服务器 HTTPS 地址")
+                        Text(L("自建服务器 HTTPS 地址"))
                             .font(.custom("MiSans-Regular", size: 13))
                             .foregroundStyle(.secondary)
                         TextField("https://monitor.example.com", text: $serverDraft)
@@ -492,7 +496,7 @@ private struct LoginView: View {
                         } label: {
                             HStack(spacing: 8) {
                                 if store.qrBusy { ProgressView().controlSize(.small) }
-                                Text("扫码登录")
+                                Text(L("扫码登录"))
                             }
                             .frame(width: 150)
                         }
@@ -500,7 +504,7 @@ private struct LoginView: View {
                         .controlSize(.large)
                         .disabled(!canSubmitLogin || store.qrBusy)
 
-                        Button("浏览器登录") {
+                        Button(L("浏览器登录")) {
                             Task {
                                 await store.beginLogin(serverInput: serverDraft)
                                 if !store.origin.isEmpty { editingServer = false }
@@ -586,14 +590,14 @@ private struct LoginView: View {
                         }
 
                         HStack(spacing: 18) {
-                            Button(store.qrLogin == nil ? "生成二维码" : "刷新二维码") {
+                            Button(L(store.qrLogin == nil ? "生成二维码" : "刷新二维码")) {
                                 Task { await store.startQRLogin() }
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color.accentColor)
                             .disabled(store.qrBusy || store.loginBusy)
 
-                            Button("改用浏览器确认登录") {
+                            Button(L("改用浏览器确认登录")) {
                                 Task { await store.beginLogin() }
                             }
                             .buttonStyle(.plain)
@@ -603,6 +607,22 @@ private struct LoginView: View {
                         .font(.custom("MiSans-Regular", size: 13))
                     }
                 }
+
+                HStack(spacing: 14) {
+                    Picker(L("界面语言"), selection: $appLanguage) {
+                        ForEach(MonitorI18n.supportedPreferences, id: \.self) { code in
+                            Text(MonitorI18n.preferenceLabel(code)).tag(code)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    Text("·").foregroundStyle(.secondary)
+                    Button(L("隐私政策")) { store.openPrivacyPolicy() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                }
+                .font(.custom("MiSans-Regular", size: 12.5))
+                .padding(.top, 6)
             }
             .padding(36)
             .onAppear {
@@ -1769,8 +1789,10 @@ private struct PairingCodeView: View {
 private struct AccountView: View {
     let onUsage: () -> Void
     @EnvironmentObject var store: MonitorStore
+    @AppStorage(MonitorI18n.prefsKey) private var appLanguage = "system"
     @State private var editing = false
     @State private var confirmingLogout = false
+    @State private var confirmingDeleteAccount = false
     @State private var showingAlerts = false
     var body: some View {
         ScrollView {
@@ -1779,41 +1801,71 @@ private struct AccountView: View {
                     HStack(spacing: 18) {
                         AvatarView(dataURL: store.account?.user.avatar ?? "", size: 64)
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(store.account?.user.name ?? "我的账号").font(.custom("MiSans-Regular", size: 23)).fontWeight(.medium)
+                            Text(store.account?.user.name ?? L("我的账号")).font(.custom("MiSans-Regular", size: 23)).fontWeight(.medium)
                             Text(store.account?.user.username ?? "").foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
                     }
                 }
-                Button("编辑资料", systemImage: "pencil") { editing = true }.controlSize(.large).disabled(store.account == nil)
-                Button("用量", systemImage: "chart.bar.xaxis", action: onUsage).controlSize(.large)
-                Button("额度提醒", systemImage: "bell") { showingAlerts = true }.controlSize(.large)
+                GlassCard {
+                    HStack {
+                        Label(L("界面语言"), systemImage: "globe")
+                            .font(.custom("MiSans-Regular", size: 15))
+                            .fontWeight(.medium)
+                        Spacer()
+                        Picker(L("界面语言"), selection: $appLanguage) {
+                            ForEach(MonitorI18n.supportedPreferences, id: \.self) { code in
+                                Text(MonitorI18n.preferenceLabel(code)).tag(code)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 190)
+                    }
+                }
+                Button(L("编辑资料"), systemImage: "pencil") { editing = true }.controlSize(.large).disabled(store.account == nil)
+                Button(L("用量"), systemImage: "chart.bar.xaxis", action: onUsage).controlSize(.large)
+                Button(L("额度提醒"), systemImage: "bell") { showingAlerts = true }.controlSize(.large)
                 if let connections = store.account?.nativeDevices, !connections.isEmpty {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 17) {
-                            Text("已登录设备").font(.custom("MiSans-Regular", size: 18)).fontWeight(.medium)
+                            Text(L("已登录设备")).font(.custom("MiSans-Regular", size: 18)).fontWeight(.medium)
                             ForEach(connections) { connection in
-                                HStack { Text(connection.name); Spacer(); if connection.current == true { Text("当前").foregroundStyle(.secondary) } }
+                                HStack { Text(connection.name); Spacer(); if connection.current == true { Text(L("当前")).foregroundStyle(.secondary) } }
                             }
                         }
                     }
                 }
-                Button("退出登录", role: .destructive) { confirmingLogout = true }.disabled(store.mutating)
+                HStack(spacing: 16) {
+                    Button(L("退出登录"), role: .destructive) { confirmingLogout = true }.disabled(store.mutating)
+                    Button(L("注销并删除账号"), role: .destructive) { confirmingDeleteAccount = true }.disabled(store.mutating)
+                }
                 GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("开源与许可").font(.custom("MiSans-Regular", size: 18)).fontWeight(.medium)
-                        Text("本应用使用 MiSans 字体，由小米提供，按 MiSans 字体知识产权许可协议授权。Monitor 源码采用 MIT；第三方组件和商标遵循各自条款。")
+                        Text(L("开源与许可")).font(.custom("MiSans-Regular", size: 18)).fontWeight(.medium)
+                        Text(L("本应用使用 MiSans 字体，由小米提供，按 MiSans 字体知识产权许可协议授权。Monitor 源码采用 MIT；第三方组件和商标遵循各自条款。"))
                             .font(.custom("MiSans-Regular", size: 14)).foregroundStyle(.secondary)
-                        Link("查看开源与第三方许可", destination: URL(string: "https://github.com/Makabaka-zxh/agent-monitor/blob/main/THIRD_PARTY_NOTICES.md")!)
+                        HStack(spacing: 14) {
+                            Button(L("隐私政策")) { store.openPrivacyPolicy() }
+                                .buttonStyle(.link)
+                            Text("·").foregroundStyle(.secondary)
+                            Link(L("查看开源与第三方许可"), destination: URL(string: "https://github.com/Makabaka-zxh/agent-monitor/blob/main/THIRD_PARTY_NOTICES.md")!)
+                        }
                     }
                 }
             }.padding(28).frame(maxWidth: 780).frame(maxWidth: .infinity)
         }
-        .navigationTitle("我的")
+        .navigationTitle(L("我的"))
         .task { await store.refreshAccount() }
         .sheet(isPresented: $editing) { ProfileEditor(profile: store.account?.user) }
         .sheet(isPresented: $showingAlerts) { UsageAlertSettingsView(alerts: store.usageAlerts) }
-        .confirmationDialog("退出这台 Mac 的登录？", isPresented: $confirmingLogout) { Button("退出登录", role: .destructive) { Task { await store.logout() } }; Button("取消", role: .cancel) {} }
+        .confirmationDialog(L("退出这台 Mac 的登录？"), isPresented: $confirmingLogout) { Button(L("退出登录"), role: .destructive) { Task { await store.logout() } }; Button(L("取消"), role: .cancel) {} }
+        .confirmationDialog(L("注销并删除账号"), isPresented: $confirmingDeleteAccount, titleVisibility: .visible) {
+            Button(L("确认永久删除账号"), role: .destructive) { Task { await store.deleteAccount() } }
+            Button(L("取消"), role: .cancel) {}
+        } message: {
+            Text(L("永久删除此服务器上的账号、所有已配对电脑连接、会话历史与本地凭证。此操作不可撤销。"))
+        }
     }
 }
 

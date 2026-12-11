@@ -133,6 +133,12 @@ class ArchiveChanges(BaseModel):
     archived: StrictBool
 
 
+class AccountDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: StrictBool = True
+    password: str | None = Field(default=None, max_length=200)
+
+
 class QRPairingConsent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     consent_version: str = Field(max_length=40)
@@ -587,6 +593,26 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         store.revoke_session(session["id"])
         response.delete_cookie(COOKIE, path="/", httponly=True, secure=secure_cookie, samesite="strict")
         return {"ok": True}
+
+    @app.post("/api/account/delete")
+    def delete_account(
+        request: Request,
+        response: Response,
+        payload: AccountDeleteRequest | None = None,
+        session=Depends(authenticated),
+    ):
+        if payload is not None and not payload.confirm:
+            raise HTTPException(400, "请确认永久删除账号")
+        if payload is not None and payload.password:
+            login_bucket = (rate_key(request), "login")
+            attempts.check(login_bucket, 8, 60)
+            if not store.verify_password(session["username"], payload.password):
+                raise HTTPException(403, "账号或密码不正确")
+            attempts.release(login_bucket)
+        result = store.delete_account()
+        usage.clear_all()
+        response.delete_cookie(COOKIE, path="/", httponly=True, secure=secure_cookie, samesite="strict")
+        return result
 
     @app.get("/api/snapshot")
     def snapshot(session=Depends(authenticated)):

@@ -334,4 +334,37 @@ final class MonitorTests: XCTestCase {
         XCTAssertEqual(streamRes.items?.count, 4)
         XCTAssertEqual(streamRes.items?.last?.kind, "assistant")
     }
+
+    func testMonitorI18nFiveLanguagesAndAccountDeleteEndpoint() throws {
+        defer { MonitorI18n.setLanguageForTesting(nil) }
+
+        let delURL = try Endpoint.accountDelete.url(origin: testOrigin)
+        XCTAssertEqual(delURL.path, "/api/native/account/delete")
+        XCTAssertNil(delURL.query)
+
+        MonitorI18n.setLanguageForTesting("en")
+        XCTAssertEqual(MonitorI18n.currentLanguage, "en")
+        XCTAssertEqual(L("工作台"), "Workbench")
+        XCTAssertEqual(L("注销并删除账号"), "Delete Account & Data")
+        XCTAssertEqual(L("隐私政策"), "Privacy Policy")
+        XCTAssertEqual(L("12.5 万"), "125.0K")
+
+        MonitorI18n.setLanguageForTesting("zh-TW")
+        XCTAssertEqual(MonitorI18n.currentLanguage, "zh-TW")
+        XCTAssertEqual(L("注销并删除账号"), "註銷並刪除帳號")
+        XCTAssertEqual(L("隐私政策"), "隱私權政策")
+        XCTAssertTrue(L("12.5 万").contains("12.5 萬"))
+
+        MonitorI18n.setLanguageForTesting("ja")
+        XCTAssertEqual(MonitorI18n.currentLanguage, "ja")
+        XCTAssertEqual(L("工作台"), "ワークベンチ")
+        XCTAssertEqual(L("隐私政策"), "プライバシーポリシー")
+        XCTAssertEqual(L("12.5 万"), "12.5万")
+
+        MonitorI18n.setLanguageForTesting("ko")
+        XCTAssertEqual(MonitorI18n.currentLanguage, "ko")
+        XCTAssertEqual(L("工作台"), "워크벤치")
+        XCTAssertEqual(L("隐私政策"), "개인정보처리방침")
+        XCTAssertEqual(L("12.5 万"), "12.5만")
+    }
 }

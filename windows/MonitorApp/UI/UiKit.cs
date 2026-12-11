@@ -739,7 +739,7 @@ public static class UiKit
 
         var brandText = new TextBlock
         {
-            Text = MonitorTask.BrandFor(tool),
+            Text = AppI18n.Tr(MonitorTask.BrandFor(tool)),
             FontFamily = AppFont,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
@@ -868,7 +868,7 @@ public static class UiKit
             FontWeight = FontWeights.Bold,
             Foreground = active ? accent : MutedBrush
         });
-        txt.Inlines.Add(new System.Windows.Documents.Run(" · " + chineseLabel)
+        txt.Inlines.Add(new System.Windows.Documents.Run(" · " + AppI18n.Tr(chineseLabel))
         {
             FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = active ? accent : MutedBrush
@@ -1249,7 +1249,7 @@ public static class UiKit
         }
     }
 
-    public static TextBlock Heading(string text, double size = 18) => new()
+    public static TextBlock RawHeading(string text, double size = 18) => new()
     {
         Text = text,
         FontFamily = AppFont,
@@ -1259,7 +1259,10 @@ public static class UiKit
         TextWrapping = TextWrapping.Wrap
     };
 
-    public static TextBlock Body(string text, double size = 13.5, Brush? color = null) => new()
+    public static TextBlock Heading(string text, double size = 18) =>
+        RawHeading(text.Length <= 240 ? AppI18n.Tr(text) : text, size);
+
+    public static TextBlock RawBody(string text, double size = 13.5, Brush? color = null) => new()
     {
         Text = text,
         FontFamily = AppFont,
@@ -1268,6 +1271,9 @@ public static class UiKit
         TextWrapping = TextWrapping.Wrap,
         LineHeight = size * 1.42
     };
+
+    public static TextBlock Body(string text, double size = 13.5, Brush? color = null) =>
+        RawBody(text.Length <= 320 ? AppI18n.Tr(text) : text, size, color);
 
     public static Button PrimaryButton(string label, Action onClick, bool enabled = true, string? glyph = null)
     {
@@ -1392,7 +1398,7 @@ public static class UiKit
             Opacity = enabled ? 1.0 : 0.4
         };
         var btn = BareButton(border, onClick, enabled);
-        btn.ToolTip = tooltip;
+        btn.ToolTip = AppI18n.Tr(tooltip);
         if (enabled)
         {
             btn.MouseEnter += (_, _) =>
@@ -1545,7 +1551,7 @@ public static class UiKit
         };
 
         var btn = BareButton(bd, onClick, true);
-        btn.ToolTip = tooltip;
+        btn.ToolTip = AppI18n.Tr(tooltip);
         btn.MouseEnter += (_, _) =>
         {
             bd.Background = hoverFill;
@@ -1621,7 +1627,7 @@ public static class UiKit
     {
         var txt = new TextBlock
         {
-            Text = label,
+            Text = AppI18n.Tr(label),
             FontFamily = AppFont,
             FontSize = 13,
             FontWeight = weight,
@@ -1649,7 +1655,7 @@ public static class UiKit
     {
         var text = new TextBlock
         {
-            Text = label,
+            Text = AppI18n.Tr(label),
             FontFamily = AppFont,
             FontSize = 12.5,
             Foreground = color ?? AccentBrush,
@@ -1759,7 +1765,7 @@ public static class UiKit
 
             var txt = new TextBlock
             {
-                Text = label,
+                Text = AppI18n.Tr(label),
                 FontFamily = AppFont,
                 FontSize = compact ? 11.5 : 12.5,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
@@ -1845,7 +1851,7 @@ public static class UiKit
             var (label, selected, onClick) = items[i];
             var txt = new TextBlock
             {
-                Text = label,
+                Text = AppI18n.Tr(label),
                 FontFamily = AppFont,
                 FontSize = fontSize,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium,
@@ -1897,7 +1903,7 @@ public static class UiKit
     {
         var txt = new TextBlock
         {
-            Text = text,
+            Text = AppI18n.Tr(text),
             FontFamily = AppFont,
             FontSize = 11.4,
             FontWeight = FontWeights.Medium,
@@ -1941,6 +1947,7 @@ public static class UiKit
 
     public static void SetButtonState(Button btn, string label, bool enabled, bool primary = true)
     {
+        var localized = AppI18n.Tr(label);
         btn.IsEnabled = enabled;
         btn.Cursor = enabled ? Cursors.Hand : Cursors.Arrow;
         if (btn.Content is Border border)
@@ -1954,14 +1961,14 @@ public static class UiKit
             var targetFg = primary ? (enabled ? OnAccentBrush : MutedBrush) : null;
             if (border.Child is TextBlock tb)
             {
-                tb.Text = label;
+                tb.Text = localized;
                 if (targetFg is not null) tb.Foreground = targetFg;
             }
             else if (border.Child is StackPanel sp)
             {
                 if (sp.Children.OfType<TextBlock>().FirstOrDefault() is { } rowTb)
                 {
-                    rowTb.Text = label;
+                    rowTb.Text = localized;
                     if (targetFg is not null) rowTb.Foreground = targetFg;
                 }
                 if (targetFg is not null && sp.Children.OfType<MonitorIcon>().FirstOrDefault() is { } rowIcon)
@@ -2016,7 +2023,7 @@ public static class UiKit
         return new TextBox
         {
             Text = initial,
-            Tag = placeholder,
+            Tag = AppI18n.Tr(placeholder),
             Template = template,
             FontFamily = AppFont,
             FontSize = 13.5,
@@ -2156,7 +2163,7 @@ public static class UiKit
         {
             Content = new TextBlock
             {
-                Text = label,
+                Text = AppI18n.Tr(label),
                 FontFamily = AppFont,
                 FontSize = 13.0,
                 Foreground = TextBrush,
@@ -2239,7 +2246,7 @@ public static class UiKit
         var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(new TextBlock
         {
-            Text = title,
+            Text = AppI18n.Tr(title),
             FontFamily = AppFont,
             FontSize = 13.5,
             FontWeight = FontWeights.Medium,
@@ -2250,7 +2257,7 @@ public static class UiKit
         {
             left.Children.Add(new TextBlock
             {
-                Text = subtitle,
+                Text = AppI18n.Tr(subtitle),
                 FontFamily = AppFont,
                 FontSize = 11.5,
                 Foreground = MutedBrush,

@@ -985,6 +985,32 @@ public sealed class MonitorController : IDisposable
         }
     }
 
+    public async Task<bool> DeleteAccountAsync()
+    {
+        if (_credential is not { } login || Mutating) return false;
+        Mutating = true;
+        NotifyChanged();
+        try
+        {
+            await Api.MutateAsync(
+                Origin,
+                "/api/native/account/delete",
+                System.Net.Http.HttpMethod.Post,
+                new Dictionary<string, object?> { ["confirm"] = true },
+                token: login.Token);
+            Invalidate(login.Token);
+            Notice = AppI18n.Tr("账号及关联数据已永久删除");
+            NotifyChanged();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Mutating = false;
+            HandleApiError(ex, login.Token, showAlert: true);
+            return false;
+        }
+    }
+
     public void Invalidate(string token)
     {
         if (_credential?.Token != token) return;

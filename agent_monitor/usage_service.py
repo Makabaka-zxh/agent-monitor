@@ -652,6 +652,12 @@ class UsageService:
                     task["usage"] = copy.deepcopy(self.tasks[task["id"]])
         return snapshot
 
+    def clear_all(self) -> None:
+        self.ledger.clear_all()
+        with self.lock:
+            self._claude_check = None
+        self.refresh()
+
     def close(self):
         if self._claude_executor is not None:
             self._claude_executor.shutdown(wait=True)

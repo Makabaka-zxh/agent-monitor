@@ -3,19 +3,19 @@ import Foundation
 enum ToolFilter: String, CaseIterable, Identifiable {
     case all, claude, codex, antigravity
     var id: String { rawValue }
-    var title: String { switch self { case .all: "全部"; case .claude: "Claude Code"; case .codex: "Codex"; case .antigravity: "Antigravity" } }
-    var shortTitle: String { switch self { case .all: "全部"; case .claude: "Claude"; case .codex: "Codex"; case .antigravity: "Antigravity" } }
+    var title: String { switch self { case .all: L("全部"); case .claude: "Claude Code"; case .codex: "Codex"; case .antigravity: "Antigravity" } }
+    var shortTitle: String { switch self { case .all: L("全部"); case .claude: "Claude"; case .codex: "Codex"; case .antigravity: "Antigravity" } }
 }
 enum TaskScope: String, CaseIterable, Identifiable {
     case active, all, archived
     var id: String { rawValue }
-    var title: String { switch self { case .active: "进行中"; case .all: "全部任务"; case .archived: "已归档" } }
-    var shortTitle: String { switch self { case .active: "进行中"; case .all: "全部"; case .archived: "已归档" } }
+    var title: String { switch self { case .active: L("进行中"); case .all: L("全部任务"); case .archived: L("已归档") } }
+    var shortTitle: String { switch self { case .active: L("进行中"); case .all: L("全部"); case .archived: L("已归档") } }
 }
 enum TaskViewMode: String, CaseIterable, Identifiable {
     case list, projects
     var id: String { rawValue }
-    var title: String { self == .projects ? "按项目" : "列表" }
+    var title: String { self == .projects ? L("按项目") : L("列表") }
 }
 
 struct TaskUsageSummary: Decodable, Hashable {
@@ -82,15 +82,15 @@ struct MonitorTask: Decodable, Identifiable, Hashable {
         !effectivePendingKind.isEmpty ? "waiting" : status
     }
     var statusTitle: String {
-        if effectivePendingKind == "question" { return "等待回答" }
-        if effectivePendingKind == "approval" { return "等待批准" }
+        if effectivePendingKind == "question" { return L("等待回答") }
+        if effectivePendingKind == "approval" { return L("等待批准") }
         switch status {
-        case "running": return "进行中"
-        case "waiting": return "待处理"
-        case "completed": return "已完成"
-        case "idle": return "待命"
-        case "error": return "需要关注"
-        default: return "状态未知"
+        case "running": return L("进行中")
+        case "waiting": return L("待处理")
+        case "completed": return L("已完成")
+        case "idle": return L("待命")
+        case "error": return L("需要关注")
+        default: return L("状态未知")
         }
     }
     func matches(tool filter: ToolFilter, scope: TaskScope, fresh: Bool) -> Bool {

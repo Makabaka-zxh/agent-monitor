@@ -378,6 +378,33 @@ public partial class MainWindow : Window
                 await Task.Delay(180);
                 CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_11_dark_compact_nano.png"), Width, Height, applyWindowSize: true);
                 ToggleCompactMode();
+
+                // English (en) end-to-end 5-language visual verification (Workbench + Usage + Account)
+                var enUi = _controller.ReadUiSettings();
+                enUi.ThemeMode = "light";
+                enUi.BackgroundMode = "cloud";
+                enUi.Language = "en";
+                _controller.SaveUiSettings(enUi);
+                SyncTheme(applyDwm: true);
+                SwitchPage(NavPage.Tasks);
+                RenderAll(forceShell: true);
+                await Task.Delay(220);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_12_en_workbench.png"), 1220, 780, applyWindowSize: true);
+
+                _usageTopTab = "tokens";
+                SwitchPage(NavPage.Usage);
+                _lastUsageSignature = "";
+                RenderAll(forceShell: false);
+                await Task.Delay(200);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_13_en_usage_tokens.png"), 1220, 780, applyWindowSize: true);
+                _usageTopTab = "quota";
+
+                _accountScrollOffset = 0;
+                SwitchPage(NavPage.Account);
+                _lastAccountSignature = "";
+                RenderAll(forceShell: false);
+                await Task.Delay(200);
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_14_en_account.png"), 1220, 780, applyWindowSize: true);
             }
 
             var banner = NotificationBanner.BuildBannerVisual(
@@ -394,7 +421,12 @@ public partial class MainWindow : Window
         }
         finally
         {
-            try { _controller.SaveUiSettings(originalUi); } catch { }
+            try
+            {
+                _controller.SaveUiSettings(originalUi);
+                AppI18n.SetPreference(originalUi.Language);
+            }
+            catch { }
             _allowExit = true;
             Close();
             Application.Current?.Shutdown(0);
@@ -448,6 +480,7 @@ public partial class MainWindow : Window
     private void SyncTheme(bool applyDwm = true, bool rebuildBackdrop = true)
     {
         var ui = _controller.ReadUiSettings();
+        AppI18n.SetPreference(ui.Language);
         var dark = ui.ThemeMode switch
         {
             "dark" => true,
@@ -589,7 +622,7 @@ public partial class MainWindow : Window
     private void RebuildTitleBar(bool force = false)
     {
         var effectiveW = ActualWidth > 180 ? ActualWidth : Width;
-        var titleSig = $"{_controller.Connected}|{_compactMode}|{Topmost}|{WindowState}|{_controller.IsFresh}|{_controller.OnlineDeviceCount}|{(effectiveW < 340 ? 0 : effectiveW < 348 ? 1 : 2)}|{UiKit.IsDark}";
+        var titleSig = $"{AppI18n.CurrentLanguage}|{_controller.Connected}|{_compactMode}|{Topmost}|{WindowState}|{_controller.IsFresh}|{_controller.OnlineDeviceCount}|{(effectiveW < 340 ? 0 : effectiveW < 348 ? 1 : 2)}|{UiKit.IsDark}";
         if (!force && TitleBarHost.Child is not null && titleSig == _lastTitleBarSignature)
             return;
         _lastTitleBarSignature = titleSig;
@@ -638,7 +671,7 @@ public partial class MainWindow : Window
         if (_compactMode && _controller.Connected)
         {
             var online = _controller.IsFresh && _controller.OnlineDeviceCount > 0;
-            var statusTip = _controller.IsFresh ? $"{_controller.OnlineDeviceCount} 台电脑在线" : "等待同步";
+            var statusTip = AppI18n.Tr(_controller.IsFresh ? $"{_controller.OnlineDeviceCount} 台电脑在线" : "等待同步");
 
             var statusRow = new StackPanel
             {
@@ -662,7 +695,7 @@ public partial class MainWindow : Window
             {
                 statusRow.Children.Add(new TextBlock
                 {
-                    Text = _controller.IsFresh ? $"{_controller.OnlineDeviceCount} 在线" : "待同步",
+                    Text = AppI18n.Tr(_controller.IsFresh ? $"{_controller.OnlineDeviceCount} 在线" : "待同步"),
                     FontFamily = UiKit.AppFont,
                     FontSize = 10.8,
                     FontWeight = FontWeights.Medium,
@@ -1075,7 +1108,8 @@ public partial class MainWindow : Window
         var ui = _controller.ReadUiSettings();
         var ta = _controller.Usage?.TokenAnalytics;
         var sb = new System.Text.StringBuilder(320);
-        sb.Append(plan.UsageColumns).Append('|')
+        sb.Append(AppI18n.CurrentLanguage).Append('|')
+          .Append(plan.UsageColumns).Append('|')
           .Append(UiKit.IsDark).Append('|')
           .Append(_usageTopTab).Append('|')
           .Append(_tokenAnalyticsWindow).Append('|')
@@ -1124,7 +1158,8 @@ public partial class MainWindow : Window
     private string ComputeDevicesPageSignature(MainShellPlan plan)
     {
         var sb = new System.Text.StringBuilder(192);
-        sb.Append(plan.DevicesColumns).Append('|')
+        sb.Append(AppI18n.CurrentLanguage).Append('|')
+          .Append(plan.DevicesColumns).Append('|')
           .Append(UiKit.IsDark).Append('|')
           .Append(_selectedDeviceId).Append('|')
           .Append(_controller.IsFresh).Append('|')
@@ -1141,7 +1176,7 @@ public partial class MainWindow : Window
     {
         var ui = _controller.ReadUiSettings();
         var u = _controller.Account?.User;
-        return $"{plan.AccountTwoColumnBento}|{UiKit.IsDark}|{ui.ThemeMode}|{ui.BackgroundMode}|{ui.WallpaperStyle}|{ui.WallpaperOpacity:F2}|{ui.WallpaperBlur:F1}|{ui.CloseToTray}|{_controller.SyncOutput}|{u?.Username}|{u?.DisplayName}|{u?.Avatar?.Length ?? 0}|{_controller.Account?.GoogleLinked}|{_controller.Account?.Sessions?.Count ?? -1}|{_controller.Account?.NativeDevices?.Count ?? -1}|{_controller.OnlineDeviceCount}|{_controller.IsFresh}";
+        return $"{AppI18n.CurrentLanguage}|{ui.Language}|{plan.AccountTwoColumnBento}|{UiKit.IsDark}|{ui.ThemeMode}|{ui.BackgroundMode}|{ui.WallpaperStyle}|{ui.WallpaperOpacity:F2}|{ui.WallpaperBlur:F1}|{ui.CloseToTray}|{_controller.SyncOutput}|{u?.Username}|{u?.DisplayName}|{u?.Avatar?.Length ?? 0}|{_controller.Account?.GoogleLinked}|{_controller.Account?.Sessions?.Count ?? -1}|{_controller.Account?.NativeDevices?.Count ?? -1}|{_controller.OnlineDeviceCount}|{_controller.IsFresh}";
     }
 
     private void RenderAll(bool forceShell)
@@ -1371,23 +1406,23 @@ public partial class MainWindow : Window
                 }
                 else if (_controller.QrBusy)
                 {
-                    var loadingBox = new Border
+                var loadingBox = new Border
+                {
+                    Width = 208,
+                    Height = 208,
+                    Background = UiKit.SoftBrush,
+                    CornerRadius = new CornerRadius(UiKit.CardRadius),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Child = new TextBlock
                     {
-                        Width = 208,
-                        Height = 208,
-                        Background = UiKit.SoftBrush,
-                        CornerRadius = new CornerRadius(UiKit.CardRadius),
+                        Text = AppI18n.Tr("正在生成登录二维码…"),
+                        FontFamily = UiKit.AppFont,
+                        FontSize = 13,
+                        Foreground = UiKit.MutedBrush,
                         HorizontalAlignment = HorizontalAlignment.Center,
-                        Child = new TextBlock
-                        {
-                            Text = "正在生成登录二维码…",
-                            FontFamily = UiKit.AppFont,
-                            FontSize = 13,
-                            Foreground = UiKit.MutedBrush,
-                            HorizontalAlignment = HorizontalAlignment.Center,
-                            VerticalAlignment = VerticalAlignment.Center
-                        }
-                    };
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
                     inner.Children.Add(loadingBox);
                 }
                 else if (!string.IsNullOrEmpty(_controller.QrError))
@@ -1408,9 +1443,49 @@ public partial class MainWindow : Window
             }
         }
 
+        var loginUi = _controller.ReadUiSettings();
+        var langSeg = UiKit.SegmentedControl(
+            AppI18n.SupportedPreferences.Select(code =>
+            {
+                var captured = code;
+                return (AppI18n.PreferenceLabel(code), loginUi.Language == code, (Action)(() =>
+                {
+                    var next = _controller.ReadUiSettings();
+                    next.Language = captured;
+                    _controller.SaveUiSettings(next);
+                    SyncTheme(applyDwm: false);
+                    RenderAll(forceShell: true);
+                }));
+            }).ToList(),
+            equalColumns: false,
+            compact: true);
+        langSeg.Margin = new Thickness(0, 18, 0, 8);
+        langSeg.HorizontalAlignment = HorizontalAlignment.Center;
+        inner.Children.Add(langSeg);
+
+        var privBtn = UiKit.LinkButton("隐私政策", OpenPrivacyPolicy, color: UiKit.MutedBrush);
+        privBtn.HorizontalAlignment = HorizontalAlignment.Center;
+        inner.Children.Add(privBtn);
+
         cardStack.Children.Add(UiKit.ElevatedGlass(inner, 32, UiKit.CardRadius));
         outer.Children.Add(cardStack);
         return outer;
+    }
+
+    private void OpenPrivacyPolicy()
+    {
+        if (!string.IsNullOrEmpty(_controller.Origin))
+        {
+            MonitorController.OpenBrowserUrl($"{_controller.Origin}/privacy.html?lang={Uri.EscapeDataString(AppI18n.CurrentLanguage)}");
+            return;
+        }
+        Dialogs.ShowMessage(
+            this,
+            "隐私政策",
+            "Agent Monitor 采用自托管架构，无任何第三方广告或追踪 SDK。\n\n" +
+            "• 账号与同步记录仅存储在您自己部署的个人同步服务中；\n" +
+            "• 桌面端凭据使用 Windows DPAPI 当前用户加密保存在本机；\n" +
+            "• 登录后随时可在「我的 → 注销并删除账号」一键永久删除全部账号及关联数据。");
     }
 
     // ==================== LIQUID GLASS DESKTOP HUD (COMPACT MINI-WINDOW) ====================
@@ -1570,7 +1645,7 @@ public partial class MainWindow : Window
                         Opacity = 0.88,
                         Child = new TextBlock
                         {
-                            Text = contLabel,
+                            Text = AppI18n.Tr(contLabel),
                             FontFamily = UiKit.AppFont,
                             FontSize = 10.0,
                             Foreground = contState == "continuable" ? UiKit.AccentBrush : UiKit.MutedBrush
@@ -1638,16 +1713,16 @@ public partial class MainWindow : Window
                 if (expandedDetail && task.Usage is { TotalTokens: > 0 } tu)
                 {
                     if (tu.InputTokens is > 0 && tu.OutputTokens is > 0)
-                        rightMetaParts.Add($"入 {UsageFormatting.CompactTokens(tu.InputTokens)} · 出 {UsageFormatting.CompactTokens(tu.OutputTokens)}");
+                        rightMetaParts.Add(AppI18n.Tr($"输入 {UsageFormatting.CompactTokens(tu.InputTokens)} · 输出 {UsageFormatting.CompactTokens(tu.OutputTokens)}"));
                     else
-                        rightMetaParts.Add($"{UsageFormatting.CompactTokens(tu.TotalTokens)} Token");
+                        rightMetaParts.Add(AppI18n.Tr($"{UsageFormatting.CompactTokens(tu.TotalTokens)} Token"));
                 }
                 else if (task.Usage?.TotalTokens is > 0)
                 {
-                    rightMetaParts.Add(UsageFormatting.CompactTokens(task.Usage.TotalTokens));
+                    rightMetaParts.Add(AppI18n.Tr(UsageFormatting.CompactTokens(task.Usage.TotalTokens)));
                 }
                 if (!string.IsNullOrEmpty(task.UpdatedAt))
-                    rightMetaParts.Add(UsageFormatting.RelativeTime(task.UpdatedAt));
+                    rightMetaParts.Add(AppI18n.Tr(UsageFormatting.RelativeTime(task.UpdatedAt)));
                 if (rightMetaParts.Count > 0)
                 {
                     var rightMeta = new TextBlock
@@ -1700,7 +1775,7 @@ public partial class MainWindow : Window
                     SnapsToDevicePixels = true,
                     Child = new TextBlock
                     {
-                        Text = label,
+                        Text = AppI18n.Tr(label),
                         FontFamily = UiKit.AppFont,
                         FontSize = isNano ? 10.2 : 10.8,
                         FontWeight = FontWeights.SemiBold,
@@ -1713,7 +1788,7 @@ public partial class MainWindow : Window
                     if (enabled) onClick();
                 });
                 pBtn.IsEnabled = enabled;
-                if (!string.IsNullOrEmpty(tooltip)) pBtn.ToolTip = tooltip;
+                if (!string.IsNullOrEmpty(tooltip)) pBtn.ToolTip = AppI18n.Tr(tooltip);
                 if (enabled)
                 {
                     pBtn.MouseEnter += (_, _) => pillBd.Background = UiKit.GlassCardHoverBrush;
@@ -1936,8 +2011,8 @@ public partial class MainWindow : Window
 
             var qTitleBlock = new TextBlock
             {
-                Text = titleText,
-                ToolTip = titleText,
+                Text = AppI18n.Tr(titleText),
+                ToolTip = AppI18n.Tr(titleText),
                 FontFamily = UiKit.AppFont,
                 FontSize = isNano ? 11.2 : 11.5,
                 FontWeight = !string.IsNullOrEmpty(toolIcon) ? FontWeights.Medium : FontWeights.Normal,
@@ -1952,7 +2027,7 @@ public partial class MainWindow : Window
 
             var qPct = new TextBlock
             {
-                Text = $"剩余 {UsageFormatting.Percentage(rem)}",
+                Text = AppI18n.Tr($"剩余 {UsageFormatting.Percentage(rem)}"),
                 FontFamily = UiKit.AppFont,
                 FontSize = isNano ? 11.2 : 11.5,
                 FontWeight = FontWeights.SemiBold,
@@ -1973,7 +2048,7 @@ public partial class MainWindow : Window
 
             var resetBlock = new TextBlock
             {
-                Text = UsageFormatting.ResetText(q, now),
+                Text = AppI18n.Tr(UsageFormatting.ResetText(q, now)),
                 FontFamily = UiKit.AppFont,
                 FontSize = 10.2,
                 Foreground = UiKit.MutedBrush,
@@ -1995,8 +2070,8 @@ public partial class MainWindow : Window
                             : UiKit.MutedBrush;
                 var paceBlock = new TextBlock
                 {
-                    Text = pace.CompactLabel,
-                    ToolTip = $"线性时间基准剩余 {UsageFormatting.Percentage(pace.IdealRemainingPercent)} · {pace.Label}",
+                    Text = AppI18n.Tr(pace.CompactLabel),
+                    ToolTip = AppI18n.Tr($"线性时间基准剩余 {UsageFormatting.Percentage(pace.IdealRemainingPercent)} · {pace.Label}"),
                     FontFamily = UiKit.AppFont,
                     FontSize = 10.0,
                     FontWeight = pace.IsWarning ? FontWeights.SemiBold : FontWeights.Normal,
@@ -2077,15 +2152,48 @@ public partial class MainWindow : Window
 
             var maxTok = Math.Max(1L, dayTotals.Max());
             var weekSum = dayTotals.Sum();
-            string WeekdayShort(DayOfWeek dow) => dow switch
+            string WeekdayShort(DayOfWeek dow) => AppI18n.CurrentLanguage switch
             {
-                DayOfWeek.Monday => "一",
-                DayOfWeek.Tuesday => "二",
-                DayOfWeek.Wednesday => "三",
-                DayOfWeek.Thursday => "四",
-                DayOfWeek.Friday => "五",
-                DayOfWeek.Saturday => "六",
-                _ => "日"
+                "en" => dow switch
+                {
+                    DayOfWeek.Monday => "Mon",
+                    DayOfWeek.Tuesday => "Tue",
+                    DayOfWeek.Wednesday => "Wed",
+                    DayOfWeek.Thursday => "Thu",
+                    DayOfWeek.Friday => "Fri",
+                    DayOfWeek.Saturday => "Sat",
+                    _ => "Sun"
+                },
+                "ja" => dow switch
+                {
+                    DayOfWeek.Monday => "月",
+                    DayOfWeek.Tuesday => "火",
+                    DayOfWeek.Wednesday => "水",
+                    DayOfWeek.Thursday => "木",
+                    DayOfWeek.Friday => "金",
+                    DayOfWeek.Saturday => "土",
+                    _ => "日"
+                },
+                "ko" => dow switch
+                {
+                    DayOfWeek.Monday => "월",
+                    DayOfWeek.Tuesday => "화",
+                    DayOfWeek.Wednesday => "수",
+                    DayOfWeek.Thursday => "목",
+                    DayOfWeek.Friday => "금",
+                    DayOfWeek.Saturday => "토",
+                    _ => "일"
+                },
+                _ => dow switch
+                {
+                    DayOfWeek.Monday => "一",
+                    DayOfWeek.Tuesday => "二",
+                    DayOfWeek.Wednesday => "三",
+                    DayOfWeek.Thursday => "四",
+                    DayOfWeek.Friday => "五",
+                    DayOfWeek.Saturday => "六",
+                    _ => "日"
+                }
             };
 
             var rootGrid = new Grid();
@@ -2097,7 +2205,7 @@ public partial class MainWindow : Window
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(new TextBlock
             {
-                Text = "近 7 日总 Token 趋势",
+                Text = AppI18n.Tr("近 7 日总 Token 趋势"),
                 FontFamily = UiKit.AppFont,
                 FontSize = 11.6,
                 FontWeight = FontWeights.SemiBold,
@@ -2106,7 +2214,7 @@ public partial class MainWindow : Window
             });
             var sumTxt = new TextBlock
             {
-                Text = $"7 日 {UsageFormatting.CompactTokens(weekSum)}",
+                Text = AppI18n.Tr($"7 日 {UsageFormatting.CompactTokens(weekSum)}"),
                 FontFamily = UiKit.AppFont,
                 FontSize = 10.8,
                 FontWeight = FontWeights.Medium,
@@ -3095,7 +3203,7 @@ public partial class MainWindow : Window
                     Grid.SetColumn(bIcon, 0);
                     topGrid.Children.Add(bIcon);
 
-                    var fullQuotaTitle = $"{lq.Brand} · {UsageFormatting.QuotaDisplayTitle(lq.Quota)}";
+                    var fullQuotaTitle = AppI18n.Tr($"{lq.Brand} · {UsageFormatting.QuotaDisplayTitle(lq.Quota)}");
                     var bTitle = new TextBlock
                     {
                         Text = fullQuotaTitle,
@@ -3122,7 +3230,7 @@ public partial class MainWindow : Window
                         VerticalAlignment = VerticalAlignment.Center,
                         Child = new TextBlock
                         {
-                            Text = $"剩余 {UsageFormatting.Percentage(rem)}",
+                            Text = AppI18n.Tr($"剩余 {UsageFormatting.Percentage(rem)}"),
                             FontFamily = UiKit.AppFont,
                             FontSize = 10.6,
                             FontWeight = FontWeights.SemiBold,
@@ -3143,15 +3251,15 @@ public partial class MainWindow : Window
                     metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                    var baseReset = UsageFormatting.ResetText(lq.Quota, now);
+                    var baseReset = AppI18n.Tr(UsageFormatting.ResetText(lq.Quota, now));
                     var resetLine = !string.IsNullOrEmpty(heroPace?.CompactLabel)
-                        ? $"{baseReset} · {heroPace.CompactLabel}"
+                        ? $"{baseReset} · {AppI18n.Tr(heroPace.CompactLabel)}"
                         : baseReset;
                     var resetTxt = new TextBlock
                     {
                         Text = resetLine,
                         ToolTip = heroPace is not null
-                            ? $"{baseReset} · 线性时间基准剩余 {UsageFormatting.Percentage(heroPace.IdealRemainingPercent)} ({heroPace.Label})"
+                            ? $"{baseReset} · {AppI18n.Tr(heroPace.Label)}"
                             : baseReset,
                         FontFamily = UiKit.AppFont,
                         FontSize = 10.6,
@@ -3168,7 +3276,7 @@ public partial class MainWindow : Window
                     {
                         var tokLabel = new TextBlock
                         {
-                            Text = $"今日 {UsageFormatting.CompactTokens(todayTotal)} Token",
+                            Text = AppI18n.Tr($"今日 {UsageFormatting.CompactTokens(todayTotal)} Token"),
                             FontFamily = UiKit.AppFont,
                             FontSize = 10.6,
                             FontWeight = FontWeights.Medium,
@@ -3868,7 +3976,7 @@ public partial class MainWindow : Window
                 FontWeight = FontWeights.SemiBold,
                 Foreground = UiKit.AccentBrush
             });
-            pageText.Inlines.Add(new System.Windows.Documents.Run($" · {activeCard.Title}")
+            pageText.Inlines.Add(new System.Windows.Documents.Run($" · {AppI18n.Tr(activeCard.Title)}")
             {
                 FontWeight = FontWeights.Normal,
                 Foreground = UiKit.MutedBrush
@@ -3876,7 +3984,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            pageText.Text = activeCard.Title;
+            pageText.Text = AppI18n.Tr(activeCard.Title);
             pageText.Foreground = UiKit.MutedBrush;
         }
 
@@ -4036,7 +4144,7 @@ public partial class MainWindow : Window
             && _controller.Tasks.Any(t => !t.Archived && t.Stale != true && t.EffectiveStatus == "waiting");
         var onlineDevCount = _controller.IsFresh ? _controller.OnlineDeviceCount : 0;
         var userLabel = _controller.Account?.User?.DisplayOrUsername;
-        var sideSig = $"{_page}|{collapsed}|{_controller.IsFresh}|{activeTaskCount}|{hasWaitingTask}|{onlineDevCount}|{userLabel}|{UiKit.IsDark}";
+        var sideSig = $"{AppI18n.CurrentLanguage}|{_page}|{collapsed}|{_controller.IsFresh}|{activeTaskCount}|{hasWaitingTask}|{onlineDevCount}|{userLabel}|{UiKit.IsDark}";
         if (!force && sideSig == _lastSidebarSignature && _sidebarNavHost is { Children.Count: > 0 })
             return;
         _lastSidebarSignature = sideSig;
@@ -4161,11 +4269,12 @@ public partial class MainWindow : Window
                         });
                     }
 
+                    var locLabel = AppI18n.Tr(label);
                     var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                     row.Children.Add(new MonitorIcon(glyph, active ? UiKit.AccentBrush : UiKit.MutedBrush, 17.5) { Margin = new Thickness(2, 0, 11, 0) });
                     row.Children.Add(new TextBlock
                     {
-                        Text = label,
+                        Text = locLabel,
                         FontFamily = UiKit.AppFont,
                         FontSize = 14,
                         FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
@@ -4191,7 +4300,10 @@ public partial class MainWindow : Window
                 var target = nav;
                 var btn = UiKit.BareButton(box, () => SwitchPage(target));
                 if (collapsed)
-                    btn.ToolTip = badgeCount > 0 ? $"{label}（{badgeCount}）" : label;
+                {
+                    var tipLabel = AppI18n.Tr(label);
+                    btn.ToolTip = badgeCount > 0 ? $"{tipLabel} ({badgeCount})" : tipLabel;
+                }
                 if (!active)
                 {
                     btn.MouseEnter += (_, _) => box.Background = UiKit.HoverBrush;
@@ -4204,9 +4316,9 @@ public partial class MainWindow : Window
         if (_sidebarBottomHost is not null)
         {
             _sidebarBottomHost.Children.Clear();
-            var onlinePart = _controller.IsFresh
+            var onlinePart = AppI18n.Tr(_controller.IsFresh
                 ? $"● {_controller.OnlineDeviceCount} 台在线"
-                : "○ 连接待更新";
+                : "○ 连接待更新");
             var fullStatus = string.IsNullOrWhiteSpace(userLabel)
                 ? onlinePart
                 : $"{onlinePart} · {userLabel}";
@@ -4245,7 +4357,7 @@ public partial class MainWindow : Window
                 miniBtn.Margin = new Thickness(0, 0, 0, 12);
                 _sidebarBottomHost.Children.Add(miniBtn);
 
-                var statusTxt = UiKit.Body(fullStatus, 12, _controller.IsFresh ? UiKit.GreenBrush : UiKit.MutedBrush);
+                var statusTxt = UiKit.RawBody(fullStatus, 12, _controller.IsFresh ? UiKit.GreenBrush : UiKit.MutedBrush);
                 statusTxt.Margin = new Thickness(6, 0, 4, 2);
                 statusTxt.TextTrimming = TextTrimming.CharacterEllipsis;
                 statusTxt.TextWrapping = TextWrapping.NoWrap;
@@ -4299,7 +4411,7 @@ public partial class MainWindow : Window
         var searchInputLayer = new Grid();
         var searchPlaceholder = new TextBlock
         {
-            Text = "搜索任务、项目或电脑",
+            Text = AppI18n.Tr("搜索任务、项目或电脑"),
             FontFamily = UiKit.AppFont,
             FontSize = 12.5,
             Foreground = UiKit.MutedBrush,
@@ -4311,7 +4423,7 @@ public partial class MainWindow : Window
         var searchBox = new TextBox
         {
             Text = _controller.SearchQuery,
-            ToolTip = "支持空格分隔多关键词组合搜索 (Ctrl + F)",
+            ToolTip = AppI18n.Tr("支持空格分隔多关键词组合搜索 (Ctrl + F)"),
             FontFamily = UiKit.AppFont,
             FontSize = 12.8,
             Foreground = UiKit.TextBrush,
@@ -4428,7 +4540,7 @@ public partial class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
                     {
-                        Text = contLabel,
+                        Text = AppI18n.Tr(contLabel),
                         FontFamily = UiKit.AppFont,
                         FontSize = 11,
                         FontWeight = isContinuable ? FontWeights.SemiBold : FontWeights.Normal,
@@ -4441,7 +4553,7 @@ public partial class MainWindow : Window
         {
             row.Children.Add(new TextBlock
             {
-                Text = " · " + UsageFormatting.RelativeTime(task.UpdatedAt),
+                Text = " · " + AppI18n.Tr(UsageFormatting.RelativeTime(task.UpdatedAt)),
                 FontFamily = UiKit.MonoFont,
                 FontSize = 11.2,
                 Foreground = UiKit.MutedBrush,
@@ -4523,7 +4635,7 @@ public partial class MainWindow : Window
         });
         row.Children.Add(new TextBlock
         {
-            Text = statusLabel,
+            Text = AppI18n.Tr(statusLabel),
             FontFamily = UiKit.AppFont,
             FontSize = 11.2,
             FontWeight = FontWeights.Medium,
@@ -4542,7 +4654,7 @@ public partial class MainWindow : Window
             Child = row
         };
         var btn = UiKit.BareButton(pill, () => SwitchPage(NavPage.Devices));
-        btn.ToolTip = "点击查看已连接电脑与采集器状态";
+        btn.ToolTip = AppI18n.Tr("点击查看已连接电脑与采集器状态");
         btn.MouseEnter += (_, _) => pill.Background = UiKit.HoverBrush;
         btn.MouseLeave += (_, _) => pill.Background = UiKit.GlassTrackBrush;
         return btn;
@@ -4557,11 +4669,12 @@ public partial class MainWindow : Window
         {
             _searchMatchSummary.Text = string.IsNullOrWhiteSpace(_controller.SearchQuery)
                 ? ""
-                : $"匹配 {visible.Count} 项";
+                : AppI18n.Tr($"匹配 {visible.Count} 项");
         }
 
         var sigBuilder = new System.Text.StringBuilder(256);
-        sigBuilder.Append(narrowList).Append('|')
+        sigBuilder.Append(AppI18n.CurrentLanguage).Append('|')
+                  .Append(narrowList).Append('|')
                   .Append(UiKit.IsDark).Append('|')
                   .Append(_controller.IsFresh).Append('|')
                   .Append(_controller.OnlineDeviceCount).Append('|')
@@ -4613,7 +4726,7 @@ public partial class MainWindow : Window
                     Padding = new Thickness(9, 3.5, 9, 3.5),
                     Child = new TextBlock
                     {
-                        Text = $"待处理 {pendingTasks.Count}",
+                        Text = AppI18n.Tr($"待处理 {pendingTasks.Count}"),
                         FontFamily = UiKit.AppFont,
                         FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
@@ -4622,7 +4735,7 @@ public partial class MainWindow : Window
                 };
                 var pendingBtn = UiKit.BareButton(pillBorder, () =>
                     Dialogs.ShowPendingTasksDialog(this, _controller, SelectTask));
-                pendingBtn.ToolTip = "查看所有在线电脑待批准或待回复选项的任务（不改动当前筛选）";
+                pendingBtn.ToolTip = AppI18n.Tr("查看所有在线电脑待批准或待回复选项的任务（不改动当前筛选）");
                 pendingBtn.MouseEnter += (_, _) => pillBorder.Background = UiKit.GlassCardHoverBrush;
                 pendingBtn.MouseLeave += (_, _) => pillBorder.Background = UiKit.GlassTrackBrush;
                 _pendingEntryHost.Content = pendingBtn;
@@ -4643,7 +4756,7 @@ public partial class MainWindow : Window
                 var countInScope = _controller.Tasks.Count(t => t.Matches(tf, _controller.Scope, _controller.IsFresh, _controller.SearchQuery));
                 var shortTitle = tf == ToolFilter.Claude
                     ? "Claude"
-                    : (narrowList && tf == ToolFilter.Antigravity ? "AGY" : tf.Title());
+                    : (narrowList && tf == ToolFilter.Antigravity ? "AGY" : AppI18n.Tr(tf.Title()));
                 var label = countInScope > 0 ? $"{shortTitle} {countInScope}" : shortTitle;
                 return (label, _controller.Tool == tf, (Action)(() => _ = _controller.SaveToolFilterAsync(target)));
             }).ToList();
@@ -4676,7 +4789,7 @@ public partial class MainWindow : Window
             var byProject = _controller.ViewMode == TaskViewMode.ByProject;
             var projPillTxt = new TextBlock
             {
-                Text = "按项目",
+                Text = AppI18n.Tr("按项目"),
                 FontFamily = UiKit.AppFont,
                 FontSize = 11.8,
                 FontWeight = byProject ? FontWeights.SemiBold : FontWeights.Medium,
@@ -4698,7 +4811,7 @@ public partial class MainWindow : Window
                 _controller.SetViewMode(byProject ? TaskViewMode.List : TaskViewMode.ByProject);
                 UpdateTasksPageInPlace(force: true);
             });
-            viewToggle.ToolTip = byProject ? "切换回按时间排序列表" : "按项目文件夹聚合展示任务";
+            viewToggle.ToolTip = AppI18n.Tr(byProject ? "切换回按时间排序列表" : "按项目文件夹聚合展示任务");
             viewToggle.HorizontalAlignment = HorizontalAlignment.Right;
             viewToggle.VerticalAlignment = VerticalAlignment.Center;
             viewToggle.Margin = new Thickness(6, 0, 0, 0);
@@ -4780,14 +4893,14 @@ public partial class MainWindow : Window
                     var topMetaGrid = new Grid();
                     topMetaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     topMetaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    var idBadge = UiKit.TaskIdentityBadge(task.Tool, task.DeviceName ?? "电脑", compactInGroup ? 14 : 15);
+                    var idBadge = UiKit.TaskIdentityBadge(task.Tool, task.DeviceName ?? AppI18n.Tr("电脑"), compactInGroup ? 14 : 15);
                     Grid.SetColumn(idBadge, 0);
                     topMetaGrid.Children.Add(idBadge);
                     if (!string.IsNullOrEmpty(task.UpdatedAt))
                     {
                         var relTxt = new TextBlock
                         {
-                            Text = UsageFormatting.RelativeTime(task.UpdatedAt),
+                            Text = AppI18n.Tr(UsageFormatting.RelativeTime(task.UpdatedAt)),
                             FontFamily = UiKit.MonoFont,
                             FontSize = 11.2,
                             Foreground = UiKit.MutedBrush,
@@ -4799,7 +4912,7 @@ public partial class MainWindow : Window
                     }
                     col.Children.Add(topMetaGrid);
 
-                    var titleBlock = UiKit.Heading(task.Title, compactInGroup ? 13.4 : 14.0);
+                    var titleBlock = UiKit.RawHeading(task.Title, compactInGroup ? 13.4 : 14.0);
                     titleBlock.LineHeight = compactInGroup ? 18 : 19;
                     titleBlock.MaxHeight = compactInGroup ? 36 : 38;
                     titleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -4848,16 +4961,16 @@ public partial class MainWindow : Window
                     var menu = new ContextMenu();
                     if (captured.SupportsReply)
                     {
-                        var handoffItem = new MenuItem { Header = "跨工具接力转交…" };
+                        var handoffItem = new MenuItem { Header = AppI18n.Tr("跨工具接力转交…") };
                         handoffItem.Click += async (_, _) => await OpenHandoffFlowAsync(captured);
                         menu.Items.Add(handoffItem);
                     }
-                    var archiveItem = new MenuItem { Header = captured.Archived ? "恢复任务" : "归档任务" };
+                    var archiveItem = new MenuItem { Header = AppI18n.Tr(captured.Archived ? "恢复任务" : "归档任务") };
                     archiveItem.Click += async (_, _) => await _controller.ArchiveTaskAsync(captured);
                     menu.Items.Add(archiveItem);
                     if (!string.IsNullOrEmpty(captured.DeviceId))
                     {
-                        var devItem = new MenuItem { Header = "查看所属电脑" };
+                        var devItem = new MenuItem { Header = AppI18n.Tr("查看所属电脑") };
                         devItem.Click += (_, _) =>
                         {
                             _selectedDeviceId = captured.DeviceId;
@@ -4928,17 +5041,17 @@ public partial class MainWindow : Window
                             DockPanel.SetDock(iconRow, Dock.Left);
                             titleRow.Children.Add(iconRow);
                         }
-                        var pTitle = UiKit.Heading(grp.ProjectName, 15.0);
+                        var pTitle = UiKit.RawHeading(grp.ProjectName, 15.0);
                         pTitle.TextWrapping = TextWrapping.NoWrap;
                         pTitle.TextTrimming = TextTrimming.CharacterEllipsis;
                         pTitle.VerticalAlignment = VerticalAlignment.Center;
                         titleRow.Children.Add(pTitle);
                         leftInfo.Children.Add(titleRow);
 
-                        var summaryParts = new List<string> { grp.DeviceName, $"{grp.Tasks.Count} 个会话" };
-                        if (grp.WaitingCount > 0) summaryParts.Add($"待处理 {grp.WaitingCount}");
-                        if (grp.RunningCount > 0) summaryParts.Add($"运行中 {grp.RunningCount}");
-                        if (grp.ErrorCount > 0) summaryParts.Add($"需关注 {grp.ErrorCount}");
+                        var summaryParts = new List<string> { grp.DeviceName, AppI18n.Tr($"{grp.Tasks.Count} 个会话") };
+                        if (grp.WaitingCount > 0) summaryParts.Add(AppI18n.Tr($"待处理 {grp.WaitingCount}"));
+                        if (grp.RunningCount > 0) summaryParts.Add(AppI18n.Tr($"运行中 {grp.RunningCount}"));
+                        if (grp.ErrorCount > 0) summaryParts.Add(AppI18n.Tr($"异常 {grp.ErrorCount}"));
                         var subLine = new TextBlock
                         {
                             Text = string.Join(" · ", summaryParts),
@@ -5041,7 +5154,7 @@ public partial class MainWindow : Window
                         Margin = new Thickness(4, 0, 4, 0),
                         Child = new TextBlock
                         {
-                            Text = hint,
+                            Text = AppI18n.Tr(hint),
                             FontFamily = UiKit.AppFont,
                             FontSize = 11.5,
                             Foreground = UiKit.MutedBrush
@@ -5395,7 +5508,7 @@ public partial class MainWindow : Window
 
             var footerControls = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _replyModelCapsuleBtn = UiKit.SecondaryButton(
-                detail.ModelSettingsSummary + " ▾",
+                AppI18n.Tr(detail.ModelSettingsSummary) + " ▾",
                 () =>
                 {
                     var currentTask = _controller.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task;
@@ -5412,7 +5525,7 @@ public partial class MainWindow : Window
                 () => PickReplyImages(detail),
                 glyph: "image");
             CompactFooterCapsule(_replyAttachImgBtn);
-            _replyAttachImgBtn.ToolTip = "选择截图或图片直传电脑会话（支持 Ctrl + V 直接粘贴截图）";
+            _replyAttachImgBtn.ToolTip = AppI18n.Tr("选择截图或图片直传电脑会话（支持 Ctrl + V 直接粘贴截图）");
             _replyAttachImgBtn.Margin = new Thickness(0, 0, 5, 2);
             _replyAttachImgBtn.VerticalAlignment = VerticalAlignment.Center;
             footerControls.Children.Add(_replyAttachImgBtn);
@@ -5425,7 +5538,7 @@ public partial class MainWindow : Window
                     await OpenHandoffFlowAsync(currentTask);
                 });
             CompactFooterCapsule(handoffBtn);
-            handoffBtn.ToolTip = "提取当前进展与代码差异，结合额度参谋跨工具接力启动新会话";
+            handoffBtn.ToolTip = AppI18n.Tr("提取当前进展与代码差异，结合额度参谋跨工具接力启动新会话");
             handoffBtn.Margin = new Thickness(0, 0, 7, 2);
             handoffBtn.VerticalAlignment = VerticalAlignment.Center;
             footerControls.Children.Add(handoffBtn);
@@ -5562,12 +5675,12 @@ public partial class MainWindow : Window
     {
         if (_replyModelCapsuleBtn is not null)
         {
-            UiKit.SetButtonState(_replyModelCapsuleBtn, detail.ModelSettingsSummary + " ▾", !detail.ReplySending, primary: false);
+            UiKit.SetButtonState(_replyModelCapsuleBtn, AppI18n.Tr(detail.ModelSettingsSummary) + " ▾", !detail.ReplySending, primary: false);
         }
         if (_replyAttachImgBtn is not null)
         {
             var imgCount = detail.DraftImages.Count;
-            var imgLabel = imgCount > 0 ? $"图片 ({imgCount})" : "图片";
+            var imgLabel = imgCount > 0 ? $"{AppI18n.Tr("图片")} ({imgCount})" : "图片";
             UiKit.SetButtonState(_replyAttachImgBtn, imgLabel, !detail.ReplySending && imgCount < QuickReplySuggestionPolicy.MaxAttachments, primary: false);
         }
         if (_replyAttachmentsHost is not null)
@@ -5650,13 +5763,14 @@ public partial class MainWindow : Window
                 : detail.CanStageReply && !detail.ReplyAvailable && string.IsNullOrEmpty(detail.ReplyReceiptTrail)
                 ? "运行中可排入接力队列"
                 : detail.ReplyMessage;
-            _replyStatusText.Text = fallback;
-            _replyStatusText.ToolTip = string.IsNullOrWhiteSpace(fallback) ? null : fallback;
-            _replyStatusText.Visibility = string.IsNullOrWhiteSpace(fallback) ? Visibility.Collapsed : Visibility.Visible;
+            var locFallback = AppI18n.Tr(fallback);
+            _replyStatusText.Text = locFallback;
+            _replyStatusText.ToolTip = string.IsNullOrWhiteSpace(locFallback) ? null : locFallback;
+            _replyStatusText.Visibility = string.IsNullOrWhiteSpace(locFallback) ? Visibility.Collapsed : Visibility.Visible;
         }
         if (_replyReceiptBadge is not null && _replyReceiptText is not null)
         {
-            _replyReceiptText.Text = detail.ReplyReceiptTrail;
+            _replyReceiptText.Text = AppI18n.Tr(detail.ReplyReceiptTrail);
             _replyReceiptText.Foreground = detail.ReplyDelivered ? UiKit.AccentBrush : UiKit.TextBrush;
             _replyReceiptBadge.Visibility = string.IsNullOrEmpty(detail.ReplyReceiptTrail)
                 ? Visibility.Collapsed
@@ -5664,7 +5778,7 @@ public partial class MainWindow : Window
         }
         if (_replyAppliedText is not null)
         {
-            _replyAppliedText.Text = detail.SettingsReceiptText;
+            _replyAppliedText.Text = AppI18n.Tr(detail.SettingsReceiptText);
             _replyAppliedText.Visibility = string.IsNullOrEmpty(detail.SettingsReceiptText)
                 ? Visibility.Collapsed
                 : Visibility.Visible;
@@ -5703,7 +5817,7 @@ public partial class MainWindow : Window
             firstLoopback?.Port ?? 0,
             firstLoopback?.LoopbackFixPrompt);
 
-        var sig = string.Join("|", chips.Select(c => c.Label + "=" + c.Prompt));
+        var sig = AppI18n.CurrentLanguage + "|" + string.Join("|", chips.Select(c => c.Label + "=" + c.Prompt));
         if (sig == _mountedQuickChipsSignature) return;
         _mountedQuickChipsSignature = sig;
 
@@ -5721,7 +5835,7 @@ public partial class MainWindow : Window
             row.Children.Add(new MonitorIcon("chevron-right", UiKit.AccentBrush, 10) { Margin = new Thickness(0, 0, 3.5, 0) });
             row.Children.Add(new TextBlock
             {
-                Text = captured.Label,
+                Text = AppI18n.Tr(captured.Label),
                 FontFamily = UiKit.AppFont,
                 FontSize = 11.3,
                 FontWeight = FontWeights.Medium,
@@ -5872,7 +5986,7 @@ public partial class MainWindow : Window
         UpdateReplyComposerControls(_taskDetail);
         SyncComposerQuickChips(liveTask, taskComputer);
 
-        var nextSignature = ComputeTaskDetailSignature(liveTask, _taskDetail, showInspector);
+        var nextSignature = AppI18n.CurrentLanguage + "|" + ComputeTaskDetailSignature(liveTask, _taskDetail, showInspector);
         if (nextSignature == _mountedTaskCardsSignature && _taskDetailCardsHost.Children.Count > 0)
             return;
         _mountedTaskCardsSignature = nextSignature;
@@ -5886,7 +6000,7 @@ public partial class MainWindow : Window
         {
             var txt = new TextBlock
             {
-                Text = label,
+                Text = AppI18n.Tr(label),
                 FontFamily = UiKit.AppFont,
                 FontSize = 11.6,
                 FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium,
@@ -5905,7 +6019,7 @@ public partial class MainWindow : Window
                 Child = txt
             };
             var btn = UiKit.BareButton(bd, onClick, enabled);
-            if (!string.IsNullOrEmpty(tooltip)) btn.ToolTip = tooltip;
+            if (!string.IsNullOrEmpty(tooltip)) btn.ToolTip = AppI18n.Tr(tooltip);
             if (enabled && !active)
             {
                 btn.MouseEnter += (_, _) => { bd.Background = UiKit.HoverBrush; txt.Foreground = UiKit.TextBrush; };
@@ -6010,7 +6124,7 @@ public partial class MainWindow : Window
             topIdentityRow.Children.Add(leftMeta);
             _taskDetailHeaderHost.Children.Add(topIdentityRow);
 
-            var titleBlock = UiKit.Heading(liveTask.Title, 17.5);
+            var titleBlock = UiKit.RawHeading(liveTask.Title, 17.5);
             titleBlock.MaxHeight = 46;
             titleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
             titleBlock.Margin = new Thickness(0, 1, 0, 9);
@@ -6457,7 +6571,7 @@ public partial class MainWindow : Window
             var bannerRow = new DockPanel { LastChildFill = true };
             var expandHint = new TextBlock
             {
-                Text = "展开对话 ▾",
+                Text = AppI18n.Tr("展开对话 ▾"),
                 FontFamily = UiKit.AppFont,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
@@ -6621,7 +6735,7 @@ public partial class MainWindow : Window
 
             case "thinking":
             {
-                var summary = !string.IsNullOrWhiteSpace(item.Summary) ? item.Summary!.Trim() : "推理与规划过程";
+                var summary = !string.IsNullOrWhiteSpace(item.Summary) ? item.Summary!.Trim() : AppI18n.Tr("推理与规划过程");
                 var col = new StackPanel();
                 var header = new DockPanel { LastChildFill = true };
                 var chev = new TextBlock
@@ -6637,7 +6751,7 @@ public partial class MainWindow : Window
                 header.Children.Add(chev);
                 header.Children.Add(new TextBlock
                 {
-                    Text = "✦ 思考 · " + summary,
+                    Text = AppI18n.Tr("✦ 思考 · ") + summary,
                     FontFamily = UiKit.AppFont,
                     FontSize = 12.2,
                     Foreground = UiKit.MutedBrush,
@@ -6661,7 +6775,7 @@ public partial class MainWindow : Window
                 {
                     var fullThink = loadedDetail?.Content ?? item.Text ?? summary;
                     var thinkBox = CreateSelectableStreamText(
-                        loadingDetail && string.IsNullOrWhiteSpace(item.Text) ? "正在读取完整思考内容…" : fullThink.Trim(),
+                        loadingDetail && string.IsNullOrWhiteSpace(item.Text) ? AppI18n.Tr("正在读取完整思考内容…") : fullThink.Trim(),
                         12.3, fg: UiKit.MutedBrush);
                     thinkBox.Margin = new Thickness(0, 7, 0, 0);
                     col.Children.Add(thinkBox);
@@ -6682,11 +6796,11 @@ public partial class MainWindow : Window
             case "explore_group":
             {
                 var parts = new List<string>();
-                if (item.ReadCount > 0) parts.Add($"读取 {item.ReadCount} 项");
-                if (item.SearchCount > 0) parts.Add($"搜索 {item.SearchCount} 次");
+                if (item.ReadCount > 0) parts.Add(AppI18n.Tr($"读取 {item.ReadCount} 项"));
+                if (item.SearchCount > 0) parts.Add(AppI18n.Tr($"搜索 {item.SearchCount} 次"));
                 var headLabel = !string.IsNullOrWhiteSpace(item.Title)
-                    ? item.Title!
-                    : (parts.Count > 0 ? "浏览代码库 · " + string.Join("，", parts) : "浏览与检索文件");
+                    ? AppI18n.Tr(item.Title!)
+                    : (parts.Count > 0 ? AppI18n.Tr("浏览代码库 · ") + string.Join(", ", parts) : AppI18n.Tr("浏览与检索文件"));
 
                 var col = new StackPanel();
                 var header = new DockPanel { LastChildFill = true };
@@ -6725,7 +6839,7 @@ public partial class MainWindow : Window
                     var stepsPanel = new StackPanel { Margin = new Thickness(0, 7, 0, 0) };
                     foreach (var st in steps)
                     {
-                        var stepLine = string.IsNullOrWhiteSpace(st.Detail) ? st.Label : $"{st.Label}  {st.Detail}";
+                        var stepLine = string.IsNullOrWhiteSpace(st.Detail) ? AppI18n.Tr(st.Label) : $"{AppI18n.Tr(st.Label)}  {st.Detail}";
                         var stepTxt = UiKit.Mono("• " + stepLine, 11.4, false, UiKit.MutedBrush);
                         stepTxt.TextTrimming = TextTrimming.CharacterEllipsis;
                         stepTxt.Margin = new Thickness(0, 1.5, 0, 1.5);
@@ -6752,8 +6866,8 @@ public partial class MainWindow : Window
                 var redInk = new SolidColorBrush(UiKit.IsDark ? Color.FromRgb(0xF4, 0x7B, 0x7B) : Color.FromRgb(0xC2, 0x3B, 0x3B));
                 greenInk.Freeze(); redInk.Freeze();
 
-                var verb = item.Action == "create" ? "新建" : "修改";
-                var pathText = string.IsNullOrWhiteSpace(item.Path) ? "文件变更" : item.Path!;
+                var verb = AppI18n.Tr(item.Action == "create" ? "新建" : "修改");
+                var pathText = string.IsNullOrWhiteSpace(item.Path) ? AppI18n.Tr("文件变更") : item.Path!;
                 var hunks = loadedDetail?.Hunks is { Count: > 0 } fullHunks ? fullHunks : item.Hunks;
                 var canExpand = (hunks is { Count: > 0 } || item.HasFull || !string.IsNullOrWhiteSpace(item.ErrorText)) && !item.Sensitive;
 
@@ -6861,14 +6975,14 @@ public partial class MainWindow : Window
 
             case "command_run":
             {
-                var cmdTitle = !string.IsNullOrWhiteSpace(item.Description) ? item.Description!.Trim() : (item.Command ?? "执行终端命令");
+                var cmdTitle = !string.IsNullOrWhiteSpace(item.Description) ? item.Description!.Trim() : (item.Command ?? AppI18n.Tr("执行终端命令"));
                 var outText = loadedDetail?.Content ?? item.PreviewOutput ?? "";
                 var isFailed = item.Status is "error" or "failed";
                 var isRunningCmd = item.Status == "running";
 
                 var col = new StackPanel();
                 var topRow = new DockPanel { LastChildFill = true };
-                var stText = isRunningCmd ? "运行中" : isFailed ? "失败" : "完成";
+                var stText = AppI18n.Tr(isRunningCmd ? "运行中" : isFailed ? "失败" : "完成");
                 var stBrush = isRunningCmd ? UiKit.LiveCyanBrush : isFailed ? UiKit.ErrCoralBrush : UiKit.MutedBrush;
                 var stLbl = new TextBlock
                 {
@@ -6948,7 +7062,7 @@ public partial class MainWindow : Window
                 var pCol = new StackPanel();
                 pCol.Children.Add(new TextBlock
                 {
-                    Text = $"✓ 执行计划 ({item.CompletedCount}/{Math.Max(item.TotalCount, item.Items?.Count ?? 0)})",
+                    Text = AppI18n.Tr($"✓ 执行计划 ({item.CompletedCount}/{Math.Max(item.TotalCount, item.Items?.Count ?? 0)})"),
                     FontFamily = UiKit.AppFont,
                     FontSize = 12.4,
                     FontWeight = FontWeights.SemiBold,
@@ -7162,7 +7276,7 @@ public partial class MainWindow : Window
                 fRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 fRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var fileNameBlock = UiKit.Body(file.Name, 13);
+                var fileNameBlock = UiKit.RawBody(file.Name, 13);
                 fileNameBlock.VerticalAlignment = VerticalAlignment.Center;
                 fileNameBlock.Margin = new Thickness(0, 0, 12, 0);
                 Grid.SetColumn(fileNameBlock, 0);
@@ -7260,7 +7374,7 @@ public partial class MainWindow : Window
             row.Children.Add(UiKit.Body(key, 11.5, UiKit.MutedBrush));
             row.Children.Add(new TextBlock
             {
-                Text = value,
+                Text = mono ? value : AppI18n.Tr(value),
                 FontFamily = mono ? UiKit.MonoFont : UiKit.AppFont,
                 FontSize = 12.5,
                 Foreground = UiKit.TextBrush,
@@ -7368,7 +7482,7 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
-                Text = diff.Source == "last_commit" ? "本轮提交" : "未提交",
+                Text = AppI18n.Tr(diff.Source == "last_commit" ? "本轮提交" : "未提交"),
                 FontFamily = UiKit.AppFont,
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
@@ -7596,7 +7710,7 @@ public partial class MainWindow : Window
         var rightHead = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var stateChip = new TextBlock
         {
-            Text = SessionControlPolicy.StateLabel(req.State, req.Outcome),
+            Text = AppI18n.Tr(SessionControlPolicy.StateLabel(req.State, req.Outcome)),
             FontFamily = UiKit.AppFont,
             FontSize = 11.5,
             FontWeight = FontWeights.Medium,
@@ -7661,9 +7775,9 @@ public partial class MainWindow : Window
             }
             var isRejected = (req.State is "acknowledged" or "cancelled") && req.Outcome == "rejected";
             var isAdopted = req.State == "acknowledged" && req.Outcome == "adopted";
-            var receiptText = !string.IsNullOrEmpty(receiptTrail)
+            var receiptText = AppI18n.Tr(!string.IsNullOrEmpty(receiptTrail)
                 ? receiptTrail
-                : SessionControlPolicy.StateLabel(req.State, req.Outcome);
+                : SessionControlPolicy.StateLabel(req.State, req.Outcome));
             var receiptBox = new Border
             {
                 Background = UiKit.GlassTrackBrush,
@@ -7712,7 +7826,7 @@ public partial class MainWindow : Window
                 {
                     var modeHint = new TextBlock
                     {
-                        Text = q.Multiple == true ? "可多选" : "单选",
+                        Text = AppI18n.Tr(q.Multiple == true ? "可多选" : "单选"),
                         FontFamily = UiKit.AppFont,
                         FontSize = 11.5,
                         Foreground = UiKit.MutedBrush,
@@ -8078,7 +8192,7 @@ public partial class MainWindow : Window
             row.Children.Add(chevron);
 
             var info = new StackPanel();
-            info.Children.Add(UiKit.Heading(dev.Name + (dev.Local ? " · 服务主机" : ""), 16));
+            info.Children.Add(UiKit.RawHeading(dev.Name + (dev.Local ? " · " + AppI18n.Tr("这台电脑") : ""), 16));
             var online = _controller.IsFresh && dev.Online;
             var availableTools = dev.Sources?.Where(s => s.Available).Select(s => MonitorTask.BrandFor(s.Tool)).ToList() ?? [];
             var srcLabel = availableTools.Count > 0 ? $" · 来源：{string.Join("、", availableTools)}" : "";
@@ -8139,7 +8253,7 @@ public partial class MainWindow : Window
 
         var headStack = new StackPanel();
         var topRow = new DockPanel();
-        topRow.Children.Add(UiKit.Heading(computer.Name, 23));
+        topRow.Children.Add(UiKit.RawHeading(computer.Name, 23));
         var topRightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         if (_controller.IsFresh && computer.Online)
         {
@@ -8211,7 +8325,7 @@ public partial class MainWindow : Window
                 var captured = task;
                 var col = new StackPanel();
                 col.Children.Add(UiKit.TaskIdentityBadge(task.Tool, null, 15));
-                var t = UiKit.Heading(task.Title, 14.5);
+                var t = UiKit.RawHeading(task.Title, 14.5);
                 t.Margin = new Thickness(0, 6, 0, 6);
                 col.Children.Add(t);
                 col.Children.Add(BuildStatusDotRow(task));
@@ -8403,7 +8517,7 @@ public partial class MainWindow : Window
                 Padding = new Thickness(7, 2, 7, 2),
                 Child = new TextBlock
                 {
-                    Text = selected ? "当前视图" : "点击切换",
+                    Text = AppI18n.Tr(selected ? "当前视图" : "点击切换"),
                     FontFamily = UiKit.AppFont,
                     FontSize = 10.8,
                     FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
@@ -8425,7 +8539,7 @@ public partial class MainWindow : Window
             });
             eyeLeft.Children.Add(new TextBlock
             {
-                Text = eyebrow,
+                Text = AppI18n.Tr(eyebrow),
                 FontFamily = UiKit.AppFont,
                 FontSize = 12.8,
                 FontWeight = FontWeights.SemiBold,
@@ -8605,7 +8719,7 @@ public partial class MainWindow : Window
             col.Children.Add(UiKit.Body(title, 11.8, UiKit.MutedBrush));
             var valTxt = new TextBlock
             {
-                Text = heroValue,
+                Text = AppI18n.Tr(heroValue),
                 FontFamily = UiKit.MonoFont,
                 FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
@@ -8685,7 +8799,7 @@ public partial class MainWindow : Window
                     var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3), LastChildFill = true };
                     var hitLabel = tb.CacheHitPercent.HasValue ? $" · 命中 {UsageFormatting.Percentage(tb.CacheHitPercent)}" : "";
                     var rightMetric = UiKit.Mono(
-                        $"{UsageFormatting.CompactTokens(tb.TotalTokens)} · ≈ {UsageFormatting.Usd(tb.EstimatedUsd)}{hitLabel}",
+                        AppI18n.Tr($"{UsageFormatting.CompactTokens(tb.TotalTokens)} · ≈ {UsageFormatting.Usd(tb.EstimatedUsd)}{hitLabel}"),
                         12.0, true, UiKit.TextBrush);
                     DockPanel.SetDock(rightMetric, Dock.Right);
                     rightMetric.VerticalAlignment = VerticalAlignment.Center;
@@ -8867,7 +8981,7 @@ public partial class MainWindow : Window
 
                 var rowTitle = new TextBlock
                 {
-                    Text = UsageFormatting.QuotaRowTitle(q, dualHorizons),
+                    Text = AppI18n.Tr(UsageFormatting.QuotaRowTitle(q, dualHorizons)),
                     FontFamily = UiKit.AppFont,
                     FontSize = 13,
                     FontWeight = FontWeights.Medium,
@@ -8893,7 +9007,7 @@ public partial class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Bottom,
                     HorizontalAlignment = HorizontalAlignment.Right
                 };
-                remTxt.Inlines.Add(new System.Windows.Documents.Run(q.Stale ? "上次 " : "剩余 ")
+                remTxt.Inlines.Add(new System.Windows.Documents.Run(AppI18n.Tr(q.Stale ? "上次 " : "剩余 "))
                 {
                     Foreground = UiKit.MutedBrush,
                     FontSize = 11.2
@@ -8919,11 +9033,11 @@ public partial class MainWindow : Window
                     tickWarning: pace?.IsWarning == true,
                     stale: q.Stale);
                 meter.Margin = new Thickness(0, 6.5, 0, 5.5);
-                meter.ToolTip = pace is not null
+                meter.ToolTip = AppI18n.Tr(pace is not null
                     ? (pace.IdealRemainingPercent >= 0
                         ? $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）· 线性基准剩余 {UsageFormatting.Percentage(pace.IdealRemainingPercent)}（{pace.Label}）"
                         : $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）· {pace.Label}")
-                    : $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）";
+                    : $"剩余 {UsageFormatting.Percentage(q.Remaining)}（已用 {UsageFormatting.Percentage(q.Used)}）");
                 qRow.Children.Add(meter);
 
                 // Line 2: [Reset Time Only] ...... [Pace Status]
@@ -8933,7 +9047,7 @@ public partial class MainWindow : Window
 
                 var resetTxt = new TextBlock
                 {
-                    Text = UsageFormatting.ResetText(q, now),
+                    Text = AppI18n.Tr(UsageFormatting.ResetText(q, now)),
                     FontFamily = UiKit.AppFont,
                     FontSize = 11.5,
                     Foreground = UiKit.MutedBrush,
@@ -8955,7 +9069,7 @@ public partial class MainWindow : Window
                                 : UiKit.MutedBrush;
                     var paceTxt = new TextBlock
                     {
-                        Text = pace.Label,
+                        Text = AppI18n.Tr(pace.Label),
                         FontFamily = UiKit.AppFont,
                         FontSize = 11.4,
                         FontWeight = pace.IsWarning || pace.State == "exhausted" ? FontWeights.SemiBold : FontWeights.Normal,
@@ -9113,7 +9227,13 @@ public partial class MainWindow : Window
         // Mon-Sun 7-day interactive bar chart with subtle slot tracks & hover highlight
         var weekDates = Enumerable.Range(0, 7).Select(i => weekMonday.AddDays(i)).ToList();
         var weekMax = Math.Max(1L, weekDates.Select(TokensOn).Where(v => v.HasValue).Select(v => v!.Value).DefaultIfEmpty(0L).Max());
-        var weekdays = new[] { "一", "二", "三", "四", "五", "六", "日" };
+        var weekdays = AppI18n.CurrentLanguage switch
+        {
+            "en" => new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" },
+            "ja" => new[] { "月", "火", "水", "木", "金", "土", "日" },
+            "ko" => new[] { "월", "화", "수", "목", "금", "토", "일" },
+            _ => new[] { "一", "二", "三", "四", "五", "六", "日" }
+        };
         var barAccent = UiKit.ToolAccentBrush(tool);
 
         var chartGrid = new UniformGrid { Columns = 7, Height = 112, Margin = new Thickness(0, 2, 0, 10) };
@@ -9270,10 +9390,12 @@ public partial class MainWindow : Window
         profileRow.Children.Add(editBtn);
 
         var nameCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        nameCol.Children.Add(UiKit.Heading(user?.DisplayOrUsername ?? "我的账号", 21));
+        nameCol.Children.Add(!string.IsNullOrEmpty(user?.DisplayOrUsername)
+            ? UiKit.RawHeading(user!.DisplayOrUsername, 21)
+            : UiKit.Heading("我的账号", 21));
         if (!string.IsNullOrEmpty(user?.Username))
         {
-            var u = UiKit.Body(user!.Username, 13, UiKit.MutedBrush);
+            var u = UiKit.RawBody(user!.Username, 13, UiKit.MutedBrush);
             u.Margin = new Thickness(0, 3, 0, 0);
             nameCol.Children.Add(u);
         }
@@ -9287,6 +9409,28 @@ public partial class MainWindow : Window
         var uiSettings = _controller.ReadUiSettings();
         var appStack = new StackPanel();
         appStack.Children.Add(UiKit.Heading("外观与个性化背景", 17));
+
+        var langLbl = UiKit.Body("界面语言", 12.5, UiKit.MutedBrush);
+        langLbl.Margin = new Thickness(0, 12, 0, 6);
+        appStack.Children.Add(langLbl);
+
+        var langSeg = UiKit.SegmentedControl(
+            AppI18n.SupportedPreferences.Select(code =>
+            {
+                var captured = code;
+                return (AppI18n.PreferenceLabel(code), uiSettings.Language == code, (Action)(() =>
+                {
+                    var next = _controller.ReadUiSettings();
+                    next.Language = captured;
+                    _controller.SaveUiSettings(next);
+                    SyncTheme(applyDwm: false);
+                    RenderAll(forceShell: true);
+                }));
+            }).ToList(),
+            equalColumns: false);
+        langSeg.HorizontalAlignment = HorizontalAlignment.Left;
+        appStack.Children.Add(langSeg);
+
         var themeLbl = UiKit.Body("深浅模式", 12.5, UiKit.MutedBrush);
         themeLbl.Margin = new Thickness(0, 12, 0, 6);
         appStack.Children.Add(themeLbl);
@@ -9759,7 +9903,7 @@ public partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-                left.Children.Add(UiKit.Body(nd.Name, 14));
+                left.Children.Add(UiKit.RawBody(nd.Name, 14));
                 var desc = nd.Current == true ? "当前桌面端" : $"App · 最近在线 {UsageFormatting.RelativeTime(nd.LastSeen)}";
                 left.Children.Add(UiKit.Body(desc, 12, nd.Current == true ? UiKit.AccentBrush : UiKit.MutedBrush));
                 Grid.SetColumn(left, 0);
@@ -9790,7 +9934,7 @@ public partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-                left.Children.Add(UiKit.Body(ws.Name, 14));
+                left.Children.Add(UiKit.RawBody(ws.Name, 14));
                 var desc = ws.AuthorizesCurrent == true
                     ? "浏览器 · 授权了当前桌面端连接"
                     : $"浏览器 · 最近活动 {UsageFormatting.RelativeTime(ws.LastSeen)}";
@@ -9828,6 +9972,10 @@ public partial class MainWindow : Window
         licStack.Children.Add(licBody);
 
         var licLinks = new StackPanel { Orientation = Orientation.Horizontal };
+        licLinks.Children.Add(UiKit.LinkButton("隐私政策", OpenPrivacyPolicy));
+        var sepPriv = UiKit.Body(" · ", 13, UiKit.MutedBrush);
+        sepPriv.Margin = new Thickness(10, 0, 10, 0);
+        licLinks.Children.Add(sepPriv);
         licLinks.Children.Add(UiKit.LinkButton("查看随附 MiSans 字体许可协议", Dialogs.OpenBundledMiSansLicense));
         var sep = UiKit.Body(" · ", 13, UiKit.MutedBrush);
         sep.Margin = new Thickness(10, 0, 10, 0);
@@ -9839,15 +9987,31 @@ public partial class MainWindow : Window
         licCard.Margin = new Thickness(0, 0, 0, 20);
         stack.Children.Add(licCard);
 
-        // 5. Logout
+        // 5. Logout & Permanent Account Deletion
+        var accountActionRow = new WrapPanel { Orientation = Orientation.Horizontal };
         var logoutBtn = UiKit.SecondaryButton("退出这台电脑的登录", async () =>
         {
             if (!Dialogs.Confirm(this, "退出当前电脑登录？", "这台 Windows 电脑上的桌面端会断开账号连接，电脑上正在运行的任务不受影响。", "退出登录", danger: true))
                 return;
             await _controller.LogoutAsync();
         }, !_controller.Mutating, UiKit.DangerBrush, "logout");
-        logoutBtn.HorizontalAlignment = HorizontalAlignment.Left;
-        stack.Children.Add(logoutBtn);
+        logoutBtn.Margin = new Thickness(0, 0, 12, 8);
+        accountActionRow.Children.Add(logoutBtn);
+
+        var deleteAccBtn = UiKit.SecondaryButton("注销并删除账号", async () =>
+        {
+            if (!Dialogs.Confirm(
+                    this,
+                    "注销并删除账号",
+                    "永久删除此服务器上的账号、所有已配对电脑连接、会话历史与本地凭证。此操作不可撤销。",
+                    "确认永久删除账号",
+                    danger: true))
+                return;
+            await _controller.DeleteAccountAsync();
+        }, !_controller.Mutating, UiKit.DangerBrush, "close");
+        deleteAccBtn.Margin = new Thickness(0, 0, 0, 8);
+        accountActionRow.Children.Add(deleteAccBtn);
+        stack.Children.Add(accountActionRow);
 
         scroll.Content = stack;
         return scroll;
@@ -10023,7 +10187,7 @@ public partial class MainWindow : Window
             }
             var sessCountTxt = new TextBlock
             {
-                Text = $" · {item.TaskCount} 会话",
+                Text = AppI18n.Tr($" · {item.TaskCount} 会话"),
                 FontFamily = UiKit.AppFont,
                 FontSize = 11.5,
                 Foreground = UiKit.MutedBrush,
@@ -10033,7 +10197,7 @@ public partial class MainWindow : Window
             DockPanel.SetDock(sessCountTxt, Dock.Right);
             leftTitle.Children.Add(sessCountTxt);
 
-            var pName = UiKit.Heading(item.Project, 13.8);
+            var pName = UiKit.RawHeading(item.Project, 13.8);
             pName.TextWrapping = TextWrapping.NoWrap;
             pName.TextTrimming = TextTrimming.CharacterEllipsis;
             pName.VerticalAlignment = VerticalAlignment.Center;
@@ -10045,7 +10209,7 @@ public partial class MainWindow : Window
             var hitPart = item.CacheHitPercent.HasValue ? $" · 命中 {UsageFormatting.Percentage(item.CacheHitPercent)}" : "";
             var rightStats = new TextBlock
             {
-                Text = $"7 日 {UsageFormatting.CompactTokens(item.WeekTokens)}{usdPart}{hitPart} · 今日 {UsageFormatting.CompactTokens(item.TodayTokens)} ({UsageFormatting.Percentage(item.SharePercent)})",
+                Text = AppI18n.Tr($"7 日 {UsageFormatting.CompactTokens(item.WeekTokens)}{usdPart}{hitPart} · 今日 {UsageFormatting.CompactTokens(item.TodayTokens)} ({UsageFormatting.Percentage(item.SharePercent)})"),
                 FontFamily = UiKit.MonoFont,
                 FontSize = 11.4,
                 FontWeight = FontWeights.SemiBold,

@@ -549,6 +549,28 @@ final class MonitorStore: ObservableObject {
             else { handle(error, token: token); mutating = false; usageAlerts.resumeDelivery() }
         }
     }
+    func deleteAccount() async {
+        guard let token = credential?.token, !mutating else { return }
+        mutating = true
+        usageAlerts.suspendDelivery()
+        do {
+            try await api.mutate(.accountDelete, method: "POST", body: ["confirm": true], token: token)
+            invalidate(token)
+            notice = L("账号及关联数据已永久删除")
+        } catch {
+            handle(error, token: token)
+            mutating = false
+            usageAlerts.resumeDelivery()
+        }
+    }
+    func openPrivacyPolicy() {
+        let lang = MonitorI18n.currentLanguage
+        if !origin.isEmpty, let url = URL(string: "\(origin)/privacy.html?lang=\(lang)") {
+            NSWorkspace.shared.open(url)
+        } else if let fallback = URL(string: "https://github.com/Makabaka-zxh/agent-monitor/blob/main/docs/PRIVACY_POLICY.md") {
+            NSWorkspace.shared.open(fallback)
+        }
+    }
     func invalidate(_ token: String) {
         guard credential?.token == token else { return }
         do { try Keychain.remove("login") } catch { notice = error.localizedDescription }

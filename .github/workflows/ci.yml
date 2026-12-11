@@ -97,14 +97,16 @@ jobs:
         run: |
           sdkmanager 'platforms;android-36.1' 'build-tools;36.1.0'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build with an ephemeral development signature
+      - name: Build with an ephemeral development signature (GitHub and Google Play AAB)
         shell: pwsh
         run: |
           $env:MONITOR_KEYSTORE = ''
           $env:MONITOR_KEY_ALIAS = ''
           $env:MONITOR_KEYSTORE_PASSWORD = ''
           $env:MONITOR_KEY_PASSWORD = ''
+          ./android/tests/XiaomiBuildConfigTest.ps1
           ./android/build.ps1
+          ./android/build.ps1 -DistributionChannel google-play -Bundle
       # CI does not upload signed packages or create releases.
 
   macos:

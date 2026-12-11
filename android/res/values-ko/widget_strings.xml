@@ -1,0 +1,11 @@
+<resources>
+  <string name="app_name">Monitor</string>
+  <string name="tracking_listener_label">Monitor 실시간 알림</string>
+  <string name="widget_label_config">위젯 설정</string>
+  <string name="widget_label_small">Monitor · 2×2</string>
+  <string name="widget_label_medium">Monitor · 2×4</string>
+  <string name="widget_label_large">Monitor · 4×4</string>
+  <string name="widget_desc_small">2×2 홈 위젯: 최저 잔여 한도 및 초기화 시간 또는 오늘 토큰과 실시간 작업 진행률 표시</string>
+  <string name="widget_desc_medium">2×4 와이드 위젯: 공식 한도 진행바, 다음 초기화 시간, 오늘 토큰 및 활성 작업 표시</string>
+  <string name="widget_desc_large">4×4 대시보드 위젯: 실시간 추적 프로젝트, 다중 도구 공식 한도, 오늘 토큰 및 진행 중 작업 표시</string>
+</resources>

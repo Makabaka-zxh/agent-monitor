@@ -1,0 +1,11 @@
+<resources>
+  <string name="app_name">Monitor</string>
+  <string name="tracking_listener_label">Monitor 實況通知</string>
+  <string name="widget_label_config">小工具設定</string>
+  <string name="widget_label_small">Monitor · 2×2</string>
+  <string name="widget_label_medium">Monitor · 2×4</string>
+  <string name="widget_label_large">Monitor · 4×4</string>
+  <string name="widget_desc_small">2×2 桌面小工具：閒置時顯示最低剩餘額度與重置時間或今日 Token，追蹤時顯示目前專案進度</string>
+  <string name="widget_desc_medium">2×4 寬卡小工具：同時展示最低官方額度進度條、下次重置時間、今日 Token 與任務動態</string>
+  <string name="widget_desc_large">4×4 看板小工具：完整展示即時追蹤專案、多工具官方額度視窗、今日各工具 Token 與進行中任務</string>
+</resources>

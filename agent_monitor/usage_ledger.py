@@ -2119,3 +2119,17 @@ class UsageLedger:
                 else:
                     accepted += 1
         return {**response_version, "accepted": accepted, "rejected": rejected}
+
+    def clear_all(self) -> None:
+        with self.lock, self.db:
+            for table in (
+                "usage_events",
+                "usage_sessions",
+                "usage_sources",
+                "usage_quotas",
+                "usage_quota_snapshots",
+                "usage_files",
+                "usage_changes",
+                "usage_meta",
+            ):
+                self.db.execute(f"DELETE FROM {table}")

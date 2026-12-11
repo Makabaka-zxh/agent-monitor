@@ -76,38 +76,38 @@ struct UsageView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 12) {
-                    Text("用量").font(.custom("MiSans-Regular", size: 22)).fontWeight(.semibold)
+                    Text(L("用量")).font(.custom("MiSans-Regular", size: 22)).fontWeight(.semibold)
                     Spacer()
-                    Button { showingAlerts = true } label: { Label("提醒", systemImage: "bell") }
+                    Button { showingAlerts = true } label: { Label(L("提醒"), systemImage: "bell") }
                     if store.usageRefreshing { ProgressView().controlSize(.small) }
                     Button { Task { await store.refreshUsage() } } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
+                        Label(L("刷新"), systemImage: "arrow.clockwise")
                     }
                     .disabled(store.usageRefreshing)
                 }
 
                 if !store.usageError.isEmpty {
-                    Label(store.usage == nil ? "暂时无法读取用量" : "连接暂不可用，显示上次记录", systemImage: "wifi.exclamationmark")
+                    Label(L(store.usage == nil ? "暂时无法读取用量" : "连接暂不可用，显示上次记录"), systemImage: "wifi.exclamationmark")
                         .foregroundStyle(.secondary)
                 } else if store.usage == nil {
-                    Text(store.usageRefreshing ? "正在读取用量…" : "等待用量记录").foregroundStyle(.secondary)
+                    Text(L(store.usageRefreshing ? "正在读取用量…" : "等待用量记录")).foregroundStyle(.secondary)
                 }
 
                 UsageTopSplitSwitcher(
                     activeTab: $usageTopTab,
-                    quotaSummary: quotaHalfSummary,
-                    tokenSummary: tokenHalfSummary
+                    quotaSummary: L(quotaHalfSummary),
+                    tokenSummary: L(tokenHalfSummary)
                 )
 
                 if usageTopTab == "quota" {
                     if !officialTools.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text("官方额度")
+                                Text(L("官方额度"))
                                     .font(.custom("MiSans-Regular", size: 18))
                                     .fontWeight(.semibold)
                                 Spacer()
-                                Text("真实窗口读数 · 不同电脑账号独立展示")
+                                Text(L("真实窗口读数 · 不同电脑账号独立展示"))
                                     .font(.custom("MiSans-Regular", size: 12))
                                     .foregroundStyle(.secondary)
                             }
@@ -154,7 +154,7 @@ struct UsageView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("本地 Token 历史")
+                        Text(L("本地 Token 历史"))
                             .font(.custom("MiSans-Regular", size: 18))
                             .fontWeight(.semibold)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
@@ -742,13 +742,13 @@ private struct UsageTopSplitSwitcher: View {
         HStack(spacing: 12) {
             splitCard(
                 key: "quota",
-                title: "官方额度",
+                title: L("官方额度"),
                 symbol: "gauge.with.dots.needle.33percent",
                 summary: quotaSummary
             )
             splitCard(
                 key: "tokens",
-                title: "Token 统计与 API 折算",
+                title: L("Token 统计与 API 折算"),
                 symbol: "dollarsign.circle",
                 summary: tokenSummary
             )
@@ -802,17 +802,17 @@ private struct UsageTokenAnalyticsSection: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Token 消耗与等值 API 折算")
+                    Text(L("Token 消耗与等值 API 折算"))
                         .font(.custom("MiSans-Regular", size: 18))
                         .fontWeight(.semibold)
-                    Text("按公开标准 API 定价折算本地采集的输入、输出与缓存命中明细（仅供参考）")
+                    Text(L("按公开标准 API 定价折算本地采集的输入、输出与缓存命中明细（仅供参考）"))
                         .font(.custom("MiSans-Regular", size: 12))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Picker("统计窗口", selection: $window) {
-                    Text("近 \(analytics.windowDays ?? 7) 天").tag("week")
-                    Text("今日").tag("today")
+                Picker(L("统计窗口"), selection: $window) {
+                    Text(L("近 \(analytics.windowDays ?? 7) 天")).tag("week")
+                    Text(L("今日")).tag("today")
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -823,25 +823,25 @@ private struct UsageTokenAnalyticsSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     metricTile(
-                        title: "总 Token 消耗",
-                        value: UsageFormat.compact(totalTokens),
-                        subtitle: "输入 \(UsageFormat.compact(totalIn)) · 输出 \(UsageFormat.compact(outTokens))"
+                        title: L("总 Token 消耗"),
+                        value: L(UsageFormat.compact(totalTokens)),
+                        subtitle: L("输入 \(UsageFormat.compact(totalIn)) · 输出 \(UsageFormat.compact(outTokens))")
                     )
                     metricTile(
-                        title: "等值 API 价格",
+                        title: L("等值 API 价格"),
                         value: UsageFormat.usd(estUsd),
-                        subtitle: "无缓存原价 \(UsageFormat.usd(uncachedUsd))",
+                        subtitle: L("无缓存原价 \(UsageFormat.usd(uncachedUsd))"),
                         tint: Color.accentColor
                     )
                     metricTile(
-                        title: "缓存命中率",
+                        title: L("缓存命中率"),
                         value: bucket?.cacheHitPercent.map { UsageFormat.percentage($0) } ?? "—",
-                        subtitle: "命中 \(UsageFormat.compact(cachedIn)) / 总输入 \(UsageFormat.compact(totalIn))"
+                        subtitle: L("命中 \(UsageFormat.compact(cachedIn)) / 总输入 \(UsageFormat.compact(totalIn))")
                     )
                     metricTile(
-                        title: "缓存节省 API 费",
+                        title: L("缓存节省 API 费"),
                         value: UsageFormat.usd(savedUsd),
-                        subtitle: savedRatio.map { "已抵扣 \(UsageFormat.percentage($0)) 输入成本" } ?? "等待缓存命中记录",
+                        subtitle: L(savedRatio.map { "已抵扣 \(UsageFormat.percentage($0)) 输入成本" } ?? "等待缓存命中记录"),
                         tint: savedUsd > 0 ? .green : .primary
                     )
                 }

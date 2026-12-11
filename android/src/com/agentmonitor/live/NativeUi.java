@@ -179,9 +179,18 @@ public final class NativeUi {
     }
     public LinearLayout column() { LinearLayout result = new LinearLayout(activity); result.setOrientation(LinearLayout.VERTICAL); return result; }
     public LinearLayout row() { LinearLayout result = new LinearLayout(activity); result.setOrientation(LinearLayout.HORIZONTAL); result.setGravity(Gravity.CENTER_VERTICAL); return result; }
+    public TextView rawText(String value, float size, boolean bold) {
+        TextView result = new TextView(activity);
+        MonitorI18n.markRaw(result);
+        result.setText(value == null ? "" : value); result.setTextColor(text);
+        result.setTextSize(size); result.setTypeface(bold ? strong : regular);
+        result.setIncludeFontPadding(false); applyBodySpacing(result);
+        return result;
+    }
     public TextView text(String value, float size, boolean bold) {
         TextView result = new TextView(activity);
-        result.setText(value == null ? "" : value); result.setTextColor(text);
+        String display = value == null ? "" : (value.length() <= 220 ? MonitorI18n.tr(value) : value);
+        result.setText(display); result.setTextColor(text);
         result.setTextSize(size); result.setTypeface(bold ? strong : regular);
         result.setIncludeFontPadding(false); applyBodySpacing(result);
         return result;
@@ -190,7 +199,8 @@ public final class NativeUi {
     public TextView text(String value) { return text(value, 15, false); }
     public TextView tabular(String value, float size, boolean bold) {
         TextView result = new TextView(activity);
-        result.setText(value == null ? "" : value);
+        String display = value == null ? "" : (value.length() <= 160 ? MonitorI18n.tr(value) : value);
+        result.setText(display);
         result.setTextColor(text);
         result.setTextSize(size);
         result.setTypeface(bold ? strong : medium);
@@ -441,11 +451,12 @@ public final class NativeUi {
         return result;
     }
     public View iconButton(String name, String description, Runnable action) {
+        String locDesc = description == null ? "" : MonitorI18n.tr(description);
         Icon result = new Icon(name, accent);
         result.setMinimumWidth(dp(48)); result.setMinimumHeight(dp(48));
         result.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48))); result.setBackground(ripple(Color.TRANSPARENT, 16));
-        result.setContentDescription(description); result.setFocusable(true); result.setClickable(true);
-        result.setTooltipText(description);
+        result.setContentDescription(locDesc); result.setFocusable(true); result.setClickable(true);
+        result.setTooltipText(locDesc);
         result.setOnClickListener(v -> { if (action != null) action.run(); }); result.setAccessibilityDelegate(buttonAccessibility());
         pressFeedback(result, .96f);
         return result;

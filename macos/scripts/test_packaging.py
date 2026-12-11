@@ -56,9 +56,10 @@ class PackagingTests(unittest.TestCase):
         info = plistlib.loads(plistlib.dumps(app.app_info()))
         self.assertEqual(info["CFBundleExecutable"], "Monitor")
         self.assertEqual(info["CFBundleIdentifier"], "com.agentmonitor.mac")
-        self.assertEqual(info["CFBundleShortVersionString"], "1.2.7")
-        self.assertEqual(info["CFBundleVersion"], "30")
+        self.assertEqual(info["CFBundleShortVersionString"], "1.8.0")
+        self.assertEqual(info["CFBundleVersion"], "117")
         self.assertEqual(info["LSMinimumSystemVersion"], "14.0")
+        self.assertEqual(info["CFBundleLocalizations"], ["zh_CN", "en", "zh_TW", "ja", "ko"])
         self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["agentmonitor"])
         resources = Path(__file__).resolve().parents[1] / "Sources" / "Monitor" / "Resources"
         for icon in ("AppIcon.png", "Claude.png", "Codex.png", "Antigravity.png"):

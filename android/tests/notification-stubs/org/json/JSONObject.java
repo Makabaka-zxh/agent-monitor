@@ -10,6 +10,11 @@ public final class JSONObject {
     };
     private final java.util.Map<String, Object> values = new java.util.HashMap<>();
     public JSONObject put(String key, Object value) { values.put(key, value); return this; }
+    public JSONObject put(String key, boolean value) { values.put(key, Boolean.valueOf(value)); return this; }
+    public JSONObject put(String key, int value) { values.put(key, Integer.valueOf(value)); return this; }
+    public JSONObject put(String key, long value) { values.put(key, Long.valueOf(value)); return this; }
+    public JSONObject put(String key, double value) { values.put(key, Double.valueOf(value)); return this; }
+    public boolean has(String key) { return values.containsKey(key); }
     public JSONArray optJSONArray(String key) { Object value = values.get(key); return value instanceof JSONArray ? (JSONArray) value : null; }
     public Object opt(String key) { return values.get(key); }
     public boolean isNull(String key) { return values.get(key) == null || values.get(key) == NULL; }

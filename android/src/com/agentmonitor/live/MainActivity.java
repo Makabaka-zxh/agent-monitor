@@ -336,7 +336,7 @@ public final class MainActivity extends Activity {
         stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> { if (right - left != oldRight - oldLeft) updateNavigationInsets(); });
         setContentView(root); root.requestApplyInsets();
         if (Build.VERSION.SDK_INT >= 33) { backCallback = this::back; getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback); }
-        JSONObject store = SessionStore.read(this); if (fullConnection(store)) loadedToken = store.optString("reader_token");
+        JSONObject store = SessionStore.read(this); loadedToken = resolveLoadedToken(store);
         loadSavedSyncDiagnostics();
         if (saved != null) {
             taskQuery = NativeTaskSearchPolicy.restoreQuery(saved.getString("task_query", ""),
@@ -368,15 +368,29 @@ public final class MainActivity extends Activity {
         }, this::fetchAccount);
     }
     private boolean rootPage() { return NativeNavigationPolicy.rootPage(page); }
+    private boolean isDemoMode() { return NativeApi.isDemoToken(loadedToken); }
+    private String resolveLoadedToken(JSONObject store) {
+        if (fullConnection(store)) return store.optString("reader_token");
+        return NativeDemoMode.active() ? NativeApi.DEMO_TOKEN : "";
+    }
+    private void enterDemoMode() {
+        NativeDemoMode.enter();
+        reconcileConnection();
+    }
+    private void exitDemoMode() {
+        NativeDemoMode.exit();
+        reconcileConnection();
+    }
     private boolean fullConnection(JSONObject store) { return ServerSettings.configured(this) && !store.optString("reader_token").equals(invalidToken) && NativeScreenPolicy.connected(store.optString("mode"), store.optBoolean("logout_pending"), store.optBoolean("native_ready") || store.optBoolean("cookie_ready"), store.optString("reader_token"), NativeApi.time(store.optString("expires_at")), System.currentTimeMillis()); }
     private boolean valid(String token, long epoch) {
         if (isDestroyed() || isFinishing() || epoch != sessionEpoch || !token.equals(loadedToken)) return false;
+        if (NativeApi.isDemoToken(token)) return NativeDemoMode.active();
         JSONObject store = SessionStore.read(this);
         return token.equals(store.optString("reader_token")) && fullConnection(store);
     }
     private boolean samePage(long revision) { return !isDestroyed() && revision == pageEpoch; }
     private void reconcileConnection() {
-        JSONObject store = SessionStore.read(this); String token = fullConnection(store) ? store.optString("reader_token") : "";
+        JSONObject store = SessionStore.read(this); String token = resolveLoadedToken(store);
         if (token.equals(loadedToken)) return;
         sessionEpoch++; actionRevision++; pageEpoch++; pendingTaskSearchFocus = null; loadedToken = token; taskQuery = ""; taskSearchExpanded = false; taskReturnDevice = ""; selectedId = ""; page = "tasks"; snapshot = null; account = null; lastSuccess = 0; nextSnapshot = 0; failed = false;
         notificationReview = null; focusPendingOnOpen = false; firstWorkbenchStartedElapsed = 0; loadSavedSyncDiagnostics();
@@ -425,7 +439,7 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        if (visible && !isDestroyed() && !isFinishing() && !loadedToken.isEmpty()) {
+        if (visible && !isDestroyed() && !isFinishing() && !loadedToken.isEmpty() && !isDemoMode()) {
             eventStream.start(loadedToken);
         } else {
             eventStream.stop();
@@ -698,7 +712,7 @@ public final class MainActivity extends Activity {
         int titlePadding = ui.dp(2);
         titleBar.setPadding(ui.dp(!loadedToken.isEmpty() && !rootPage() ? 10 : 20), titlePadding,
                 ui.dp(overlayHeader ? 12 : rootPage() ? 20 : 12), titlePadding);
-        if (loadedToken.isEmpty()) { buildLogin(); updateNavigationInsets(); return; }
+        if (loadedToken.isEmpty()) { buildLogin(); MonitorI18n.localizeHierarchy(titleBar); MonitorI18n.localizeHierarchy(body); updateNavigationInsets(); return; }
         if (!rootPage()) addTitleAction(ui.headerIconButton("back", "返回", this::back));
         titleHeading = ui.column(); titleHeading.setGravity(Gravity.CENTER_VERTICAL); titleHeading.setMinimumHeight(ui.dp(48));
         attachDoubleTapToTop(titleHeading);
@@ -727,6 +741,7 @@ public final class MainActivity extends Activity {
         connection.setPadding(warningInset, ui.dp(5.5f), warningInset, ui.dp(5.5f));
         connection.setOnClickListener(v -> {
             if (connection == null || v != connection) return;
+            if (isDemoMode()) { exitDemoMode(); return; }
             if (connection.getVisibility() == View.VISIBLE && !snapshotBusy) refreshWorkspaceNow();
         });
         connection.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -781,6 +796,8 @@ public final class MainActivity extends Activity {
         if ("task".equals(page)) updateTracking();
         else updateWorkspace();
         updateNavigationInsets(); restorePosition();
+        MonitorI18n.localizeHierarchy(titleBar);
+        MonitorI18n.localizeHierarchy(body);
         settleCollapsingTitleBeforeDraw();
         if (animate) { ui.transitionPage(body, previousPage, page, taskReturnDevice); ui.transitionPage(titleBar, previousPage, page, taskReturnDevice); }
         bottomBar.refreshBackdrop();
@@ -1109,38 +1126,51 @@ public final class MainActivity extends Activity {
         loginCheckButton = ui.button("我已确认，检查连接", false, () -> { NativeConnection.check(this); updateLogin(); });
         LinearLayout.LayoutParams checkParams = wrap(); checkParams.topMargin = ui.dp(12); column.addView(loginCheckButton, checkParams);
         column.addView(ui.space(18)); column.addView(ui.button("服务器地址", false, this::showServerSettings), wrap());
-        column.addView(ui.space(10)); column.addView(ui.button("应用更新", false, () -> startActivity(new Intent(this, NativeUpdateActivity.class))), wrap());
+        column.addView(ui.space(10)); column.addView(ui.button("体验演示模式", false, this::enterDemoMode), wrap());
+        if (!DistributionChannelPolicy.isGooglePlay(this)) {
+            column.addView(ui.space(10)); column.addView(ui.button("应用更新", false, () -> DistributionChannelPolicy.openUpdatePage(this)), wrap());
+        }
+        column.addView(ui.space(18));
+        LinearLayout footer = ui.row();
+        footer.setGravity(Gravity.CENTER);
+        footer.addView(ui.quietButton(MonitorI18n.tr("界面语言") + " · " + MonitorI18n.preferenceLabel(MonitorI18n.currentPreference()), this::showLanguagePickerSheet));
+        footer.addView(ui.quietButton("隐私政策", this::showPrivacyPolicySheet));
+        column.addView(footer, wrap());
         updateLogin();
     }
     private void updateLogin() {
         if (!loadedToken.isEmpty() || loginButton == null) return;
         if (ServerSettings.legacyConnection(this)) {
-            loginStatus.setText("旧连接需要重新设置"); loginNote.setText("先清除本机旧连接，再填写服务器地址");
-            loginButton.setText("处理旧连接"); loginButton.setEnabled(true); loginButton.setAlpha(1f);
+            loginStatus.setText(MonitorI18n.tr("旧连接需要重新设置")); loginNote.setText(MonitorI18n.tr("先清除本机旧连接，再填写服务器地址"));
+            loginButton.setText(MonitorI18n.tr("处理旧连接")); loginButton.setEnabled(true); loginButton.setAlpha(1f);
             loginCheckButton.setVisibility(View.GONE); return;
         }
         if (ServerSettings.requiresRestart(this)) {
-            loginStatus.setText("地址已保存"); loginNote.setText("关闭后重新打开 Monitor，即可使用新地址");
-            loginButton.setText("完成服务器设置"); loginButton.setEnabled(true); loginButton.setAlpha(1f);
+            loginStatus.setText(MonitorI18n.tr("地址已保存")); loginNote.setText(MonitorI18n.tr("关闭后重新打开 Monitor，即可使用新地址"));
+            loginButton.setText(MonitorI18n.tr("完成服务器设置")); loginButton.setEnabled(true); loginButton.setAlpha(1f);
             loginCheckButton.setVisibility(View.GONE); return;
         }
         if (SessionStore.read(this).optBoolean("logout_pending")) {
-            loginStatus.setText("完成退出"); loginNote.setText("本机已退出，联网后完成撤销");
-            loginButton.setText(logoutBusy ? "正在完成退出…" : "完成退出"); loginButton.setEnabled(!logoutBusy); loginButton.setAlpha(logoutBusy ? .5f : 1f);
+            loginStatus.setText(MonitorI18n.tr("完成退出")); loginNote.setText(MonitorI18n.tr("本机已退出，联网后完成撤销"));
+            loginButton.setText(MonitorI18n.tr(logoutBusy ? "正在完成退出…" : "完成退出")); loginButton.setEnabled(!logoutBusy); loginButton.setAlpha(logoutBusy ? .5f : 1f);
             loginCheckButton.setVisibility(View.GONE); return;
         }
         if (!ServerSettings.configured(this)) {
-            loginStatus.setText("连接你的电脑"); loginNote.setText("先填写部署好的 HTTPS 服务器地址");
-            loginButton.setText("设置服务器地址"); loginButton.setEnabled(true); loginButton.setAlpha(1f);
+            loginStatus.setText(MonitorI18n.tr("连接你的电脑")); loginNote.setText(MonitorI18n.tr("先填写部署好的 HTTPS 服务器地址"));
+            loginButton.setText(MonitorI18n.tr("设置服务器地址")); loginButton.setEnabled(true); loginButton.setAlpha(1f);
             loginCheckButton.setVisibility(View.GONE); return;
         }
         NativeConnection.LoginState state = NativeConnection.loginState(this);
-        if (!android.text.TextUtils.equals(loginStatus.getText(), state.heading)) loginStatus.setText(state.heading);
-        if (!android.text.TextUtils.equals(loginNote.getText(), state.note)) loginNote.setText(state.note);
-        if (!android.text.TextUtils.equals(loginButton.getText(), state.primary)) loginButton.setText(state.primary);
+        String headingText = MonitorI18n.tr(state.heading);
+        String noteText = MonitorI18n.tr(state.note);
+        String primaryText = MonitorI18n.tr(state.primary);
+        String secondaryText = MonitorI18n.tr(state.secondary);
+        if (!android.text.TextUtils.equals(loginStatus.getText(), headingText)) loginStatus.setText(headingText);
+        if (!android.text.TextUtils.equals(loginNote.getText(), noteText)) loginNote.setText(noteText);
+        if (!android.text.TextUtils.equals(loginButton.getText(), primaryText)) loginButton.setText(primaryText);
         loginButton.setEnabled(state.primaryEnabled); loginButton.setAlpha(state.primaryEnabled ? 1f : .5f);
         loginCheckButton.setVisibility(state.secondary.isEmpty() ? View.GONE : View.VISIBLE);
-        if (!android.text.TextUtils.equals(loginCheckButton.getText(), state.secondary)) loginCheckButton.setText(state.secondary);
+        if (!android.text.TextUtils.equals(loginCheckButton.getText(), secondaryText)) loginCheckButton.setText(secondaryText);
         loginCheckButton.setEnabled(state.secondaryEnabled); loginCheckButton.setAlpha(state.secondaryEnabled ? 1f : .5f);
     }
     private void buildTasks() {
@@ -1347,7 +1377,7 @@ public final class MainActivity extends Activity {
         boolean byProject = isProjectView();
         if (taskScopeFilter != null) {
             int scopeIdx = filterIndex(TASK_SCOPES, scope);
-            String fullScopeLabel = TASK_SCOPE_LABELS[scopeIdx];
+            String fullScopeLabel = MonitorI18n.tr(TASK_SCOPE_LABELS[scopeIdx]);
             taskScopeFilter.setText(fullScopeLabel + "\u00a0▾");
             taskScopeFilter.setContentDescription(fullScopeLabel);
             boolean highlighted = !"active".equals(scope);
@@ -1357,9 +1387,9 @@ public final class MainActivity extends Activity {
         }
         if (taskViewModePill != null) {
             taskViewModePill.setVisibility(View.VISIBLE);
-            taskViewModePill.setText("按项目");
+            taskViewModePill.setText(MonitorI18n.tr("按项目"));
             taskViewModePill.setSelected(byProject);
-            taskViewModePill.setContentDescription(byProject ? "当前按项目聚合视图，点按切换为平铺会话列表" : "切换为按项目聚合视图");
+            taskViewModePill.setContentDescription(MonitorI18n.tr(byProject ? "按项目" : "列表"));
             if (byProject) {
                 taskViewModePill.setTextColor(ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE));
                 taskViewModePill.setTypeface(ui.medium);
@@ -1377,12 +1407,12 @@ public final class MainActivity extends Activity {
                 TextView pill = taskSourcePills[i];
                 if (pill == null) continue;
                 boolean selected = key.equals(activeTool);
-                String text = shortToolFilterName(key);
+                String text = MonitorI18n.tr(shortToolFilterName(key));
                 if (!android.text.TextUtils.equals(pill.getText(), text)) pill.setText(text);
                 pill.setSelected(selected);
                 String countDesc = (taskSourceCounts != null && i < taskSourceCounts.length && snapshot != null)
-                        ? ("，" + taskSourceCounts[i] + " 项") : "";
-                pill.setContentDescription(NativeScreenPolicy.toolLabel(key) + countDesc);
+                        ? (" (" + taskSourceCounts[i] + ")") : "";
+                pill.setContentDescription(MonitorI18n.tr(NativeScreenPolicy.toolLabel(key)) + countDesc);
                 if (selected) {
                     pill.setTextColor(ui.isMaterial ? ui.onAccent : (ui.dark ? ui.bg : Color.WHITE));
                     pill.setTypeface(ui.medium);
@@ -2762,8 +2792,12 @@ public final class MainActivity extends Activity {
                 boolean claudeMode = "claude".equals(task.optString("tool"));
                 if (claudeMode && taskStreamView == null) { showPage(false); return; }
                 JSONObject computer = findDevice(task.optString("device_id"));
-                if (taskHeadingTitle != null && !android.text.TextUtils.equals(taskHeadingTitle.getText(), task.optString("title", "未命名任务"))) taskHeadingTitle.setText(task.optString("title", "未命名任务"));
-                String computerName = computer == null ? "未知电脑" : computer.optString("name");
+                if (taskHeadingTitle != null) {
+                    MonitorI18n.markRaw(taskHeadingTitle);
+                    String rawTitle = task.optString("title", MonitorI18n.tr("未命名任务"));
+                    if (!android.text.TextUtils.equals(taskHeadingTitle.getText(), rawTitle)) taskHeadingTitle.setText(rawTitle);
+                }
+                String computerName = computer == null ? MonitorI18n.tr("未知电脑") : computer.optString("name");
                 if (taskHeadingTool != null) ui.bindTaskIdentity(taskHeadingTool, task.optString("tool"), computerName);
                 updateTaskHeroStyle(task, computer);
                 boolean sync = syncOutput();
@@ -2774,7 +2808,7 @@ public final class MainActivity extends Activity {
                 if (workspaceActionsCard != null) workspaceActionsCard.updateTaskContext(task, computer, stale());
                 bindTaskHandoffAction(task, computer);
                 if (taskResults != null) taskResults.update(task, sync);
-                if (archiveButton != null) archiveButton.setText(task.optBoolean("archived") ? "恢复任务" : "归档任务");
+                if (archiveButton != null) archiveButton.setText(MonitorI18n.tr(task.optBoolean("archived") ? "恢复任务" : "归档任务"));
                 updateTaskInfoAccordionSummary(task);
                 updateClaudeTaskTopTabs();
             }
@@ -2863,10 +2897,25 @@ public final class MainActivity extends Activity {
     }
     private void updateConnection() {
         if (connection == null) return;
+        if (isDemoMode()) {
+            String demoMsg = MonitorI18n.tr("演示模式（离线示例数据）") + " · " + MonitorI18n.tr("退出演示模式");
+            connection.setVisibility(View.VISIBLE);
+            if (headerMeta.getVisibility() != View.VISIBLE) {
+                headerMeta.setVisibility(View.VISIBLE);
+                updateIntegratedHeader();
+            }
+            titleHeading.setClickable(false); titleHeading.setFocusable(false);
+            connection.setClickable(true); connection.setFocusable(true); connection.setMinimumHeight(ui.dp(36));
+            connection.setContentDescription(demoMsg);
+            titleHeading.setContentDescription(title.getText());
+            connection.setText(demoMsg);
+            connection.setTextColor(ui.accent);
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
         boolean coolingDown = now < apiCooldownUntil;
         boolean recentlyEntered = workspaceEnteredElapsed > 0 && (now - workspaceEnteredElapsed) < 5000L && !failed;
-        String message = recentlyEntered ? "" : NativeScreenPolicy.connectionMessage(stale(), failed, snapshotBusy, coolingDown);
+        String message = recentlyEntered ? "" : MonitorI18n.tr(NativeScreenPolicy.connectionMessage(stale(), failed, snapshotBusy, coolingDown));
         boolean show = !loadedToken.isEmpty() && workspacePage() && snapshot != null && !message.isEmpty();
         connection.setVisibility(show ? View.VISIBLE : View.GONE);
         int warningVisibility = show ? View.VISIBLE : View.GONE;
@@ -2902,8 +2951,8 @@ public final class MainActivity extends Activity {
     private JSONObject user() { JSONObject value = account == null ? null : account.optJSONObject("user"); return value == null ? new JSONObject() : value; }
     private String installedVersionLabel() {
         try {
-            UpdatePackage.Installed inst = UpdatePackage.installed(this);
-            return inst != null && inst.name != null && !inst.name.isEmpty() ? "v" + inst.name : "";
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info != null && info.versionName != null && !info.versionName.isEmpty() ? "v" + info.versionName : "";
         } catch (Exception ignored) {
             return "";
         }
@@ -2978,7 +3027,9 @@ public final class MainActivity extends Activity {
 
         String appearanceSummary = NativeAppearancePolicy.summaryLabel(ui.uiStyle, ui.monetActive, ui.backgroundMode);
         String liveSummary = !TrackingService.trackedId.isEmpty() ? "追踪中" : "";
+        String langSummary = MonitorI18n.preferenceLabel(MonitorI18n.currentPreference());
         addAccountSection(column, "应用设置", menuGroup(
+                modernMenuRow("globe", ui.text, "界面语言", "", langSummary, this::showLanguagePickerSheet),
                 modernMenuRow("palette", ui.text, "外观与显示", "", appearanceSummary, () -> navigate("settings-appearance", "")),
                 modernMenuRow("bell", ui.text, "实况通知", "", liveSummary, () -> navigate("settings-live", "")),
                 modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
@@ -2986,8 +3037,16 @@ public final class MainActivity extends Activity {
 
         LinearLayout.LayoutParams secLp = wrap();
         secLp.topMargin = ui.dp(16);
-        column.addView(menuGroup(
-                modernMenuRow("logout", ui.errCoral, "退出当前手机", "", "", () -> confirm("退出 Monitor？", "这台手机会断开账号连接，并结束当前实况\n电脑上的任务不受影响", "退出", this::logout))), secLp);
+        if (isDemoMode()) {
+            column.addView(menuGroup(
+                    modernMenuRow("shield", ui.text, "隐私政策", "", "", this::showPrivacyPolicySheet),
+                    modernMenuRow("logout", ui.accent, "退出演示模式", "", "", this::exitDemoMode)), secLp);
+        } else {
+            column.addView(menuGroup(
+                    modernMenuRow("shield", ui.text, "隐私政策", "", "", this::showPrivacyPolicySheet),
+                    modernMenuRow("logout", ui.errCoral, "退出当前手机", "", "", () -> confirm("退出 Monitor？", "这台手机会断开账号连接，并结束当前实况\n电脑上的任务不受影响", "退出", this::logout)),
+                    modernMenuRow("close", ui.errCoral, "注销并删除账号", "", "", this::confirmDeleteAccount)), secLp);
+        }
 
         updateAccountHeader();
     }
@@ -3362,8 +3421,16 @@ public final class MainActivity extends Activity {
                         modernMenuRow("bolt", ui.text, "同步链路诊断", "", diagLatency, () -> navigate("sync-diagnostics", ""))), wrap());
                 column.addView(ui.space(20));
                 settingsSection(column, "版本");
+                String updateRowTitle = DistributionChannelPolicy.isGooglePlay(this) ? "前往 Google Play 更新" : "检查应用更新";
                 column.addView(menuGroup(
-                        modernMenuRow("refresh", ui.text, "检查应用更新", "", installedVersionLabel(), () -> startActivity(new Intent(this, NativeUpdateActivity.class)))), wrap());
+                        modernMenuRow("shield", ui.text, "隐私政策", "", "", this::showPrivacyPolicySheet),
+                        modernMenuRow("refresh", ui.text, updateRowTitle, "", installedVersionLabel(), () -> DistributionChannelPolicy.openUpdatePage(this))), wrap());
+                if (!isDemoMode()) {
+                    column.addView(ui.space(20));
+                    settingsSection(column, "账号与数据删除");
+                    column.addView(menuGroup(
+                            modernMenuRow("close", ui.errCoral, "注销并删除账号", "", "", this::confirmDeleteAccount)), wrap());
+                }
                 break;
             }
             case "settings-security":
@@ -3374,6 +3441,7 @@ public final class MainActivity extends Activity {
             default:
                 settingsSection(column, "应用设置");
                 column.addView(menuGroup(
+                        modernMenuRow("globe", ui.text, "界面语言", "", MonitorI18n.preferenceLabel(MonitorI18n.currentPreference()), this::showLanguagePickerSheet),
                         modernMenuRow("palette", ui.text, "外观与显示", "", NativeAppearancePolicy.summaryLabel(ui.uiStyle, ui.monetActive, ui.backgroundMode), () -> navigate("settings-appearance", "")),
                         modernMenuRow("bell", ui.text, "实况通知", "", "", () -> navigate("settings-live", "")),
                         modernMenuRow("bolt", ui.text, "提醒与后台", "", "", () -> navigate("settings-notifications", "")),
@@ -3957,6 +4025,21 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) toggle.setStateDescription(expanded ? "已展开" : "已收起");
     }
     private void scanComputerPairing() {
+        if (isDemoMode()) { notice("演示模式无需扫码配对，点击顶部即可退出并连接真实服务器"); return; }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            LivePresentationSheet.confirm(
+                    this,
+                    "相机权限说明",
+                    "Monitor 仅在您主动使用「扫一扫」配对电脑或扫码登录时使用相机识别二维码，不会采集、存储或上传任何照片与视频。",
+                    "继续打开相机",
+                    false,
+                    this::launchQrScannerNow
+            );
+            return;
+        }
+        launchQrScannerNow();
+    }
+    private void launchQrScannerNow() {
         pickerToken = loadedToken; pickerPage = pageKey(); pickerEpoch = pageEpoch;
         try { startActivityForResult(new Intent(this, NativeQrScanner.class), 23); }
         catch (Exception failure) { notice("暂时无法打开相机"); }
@@ -4120,7 +4203,114 @@ public final class MainActivity extends Activity {
         result.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12)); result.setMinHeight(ui.dp(48)); result.setBackground(ui.bordered(ui.surface, 18)); return result;
     }
     private void placeholder(LinearLayout column, String text) { LinearLayout placeholder = NativePages.empty(ui, text, "tasks"); column.addView(placeholder, wrap()); }
-    private void notice(String message) { if (!isDestroyed()) Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
+    private void notice(String message) { if (!isDestroyed()) Toast.makeText(this, MonitorI18n.tr(message), Toast.LENGTH_LONG).show(); }
+    private void showLanguagePickerSheet() {
+        if (!visible || isFinishing() || isDestroyed()) return;
+        LivePresentationSheet sheet = new LivePresentationSheet(this, "界面语言");
+        String current = MonitorI18n.currentPreference();
+        for (String code : MonitorI18n.supportedPreferences()) {
+            final String choice = code;
+            String label = MonitorI18n.preferenceLabel(code);
+            if (code.equals(current)) label = "✓ " + label;
+            sheet.action(label, () -> {
+                MonitorI18n.setPreference(this, choice);
+                MonitorWidgetUpdater.refreshAll(this);
+                recreate();
+            });
+        }
+        sheet.show();
+    }
+    private void showPrivacyPolicySheet() {
+        if (isFinishing() || isDestroyed()) return;
+        LivePresentationSheet sheet = new LivePresentationSheet(this, "隐私政策");
+        String lang = MonitorI18n.currentLanguage();
+        String summary;
+        if ("en".equals(lang)) {
+            summary = "Monitor is an open-source, self-hosted AI coding agent companion (Codex, Claude Code, Antigravity).\n\n"
+                    + "• Self-Hosted Only: All data stays strictly between your devices and the HTTPS server you deploy. Zero centralized developer cloud, zero ads, and zero analytics SDKs.\n"
+                    + "• Zero AI Provider Keys: Monitor never reads or uploads your OpenAI, Anthropic, or Google AI API keys.\n"
+                    + "• Camera Permission: Used strictly on-device when you tap Scan QR for pairing. No photos or videos are saved or uploaded.\n"
+                    + "• Live Notifications: Foreground sync runs only while you actively track a running task.\n"
+                    + "• Account Deletion: Delete your account and all server records anytime under Account → Delete Account & Data, or at /account-deletion.html on your server.";
+        } else if ("zh-TW".equals(lang)) {
+            summary = "Monitor 為開源的自託管 AI 程式設計代理（Codex、Claude Code、Antigravity）協作工具。\n\n"
+                    + "• 自託管零追蹤：所有資料僅在您的裝置與您自建的 HTTPS 伺服器間加密傳輸，無任何廣告 SDK 或第三方分析追蹤。\n"
+                    + "• 不擷取 AI 金鑰：絕不讀取或上傳您的 OpenAI、Anthropic 或 Google AI 原始金鑰。\n"
+                    + "• 相機權限：僅在您主動開啟「掃一掃」配對電腦時於本機辨識 QR Code，不儲存或上傳任何影像。\n"
+                    + "• 實況通知：前景同步僅在您主動追蹤執行中任務時運作。\n"
+                    + "• 帳號永久刪除：隨時可在「我的 → 註銷並刪除帳號」或伺服器 /account-deletion.html 一鍵永久清除全部資料。";
+        } else if ("ja".equals(lang)) {
+            summary = "Monitor はオープンソース・セルフホスト型の AI コーディングエージェント連携ツールです。\n\n"
+                    + "• セルフホスト設計：すべてのデータはお客様の端末とご自身の HTTPS サーバー間のみで暗号化通信され、広告 SDK や外部解析ツールは一切含まれません。\n"
+                    + "• AI 秘密鍵の非取得：OpenAI・Anthropic・Google 等の API キーを読み取り・送信しません。\n"
+                    + "• カメラ権限：「QRスキャン」でのペアリング読み取りにのみ使用し、画像や動画は一切保存・送信しません。\n"
+                    + "• アカウント削除：「アカウント → アカウントとデータを完全削除」または /account-deletion.html からいつでも即時削除できます。";
+        } else if ("ko".equals(lang)) {
+            summary = "Monitor는 오픈소스 셀프 호스팅 AI 코딩 에이전트 모니터링 및 원격 협업 도구입니다.\n\n"
+                    + "• 셀프 호스팅 및 무추적: 모든 데이터는 사용자 기기와 직접 운영하는 HTTPS 서버 간에만 암호화 전송되며 광고 SDK나 외부 분석기가 없습니다.\n"
+                    + "• AI API 키 미수집: OpenAI, Anthropic, Google 등의 API 키를 절대 읽거나 업로드하지 않습니다.\n"
+                    + "• 카메라 권한: 'QR 스캔' 시 기기 내에서 QR 코드를 인식할 때만 사용하며 사진이나 영상을 저장·전송하지 않습니다.\n"
+                    + "• 계정 영구 삭제: '계정 → 계정 및 데이터 영구 삭제' 또는 서버의 /account-deletion.html에서 언제든 즉시 삭제할 수 있습니다.";
+        } else {
+            summary = "Monitor 是开源的自托管 AI 编程代理（Codex、Claude Code、Antigravity）进度同步与远程协作工具。\n\n"
+                    + "• 自托管零追踪：所有数据仅在您的设备与您自行部署的 HTTPS 服务器之间加密传输，无中心化云端收集，不含任何广告 SDK 或第三方统计追踪。\n"
+                    + "• 绝不读取 AI 密钥：绝不读取或上传您的 OpenAI、Anthropic 或 Google AI 原始 API Key。\n"
+                    + "• 相机权限（CAMERA）：仅在您主动点击「扫一扫」配对电脑时在本地识别二维码，不存储或上传任何照片与视频。\n"
+                    + "• 实况通知与前台服务：仅在您主动对任务开启实况跟踪时运行，停止或完成后立即退出。\n"
+                    + "• 账号与数据永久删除：您可随时在「我的 → 注销并删除账号」或服务器 /account-deletion.html 页面一键永久清除账号与全部关联记录。";
+        }
+        sheet.note(summary);
+        if (ServerSettings.configured(this)) {
+            sheet.action("查看网页版完整隐私政策", () -> openLegalWebPage("/privacy.html"));
+            sheet.action("打开网页版账号删除页", () -> openLegalWebPage("/account-deletion.html"));
+        }
+        sheet.action("关闭", () -> { });
+        sheet.show();
+    }
+    private void openLegalWebPage(String relativePath) {
+        if (!ServerSettings.configured(this)) return;
+        String url = NativeApi.ORIGIN + relativePath + "?lang=" + MonitorI18n.currentLanguage();
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        try { startActivity(intent); } catch (Exception unavailable) { notice("请先安装或启用浏览器"); }
+    }
+    private void confirmDeleteAccount() {
+        if (isDemoMode() || loadedToken.isEmpty()) return;
+        confirm(
+                "注销并删除账号",
+                "永久删除此服务器上的账号、所有已配对电脑连接、会话历史与本地凭证。此操作不可撤销。",
+                "确认永久删除账号",
+                this::performDeleteAccount
+        );
+    }
+    private void performDeleteAccount() {
+        if (isDemoMode() || logoutBusy) return;
+        final String token = loadedToken;
+        if (token.isEmpty()) return;
+        logoutBusy = true;
+        worker.execute(() -> {
+            NativeApi.Failure failure = null;
+            try {
+                NativeApi.call("POST", "/api/native/account/delete", new JSONObject(), token);
+            } catch (NativeApi.Failure err) {
+                failure = err;
+            }
+            final NativeApi.Failure err = failure;
+            handler.post(() -> {
+                logoutBusy = false;
+                if (isDestroyed()) return;
+                if (err != null && err.status != 401) {
+                    notice(err.getMessage() == null ? "暂时无法完成账号删除，请稍后重试" : err.getMessage());
+                    return;
+                }
+                TrackingService.requestStop(this, TrackingService.generation);
+                SessionStore.clear(this);
+                WebSessionCookies.clear();
+                NativeDemoMode.exit();
+                reconcileConnection();
+                notice("账号及关联数据已永久删除");
+            });
+        });
+    }
     private void confirm(String title, String message, String positive, Runnable action) {
         if (!visible || isFinishing() || isDestroyed()) return;
         final long revision = pageEpoch, epoch = sessionEpoch; final String token = loadedToken;
@@ -4196,6 +4386,7 @@ public final class MainActivity extends Activity {
     }
     private boolean canTrack(String token, long revision, String expectedPage) { return visible && revision == actionRevision && pageKey().equals(expectedPage) && page.equals("task") && valid(token, sessionEpoch); }
     private void chooseTrackingDuration(String id, String token, long revision) {
+        if (NativeApi.isDemoToken(token)) { notice("演示模式无需后台跟踪，连接真实服务器后可开启实况通知"); return; }
         final String expectedPage = pageKey(); if (!canTrack(token, revision, expectedPage) || stale()) return;
         int preferred = TrackingPolicy.DEFAULT_DURATION_MINUTES, preferredTimed;
         try { preferred = getSharedPreferences("tracking_preferences", MODE_PRIVATE).getInt("duration_minutes", preferred); } catch (ClassCastException ignored) { }

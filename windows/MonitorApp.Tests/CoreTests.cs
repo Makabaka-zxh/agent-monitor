@@ -1167,4 +1167,45 @@ public class CoreTests
         Assert.Equal("command_run", parsedStream.Items[1].Kind);
         Assert.True(parsedStream.Items[1].HasFull);
     }
+
+    [Fact]
+    public void AppI18n_TranslatesAllFiveLanguagesAndNumericUnitsCleanly()
+    {
+        try
+        {
+            AppI18n.SetPreference("en");
+            Assert.Equal("en", AppI18n.CurrentLanguage);
+            Assert.Equal("Workbench", AppI18n.Tr("工作台"));
+            Assert.Equal("Delete Account & Data", AppI18n.Tr("注销并删除账号"));
+            Assert.Equal("Privacy Policy", AppI18n.Tr("隐私政策"));
+            Assert.Equal("125K", AppI18n.Tr("12.5 万"));
+            Assert.Equal("1.5B", AppI18n.Tr("15 亿"));
+
+            AppI18n.SetPreference("zh-TW");
+            Assert.Equal("zh-TW", AppI18n.CurrentLanguage);
+            Assert.Equal("註銷並刪除帳號", AppI18n.Tr("注销并删除账号"));
+            Assert.Equal("隱私權政策", AppI18n.Tr("隐私政策"));
+            Assert.Contains("12.5 萬", AppI18n.Tr("12.5 万"));
+
+            AppI18n.SetPreference("ja");
+            Assert.Equal("ja", AppI18n.CurrentLanguage);
+            Assert.Equal("ワークベンチ", AppI18n.Tr("工作台"));
+            Assert.Equal("プライバシーポリシー", AppI18n.Tr("隐私政策"));
+            Assert.Equal("12.5万", AppI18n.Tr("12.5 万"));
+
+            AppI18n.SetPreference("ko");
+            Assert.Equal("ko", AppI18n.CurrentLanguage);
+            Assert.Equal("워크벤치", AppI18n.Tr("工作台"));
+            Assert.Equal("개인정보처리방침", AppI18n.Tr("隐私政策"));
+            Assert.Equal("12.5만", AppI18n.Tr("12.5 万"));
+
+            var ui = new LocalUiSettings { Language = "ko" };
+            var roundTripped = JsonSerializer.Deserialize<LocalUiSettings>(JsonSerializer.Serialize(ui))!;
+            Assert.Equal("ko", roundTripped.Language);
+        }
+        finally
+        {
+            AppI18n.SetPreference("zh-CN");
+        }
+    }
 }

@@ -7,6 +7,8 @@ param(
     [string]$KeyStorePath = '',
     [string]$KeyAlias = '',
     [switch]$Release,
+    [ValidateSet('github', 'google-play')][string]$DistributionChannel = 'github',
+    [switch]$Bundle,
     [AllowEmptyString()][string]$XiaomiAppId = '',
     [ValidateSet('Unconfigured', 'Test', 'Production')][string]$XiaomiCertificateMode = 'Unconfigured'
 )
@@ -62,7 +64,7 @@ $buildDirectory = Join-Path $projectDirectory 'build'
 $toolsDirectory = Join-Path $AndroidSdk 'build-tools/36.1.0'
 $platformJar = Join-Path $AndroidSdk 'platforms/android-36.1/android.jar'
 $javaBin = Join-Path $JavaDirectory 'bin'
-foreach ($javaTool in @('javac.exe', 'java.exe', 'jar.exe', 'keytool.exe')) {
+foreach ($javaTool in @('javac.exe', 'java.exe', 'jar.exe', 'keytool.exe', 'jarsigner.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $javaBin $javaTool) -PathType Leaf)) { throw 'JavaDirectory / JAVA_HOME must point to a complete Windows JDK.' }
 }
 $qrLibrary = Join-Path $projectDirectory 'vendor/zxing-3.5.3/core-3.5.3.jar'
@@ -98,8 +100,16 @@ foreach ($relative in @('build', 'build/compiled', 'build/generated', 'build/cla
     New-Item -ItemType Directory -Force -Path (Join-Path $projectDirectory $relative) | Out-Null
 }
 Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') @('compile', '--dir', (Join-Path $projectDirectory 'res'), '-o', (Join-Path $buildDirectory 'resources.zip'))
-$buildInputs = New-MonitorBuildInputs -SourceManifest (Join-Path $projectDirectory 'AndroidManifest.xml') -OutputDirectory (Join-Path $buildDirectory 'generated/xiaomi') -XiaomiAppId $XiaomiAppId -XiaomiCertificateMode $XiaomiCertificateMode
+$buildInputs = New-MonitorBuildInputs -SourceManifest (Join-Path $projectDirectory 'AndroidManifest.xml') -OutputDirectory (Join-Path $buildDirectory 'generated/xiaomi') -XiaomiAppId $XiaomiAppId -XiaomiCertificateMode $XiaomiCertificateMode -DistributionChannel $DistributionChannel
 if ($Release) { Assert-ReleaseManifest $buildInputs.ManifestPath }
+if ($DistributionChannel -eq 'google-play') {
+    $playManifestText = Get-Content -LiteralPath $buildInputs.ManifestPath -Encoding UTF8 -Raw
+    foreach ($forbidden in @('REQUEST_INSTALL_PACKAGES', 'BIND_NOTIFICATION_LISTENER_SERVICE', 'package-archive', 'NativeUpdateActivity', 'UpdateInstallProvider')) {
+        if ($playManifestText.Contains($forbidden)) {
+            throw "Google Play manifest compliance check failed: forbidden token '$forbidden' remained in manifest."
+        }
+    }
+}
 $linkArguments = @('link', '-o', (Join-Path $buildDirectory 'base.apk'), '-I', $platformJar, '--manifest', $buildInputs.ManifestPath, '--java', (Join-Path $buildDirectory 'generated'), '--min-sdk-version', '26', '--target-sdk-version', '36', (Join-Path $buildDirectory 'resources.zip'))
 if ($buildInputs.XiaomiConfigured) {
     $xiaomiResources = Join-Path $buildDirectory 'xiaomi-resources.zip'
@@ -108,10 +118,22 @@ if ($buildInputs.XiaomiConfigured) {
 }
 if (Test-Path -LiteralPath (Join-Path $projectDirectory 'assets')) { $linkArguments += @('-A', (Join-Path $projectDirectory 'assets')) }
 Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') $linkArguments
-$sources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'src'), (Join-Path $buildDirectory 'generated') -Filter '*.java' -Recurse -File | ForEach-Object { $_.FullName })
+$selfUpdaterFiles = @('NativeUpdateActivity.java', 'UpdateInstallProvider.java', 'UpdateClient.java', 'UpdatePackage.java', 'UpdatePolicy.java', 'UpdateRecoveryPolicy.java', 'UpdateRetryPolicy.java')
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'src'), (Join-Path $buildDirectory 'generated') -Filter '*.java' -Recurse -File | Where-Object {
+    $DistributionChannel -ne 'google-play' -or ($_.Name -notin $selfUpdaterFiles)
+} | ForEach-Object { $_.FullName })
 Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$platformJar;$qrLibrary", '-d', (Join-Path $buildDirectory 'classes')) + $sources)
 Run-Checked (Join-Path $javaBin 'jar.exe') @('cf', (Join-Path $buildDirectory 'classes.jar'), '-C', (Join-Path $buildDirectory 'classes'), '.')
 Run-Checked (Join-Path $toolsDirectory 'd8.bat') @('--lib', $platformJar, '--min-api', '26', '--output', (Join-Path $buildDirectory 'dex'), (Join-Path $buildDirectory 'classes.jar'), $qrLibrary)
+if ($DistributionChannel -eq 'google-play') {
+    $dexText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $buildDirectory 'dex/classes.dex')))
+    foreach ($forbiddenDex in @('application/vnd.android.package-archive', 'REQUEST_INSTALL_PACKAGES', 'ACTION_MANAGE_UNKNOWN_APP_SOURCES')) {
+        if ($dexText.Contains($forbiddenDex)) {
+            throw "Google Play DEX compliance check failed: '$forbiddenDex' found in classes.dex."
+        }
+    }
+    Write-Output 'Google Play compliance: zero self-updater or NotificationListener tokens in manifest and DEX'
+}
 Copy-Item -LiteralPath (Join-Path $buildDirectory 'base.apk') -Destination (Join-Path $buildDirectory 'unsigned.apk') -Force
 # Windows aapt2 may write backslashes in asset ZIP entry names. Normalize archive names FIRST
 # before jar.exe adds classes.dex so PowerShell 5.1 (.NET Framework) never strips classes.dex's
@@ -138,9 +160,78 @@ if (-not $externalSigning -and -not (Test-Path -LiteralPath $signingFile)) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $signingFile) | Out-Null
     Run-Checked (Join-Path $javaBin 'keytool.exe') @('-genkeypair', '-keystore', $signingFile, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=Monitor Local Test,O=Agent Monitor,C=CN')
 }
-$apk = Join-Path $buildDirectory 'monitor-live-test.apk'
+$apk = Join-Path $buildDirectory ($(if ($DistributionChannel -eq 'google-play') { 'monitor-google-play.apk' } else { 'monitor-live-test.apk' }))
 Run-Checked (Join-Path $toolsDirectory 'apksigner.bat') (@('sign') + $signingArguments + @('--out', $apk, (Join-Path $buildDirectory 'aligned.apk')))
 Run-Checked (Join-Path $toolsDirectory 'apksigner.bat') @('verify', '--verbose', $apk)
+if ($Bundle) {
+    $protoApk = Join-Path $buildDirectory 'base_proto.apk'
+    if (Test-Path -LiteralPath $protoApk) { Remove-Item -LiteralPath $protoApk -Force }
+    $protoLinkArgs = @('link', '--proto-format', '-o', $protoApk, '-I', $platformJar, '--manifest', $buildInputs.ManifestPath, '--min-sdk-version', '26', '--target-sdk-version', '36', (Join-Path $buildDirectory 'resources.zip'))
+    if ($buildInputs.XiaomiConfigured) { $protoLinkArgs += (Join-Path $buildDirectory 'xiaomi-resources.zip') }
+    if (Test-Path -LiteralPath (Join-Path $projectDirectory 'assets')) { $protoLinkArgs += @('-A', (Join-Path $projectDirectory 'assets')) }
+    Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') $protoLinkArgs
+
+    $aab = Join-Path $buildDirectory ($(if ($DistributionChannel -eq 'google-play') { 'monitor-google-play.aab' } else { 'monitor-bundle.aab' }))
+    if (Test-Path -LiteralPath $aab) { Remove-Item -LiteralPath $aab -Force }
+    # Spec-compliant android.bundle.BundleConfig protobuf:
+    # bundletool.version="1.17.2"; splits_config=[ABI, SCREEN_DENSITY, LANGUAGE(negate=true)] so all 5 languages remain in base.
+    [byte[]]$bundleConfigBytes = @(
+        0x0A, 0x08, 0x0A, 0x06, 0x31, 0x2E, 0x31, 0x37, 0x2E, 0x32,
+        0x12, 0x10, 0x0A, 0x0E,
+        0x0A, 0x02, 0x08, 0x01,
+        0x0A, 0x02, 0x08, 0x02,
+        0x0A, 0x04, 0x08, 0x03, 0x10, 0x01
+    )
+    $protoArchive = [System.IO.Compression.ZipFile]::OpenRead($protoApk)
+    $aabArchive = [System.IO.Compression.ZipFile]::Open($aab, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $cfgEntry = $aabArchive.CreateEntry('BundleConfig.pb', [System.IO.Compression.CompressionLevel]::Optimal)
+        $cfgStream = $cfgEntry.Open()
+        try { $cfgStream.Write($bundleConfigBytes, 0, $bundleConfigBytes.Length) }
+        finally { $cfgStream.Dispose() }
+
+        foreach ($pEntry in $protoArchive.Entries) {
+            $normName = $pEntry.FullName.Replace('\', '/')
+            if ([string]::IsNullOrEmpty($normName) -or $normName.EndsWith('/')) { continue }
+            $destName = if ($normName -eq 'AndroidManifest.xml') { 'base/manifest/AndroidManifest.xml' }
+                        elseif ($normName -eq 'resources.pb') { 'base/resources.pb' }
+                        elseif ($normName.StartsWith('res/') -or $normName.StartsWith('assets/')) { 'base/' + $normName }
+                        else { 'base/root/' + $normName }
+            $outEntry = $aabArchive.CreateEntry($destName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $inS = $pEntry.Open()
+            $outS = $outEntry.Open()
+            try { $inS.CopyTo($outS) }
+            finally { $inS.Dispose(); $outS.Dispose() }
+        }
+        foreach ($dexFile in @(Get-ChildItem -LiteralPath (Join-Path $buildDirectory 'dex') -Filter '*.dex' -File | Sort-Object Name)) {
+            $dexEntry = $aabArchive.CreateEntry('base/dex/' + $dexFile.Name, [System.IO.Compression.CompressionLevel]::Optimal)
+            $dexBytes = [System.IO.File]::ReadAllBytes($dexFile.FullName)
+            $dexStream = $dexEntry.Open()
+            try { $dexStream.Write($dexBytes, 0, $dexBytes.Length) }
+            finally { $dexStream.Dispose() }
+        }
+    } finally {
+        $aabArchive.Dispose()
+        $protoArchive.Dispose()
+    }
+
+    if ($externalSigning) {
+        Run-Checked (Join-Path $javaBin 'jarsigner.exe') @('-keystore', $signingFile, '-storepass:env', 'MONITOR_KEYSTORE_PASSWORD', '-keypass:env', 'MONITOR_KEY_PASSWORD', '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', $aab, $KeyAlias)
+    } else {
+        Run-Checked (Join-Path $javaBin 'jarsigner.exe') @('-keystore', $signingFile, '-storepass', 'android', '-keypass', 'android', '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', $aab, 'androiddebugkey')
+    }
+    Run-Checked (Join-Path $javaBin 'jarsigner.exe') @('-verify', $aab)
+    $aabCheck = [System.IO.Compression.ZipFile]::OpenRead($aab)
+    try {
+        foreach ($reqEntry in @('BundleConfig.pb', 'base/manifest/AndroidManifest.xml', 'base/resources.pb', 'base/dex/classes.dex', 'base/assets/fonts/MiSans-Regular.ttf', 'base/res/font/misans_regular.ttf', 'base/res/xml/locales_config.xml')) {
+            if ($null -eq $aabCheck.GetEntry($reqEntry)) { throw "AAB is missing required entry: $reqEntry" }
+        }
+        if (@($aabCheck.Entries | Where-Object { $_.FullName.Contains('\') }).Count -gt 0) { throw 'AAB contains noncanonical backslash paths.' }
+    } finally {
+        $aabCheck.Dispose()
+    }
+    Write-Output "AAB: $aab"
+}
 $archive = [System.IO.Compression.ZipFile]::OpenRead($apk)
 try {
     $fontEntry = $archive.GetEntry('assets/fonts/MiSans-Regular.ttf')
@@ -331,7 +422,9 @@ New-Item -ItemType Directory -Force -Path $widgetTestsDirectory | Out-Null
 $widgetTestSources = @(
     (Join-Path $projectDirectory 'tests/notification-stubs/org/json/JSONObject.java'),
     (Join-Path $projectDirectory 'tests/notification-stubs/org/json/JSONArray.java'),
-    (Join-Path $projectDirectory 'tests/MonitorWidgetPolicyTest.java')
+    (Join-Path $projectDirectory 'tests/MonitorWidgetPolicyTest.java'),
+    (Join-Path $projectDirectory 'tests/MonitorI18nAndPlayComplianceTest.java')
 )
 Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$(Join-Path $buildDirectory 'classes');$platformJar", '-d', $widgetTestsDirectory) + $widgetTestSources)
 Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$widgetTestsDirectory;$(Join-Path $buildDirectory 'classes');$platformJar", 'com.agentmonitor.live.MonitorWidgetPolicyTest')
+Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$widgetTestsDirectory;$(Join-Path $buildDirectory 'classes');$platformJar", 'com.agentmonitor.live.MonitorI18nAndPlayComplianceTest')

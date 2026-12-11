@@ -1,7 +1,7 @@
 import Foundation
 
 enum Endpoint {
-    case workbench, usage, account, profile, preferences, session, pairingStart, pairingPoll(String), pairingCode
+    case workbench, usage, account, accountDelete, profile, preferences, session, pairingStart, pairingPoll(String), pairingCode
     case qrPairingStart, qrPairingPoll(String)
     case archive, result(String), resultTXT(String, String), file(String, String, String), reply(String, String?), sendReply, cancelReply, handoff(String), startTask
     case taskStream(String, Int, String, String), taskStreamItem(String, String)
@@ -14,6 +14,7 @@ enum Endpoint {
         case .workbench: "/api/native/workbench"
         case .usage: "/api/native/usage"
         case .account: "/api/native/account"
+        case .accountDelete: "/api/native/account/delete"
         case .profile: "/api/native/profile"
         case .preferences: "/api/native/preferences"
         case .session: "/api/native/session"

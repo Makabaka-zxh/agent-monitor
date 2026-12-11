@@ -215,6 +215,7 @@ final class LivePresentationSheet extends Dialog {
     }
     @Override public void show() {
         if (activity.isFinishing() || activity.isDestroyed()) return;
+        MonitorI18n.localizeHierarchy(panel);
         closing = false; super.show(); Window window = getWindow(); if (window == null) return;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); window.setDimAmount(.45f);

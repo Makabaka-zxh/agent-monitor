@@ -112,7 +112,8 @@ public final class NativeGlassNavigation extends FrameLayout {
                 slot.setMinimumWidth(ui.dp(48)); slot.setMinimumHeight(ui.dp(48));
                 slot.setFocusable(true); slot.setClickable(true);
                 slot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-                slot.setContentDescription(LABELS[index]); slot.setTooltipText(LABELS[index]);
+                String navLabel = MonitorI18n.tr(LABELS[index]);
+                slot.setContentDescription(navLabel); slot.setTooltipText(navLabel);
                 slot.setBackground(ui.ripple(Color.TRANSPARENT, 24));
                 slot.setAccessibilityDelegate(delegate);
                 slot.setOnClickListener(click);
@@ -130,7 +131,8 @@ public final class NativeGlassNavigation extends FrameLayout {
                 item.setMinimumWidth(ui.dp(48)); item.setMinimumHeight(ui.dp(48));
                 item.setFocusable(true); item.setClickable(true);
                 item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-                item.setContentDescription(LABELS[index]); item.setTooltipText(LABELS[index]);
+                String navLabel = MonitorI18n.tr(LABELS[index]);
+                item.setContentDescription(navLabel); item.setTooltipText(navLabel);
                 item.setBackground(ui.ripple(Color.TRANSPARENT, 24));
                 item.setAccessibilityDelegate(delegate);
                 item.setOnClickListener(click);

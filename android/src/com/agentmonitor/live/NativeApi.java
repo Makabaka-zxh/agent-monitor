@@ -41,6 +41,10 @@ public final class NativeApi {
             if ("set-cookie".equalsIgnoreCase(entry.getKey())) result.addAll(entry.getValue());
         return result;
     }
+    public static final String DEMO_TOKEN = "nrd_demo_offline_preview_00000000000000000000000";
+    interface DemoHandler { JSONObject handle(String method, String path, JSONObject body) throws Failure; }
+    static volatile DemoHandler demoHandler;
+    public static boolean isDemoToken(String token) { return DEMO_TOKEN.equals(token); }
     private NativeApi() {}
     /** One immutable anonymous timing per request thread; never retains request arguments. */
     public static final class SnapshotTiming {
@@ -103,7 +107,7 @@ public final class NativeApi {
         if (method == null || path == null) return false;
         if ("GET".equals(method)) return path.matches("/api/native/(snapshot|session|workbench|events|usage|account|profile|computers/pairing/[A-Za-z0-9_-]{32})") || allowedTaskQuery(path);
         if ("PATCH".equals(method)) return path.matches("/api/native/(profile|preferences|tasks/archive)");
-        if ("POST".equals(method)) return path.matches("/api/native/(tasks/reply|tasks/reply/cancel|tasks/actions|tasks/start|tasks/controls/decision|web-session|pairing/start|pairing/[A-Za-z0-9_-]{32}/poll|computers/pairing|computers/pairing/[A-Za-z0-9_-]{32}/(approve|reject))");
+        if ("POST".equals(method)) return path.matches("/api/native/(account/delete|tasks/reply|tasks/reply/cancel|tasks/actions|tasks/start|tasks/controls/decision|web-session|pairing/start|pairing/[A-Za-z0-9_-]{32}/poll|computers/pairing|computers/pairing/[A-Za-z0-9_-]{32}/(approve|reject))");
         if ("DELETE".equals(method)) return path.matches("/api/native/(session|connections/[A-Za-z0-9_-]{32}|(computers|sessions)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})");
         return false;
     }
@@ -153,6 +157,7 @@ public final class NativeApi {
     }
     /** Open an authenticated SSE connection to the fixed HTTPS origin without redirects. */
     public static HttpsURLConnection openEventStream(String token) throws IOException, Failure {
+        if (DEMO_TOKEN.equals(token)) throw new Failure(0, "demo_offline");
         String path = "/api/native/events";
         if (!allowedRequest("GET", path) || !validToken(token)) {
             throw new Failure(0, "实时连接参数无效");
@@ -220,6 +225,18 @@ public final class NativeApi {
         SNAPSHOT_TIMING.remove();
         if (!allowedRequest(method, path)) throw new Failure(0, "请求地址无效");
         if (budgetMs <= 0 || budgetMs > JSON_BUDGET_MS || decoder == null) throw new Failure(0, "请求配置无效");
+        if (DEMO_TOKEN.equals(token)) {
+            DemoHandler handler = demoHandler;
+            if (handler == null) throw new Failure(0, "演示模式未初始化");
+            try {
+                JSONObject demoBody = handler.handle(method, path, body);
+                return new Reply(decoder.decode(demoBody == null ? "{}" : demoBody.toString()), java.util.Collections.emptyList());
+            } catch (Failure f) {
+                throw f;
+            } catch (Exception e) {
+                throw new Failure(0, "演示数据加载失败");
+            }
+        }
         HttpsURLConnection connection = null;
         RequestDeadline deadline = null;
         final long started = System.nanoTime(); long headersMs = -1, byteCount = 0; int httpStatus = 0; boolean completed = false;

@@ -77,3 +77,4 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   body:has(.profile-form input:not([type=file]):focus,.manual-pairing input:focus) .app-shell{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 }
 .monitor-wordmark{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-size:12px;letter-spacing:.04em;color:var(--muted)}.monitor-wordmark img{display:block;border-radius:10px;background:#fff;object-fit:contain}
+.lang-select{max-width:148px;min-width:0;padding:7px 10px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:13px}.auth-meta-links{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px 14px;margin-top:20px;font-size:12px;color:var(--muted)}.auth-meta-links label{display:inline-flex;align-items:center;gap:7px;min-width:0}.auth-meta-links a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}

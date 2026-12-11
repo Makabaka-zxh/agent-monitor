@@ -1,0 +1,11 @@
+<resources>
+  <string name="app_name">Monitor</string>
+  <string name="tracking_listener_label">Monitor ライブ通知</string>
+  <string name="widget_label_config">ウィジェット設定</string>
+  <string name="widget_label_small">Monitor · 2×2</string>
+  <string name="widget_label_medium">Monitor · 2×4</string>
+  <string name="widget_label_large">Monitor · 4×4</string>
+  <string name="widget_desc_small">2×2 ウィジェット：最小残クォータとリセット時間または本日のトークン、追跡中タスクを表示</string>
+  <string name="widget_desc_medium">2×4 ワイドウィジェット：公式クォータ進捗、次回リセット、本日のトークンとタスク状況を表示</string>
+  <string name="widget_desc_large">4×4 ダッシュボード：追跡中プロジェクト、各ツールのクォータ枠、本日のトークンと進行中タスクを一覧表示</string>
+</resources>

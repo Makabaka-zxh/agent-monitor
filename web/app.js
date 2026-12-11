@@ -21,6 +21,7 @@
       if (node.getAttribute(attribute.name) !== attribute.value) node.setAttribute(attribute.name, attribute.value);
     }
     if (node.tagName === "INPUT" && node.type === "checkbox") node.checked = next.checked;
+    if (node.tagName === "SELECT") node.value = next.value;
     patchChildren(node, next);
   }
   function patchChildren(parent, nextParent) {
@@ -46,16 +47,20 @@
     }
   }
   function setMarkup(element, markup) {
+    const lang = window.MonitorI18n?.getLanguage() || "zh-CN";
+    const cacheKey = `${lang}:${markup}`;
     const view = element === main || element === header ? (state.user ? `${state.route.page}:${state.route.id}` : "auth") : "persistent";
     const sameView = renderedViews.get(element) === view;
-    if (sameView && renderedMarkup.get(element) === markup) return;
-    if (sameView) {
+    if (sameView && renderedMarkup.get(element) === cacheKey) return;
+    if (sameView || lang !== "zh-CN") {
       const template = document.createElement("template");
       template.innerHTML = markup;
-      patchChildren(element, template.content);
+      if (lang !== "zh-CN") window.MonitorI18n?.localizeDom(template.content);
+      if (sameView) patchChildren(element, template.content);
+      else element.replaceChildren(template.content);
     } else element.innerHTML = markup;
     renderedViews.set(element, view);
-    renderedMarkup.set(element, markup);
+    renderedMarkup.set(element, cacheKey);
   }
   const setMain = (markup) => setMarkup(main, markup);
   const setHeader = (markup) => setMarkup(header, markup);
@@ -123,6 +128,18 @@
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>'
   };
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const tr = (value) => window.MonitorI18n ? window.MonitorI18n.tr(String(value ?? "")) : String(value ?? "");
+  function languageSelectMarkup(compact = false) {
+    if (!window.MonitorI18n) return "";
+    const pref = window.MonitorI18n.getPreference();
+    const opts = window.MonitorI18n.supported.map((item) =>
+      `<option value="${esc(item.value)}"${item.value === pref ? " selected" : ""}>${esc(item.value === "system" ? tr("跟随系统") : item.label)}</option>`
+    ).join("");
+    if (compact) {
+      return `<div class="auth-meta-links" data-key="auth-meta-links"><label><span>界面语言</span><select id="lang-select" class="lang-select" aria-label="界面语言">${opts}</select></label><span aria-hidden="true">·</span><a href="/privacy.html" target="_blank" rel="noopener">隐私政策</a></div>`;
+    }
+    return `<div class="card setting" data-key="lang-setting"><h3 class="grow">界面语言</h3><select id="lang-select" class="lang-select" aria-label="界面语言">${opts}</select></div>`;
+  }
   const icon = (name, extra = "") => `<svg class="icon ${extra}" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.monitor}</svg>`;
   const brand = (tool) => `<span class="brand" aria-hidden="true"><img src="/assets/${tool === "claude" ? "claude-official.png" : tool === "codex" ? "codex-official.png" : tool === "antigravity" ? "antigravity.svg" : "app-icon-192.png"}" width="34" height="34" alt=""></span>`;
   const encoded = (value) => esc(encodeURIComponent(String(value)));
@@ -249,11 +266,11 @@
 
   function showError(message) {
     notice.replaceChildren();
-    const text = document.createTextNode(message);
+    const text = document.createTextNode(tr(message));
     notice.append(text);
     const dismiss = document.createElement("button");
     dismiss.type = "button";
-    dismiss.textContent = "关闭提示";
+    dismiss.textContent = tr("关闭提示");
     dismiss.addEventListener("click", () => { notice.hidden = true; });
     notice.append(dismiss);
     notice.hidden = false;
@@ -437,12 +454,12 @@
   }
   function openHelp(key, opener) {
     const [title, paragraphs] = helpContent(key);
-    $("#help-title").textContent = title;
+    $("#help-title").textContent = tr(title);
     const content = $("#help-content");
     content.replaceChildren();
     paragraphs.forEach((text) => {
       const paragraph = document.createElement("p");
-      paragraph.textContent = text;
+      paragraph.textContent = tr(text);
       content.append(paragraph);
     });
     helpReturn = { opener, key, restore: true, hash: location.hash };
@@ -484,7 +501,7 @@
   }
   function taskCard(task) {
     const status = currentStatus(task);
-    return `<div class="task-entry" data-key="entry-${encoded(task.id)}"><button type="button" class="card card-button task" data-key="task-${encoded(task.id)}" data-page="task" data-id="${encoded(task.id)}" aria-label="${esc(`${task.title || "未命名任务"}，${toolNames[task.tool] || task.tool}，${device(task.device_id)?.name || "未知电脑"}，${statuses[status]}`)}"><div class="task-top">${brand(task.tool)}<div class="task-main"><h3 class="task-title">${esc(task.title || "未命名任务")}</h3><p class="source">${esc(`${toolNames[task.tool] || "任务"} · ${device(task.device_id)?.name || "未知电脑"}`)}</p></div>${icon("chevron", "chevron")}</div><div class="task-body compact"><div class="meta-row">${pill(status)}<span>${esc(relativeTime(task.updated_at))}</span></div></div></button><button type="button" class="archive-quick" data-action="archive-task" data-id="${encoded(task.id)}" aria-label="${task.archived ? "恢复" : "归档"}：${esc(task.title)}" title="${task.archived ? "恢复任务" : "归档任务"}">${icon(task.archived ? "restore" : "archive")}</button></div>`;
+    return `<div class="task-entry" data-key="entry-${encoded(task.id)}"><button type="button" class="card card-button task" data-key="task-${encoded(task.id)}" data-page="task" data-id="${encoded(task.id)}" aria-label="${esc(`${task.title || tr("未命名任务")}，${toolNames[task.tool] || task.tool}，${device(task.device_id)?.name || tr("未知电脑")}，${tr(statuses[status])}`)}"><div class="task-top">${brand(task.tool)}<div class="task-main"><h3 class="task-title" data-raw-content="1">${esc(task.title || tr("未命名任务"))}</h3><p class="source" data-raw-content="1">${esc(`${tr(toolNames[task.tool] || "任务")} · ${device(task.device_id)?.name || tr("未知电脑")}`)}</p></div>${icon("chevron", "chevron")}</div><div class="task-body compact"><div class="meta-row">${pill(status)}<span>${esc(relativeTime(task.updated_at))}</span></div></div></button><button type="button" class="archive-quick" data-action="archive-task" data-id="${encoded(task.id)}" aria-label="${task.archived ? "恢复" : "归档"}：${esc(task.title)}" title="${task.archived ? "恢复任务" : "归档任务"}">${icon(task.archived ? "restore" : "archive")}</button></div>`;
   }
   function taskViews() {
     return `<div class="task-views" data-key="task-views" role="group" aria-label="按任务状态筛选">${[["active","进行中"],["all","全部任务"],["archived","已归档"]].map(([key,label]) => `<button type="button" data-task-view="${key}" data-key="view-${key}" aria-pressed="${state.taskView === key}">${label}</button>`).join("")}</div>`;
@@ -513,12 +530,12 @@
       return;
     }
     const computer = device(task.device_id);
-    setHeader(`${back("tasks", "工作台")}<div class="detail-heading">${brand(task.tool)}<h1>${esc(task.title || "未命名任务")}</h1>${helpButton("task")}</div><p class="subtitle">${esc(`${toolNames[task.tool] || "任务"} · ${computer?.name || "未知电脑"}`)}</p>`);
+    setHeader(`${back("tasks", "工作台")}<div class="detail-heading">${brand(task.tool)}<h1 data-raw-content="1">${esc(task.title || tr("未命名任务"))}</h1>${helpButton("task")}</div><p class="subtitle" data-raw-content="1">${esc(`${tr(toolNames[task.tool] || "任务")} · ${computer?.name || tr("未知电脑")}`)}</p>`);
     const statusNote = stale(task) ? '<p class="inline-note warning">状态已过期，以下为最后收到的记录。</p>' : task.status === "waiting" ? `<p class="inline-note warning">请到 ${esc(computer?.name || "这台电脑")} 处理批准请求。</p>` : "";
     const output = state.preferences.sync_output ? task.output : "";
     const live = nativeActive() && state.nativePresentation.taskId === String(task.id)
       ? `<div><dt>实况</dt><dd>${esc(nativeSummary())}</dd></div>` : "";
-    setMain(`${statusNote}<div class="card"><dl class="details"><div><dt>状态</dt><dd>${pill(currentStatus(task))}</dd></div><div><dt>时间</dt><dd>${esc(absoluteTime(task.updated_at))}</dd></div>${live}${task.project ? `<div><dt>项目</dt><dd>${esc(task.project)}</dd></div>` : ""}</dl></div>${trackingControl(task)}<h2 class="section-label">最近输出</h2><div class="card"><pre class="output ${output ? "" : "empty-output"}">${esc(output || (state.preferences.sync_output ? "暂无输出。" : "输出同步已关闭。"))}</pre></div>${!state.preferences.sync_output ? '<button type="button" class="text-button" data-page="sync">设置输出同步</button>' : ""}<button type="button" class="button secondary full spaced" data-action="archive-task" data-id="${encoded(task.id)}">${icon(task.archived ? "restore" : "archive")}${task.archived ? "恢复任务" : "归档任务"}</button>${computer ? `<button type="button" class="button secondary full spaced" data-page="device" data-id="${encoded(computer.id)}">${icon("monitor")}查看电脑</button>` : ""}`);
+    setMain(`${statusNote}<div class="card"><dl class="details"><div><dt>状态</dt><dd>${pill(currentStatus(task))}</dd></div><div><dt>时间</dt><dd>${esc(absoluteTime(task.updated_at))}</dd></div>${live}${task.project ? `<div><dt>项目</dt><dd data-raw-content="1">${esc(task.project)}</dd></div>` : ""}</dl></div>${trackingControl(task)}<h2 class="section-label">最近输出</h2><div class="card"><pre class="output ${output ? "" : "empty-output"}">${esc(output || tr(state.preferences.sync_output ? "暂无输出。" : "输出同步已关闭。"))}</pre></div>${!state.preferences.sync_output ? '<button type="button" class="text-button" data-page="sync">设置输出同步</button>' : ""}<button type="button" class="button secondary full spaced" data-action="archive-task" data-id="${encoded(task.id)}">${icon(task.archived ? "restore" : "archive")}${task.archived ? "恢复任务" : "归档任务"}</button>${computer ? `<button type="button" class="button secondary full spaced" data-page="device" data-id="${encoded(computer.id)}">${icon("monitor")}查看电脑</button>` : ""}`);
   }
   function sourceSummary(sources) {
     if (!Array.isArray(sources)) return "暂未收到工具状态";
@@ -527,7 +544,7 @@
   }
   function deviceCard(computer) {
     const online = !dataOld() && computer.online;
-    return `<button type="button" class="card card-button" data-key="device-${encoded(computer.id)}" data-page="device" data-id="${encoded(computer.id)}"><div class="device-top"><span class="row-icon">${icon(/mac|laptop/i.test(computer.platform) ? "laptop" : "monitor")}</span><div class="grow"><h2>${esc(computer.name)}</h2><p class="source">${esc(computer.platform || "电脑")}</p></div>${icon("chevron", "chevron")}</div><div class="device-state compact"><span class="status ${online ? "completed" : "stale"}">${online ? "在线" : dataOld() ? "状态未知" : "离线"}</span>${!online ? `<span class="source">${esc(relativeTime(computer.last_seen))}</span>` : ""}</div></button>`;
+    return `<button type="button" class="card card-button" data-key="device-${encoded(computer.id)}" data-page="device" data-id="${encoded(computer.id)}"><div class="device-top"><span class="row-icon">${icon(/mac|laptop/i.test(computer.platform) ? "laptop" : "monitor")}</span><div class="grow"><h2 data-raw-content="1">${esc(computer.name)}</h2><p class="source">${esc(computer.platform || "电脑")}</p></div>${icon("chevron", "chevron")}</div><div class="device-state compact"><span class="status ${online ? "completed" : "stale"}">${online ? "在线" : dataOld() ? "状态未知" : "离线"}</span>${!online ? `<span class="source">${esc(relativeTime(computer.last_seen))}</span>` : ""}</div></button>`;
   }
   function renderDevices() {
     heading("我的电脑");
@@ -558,9 +575,11 @@
     const native = state.nativePresentation;
     const menuClasses = "card card-button menu-row compact";
     const controls = native ? `${!native.connected ? nativeLink("connect", "连接实况", "link", "", menuClasses, true) : ""}${nativeActive() ? nativeLink("stop", "停止跟踪", "bell", native.taskId, menuClasses, true) : ""}${nativeLink("settings", "系统实况设置", "bell", "", menuClasses, true)}` : "";
+    const privacyRow = `<a class="${menuClasses}" data-key="privacy-link" href="/privacy.html" target="_blank" rel="noopener" style="text-decoration:none">${icon("info")}<div class="grow"><h3>隐私政策</h3></div>${icon("chevron", "chevron")}</a>`;
     const logout = native?.connected ? nativeLink("logout", "退出登录", "logout", "", "button secondary full spaced")
       : '<button type="button" class="button secondary full spaced" data-action="logout">' + icon("logout") + '退出登录</button>';
-    setMain(`<button type="button" class="profile profile-button" data-page="profile" aria-label="个人资料">${avatarMarkup(state.user.avatar)}<span class="grow"><h2>${esc(state.user.display_name || state.user.username)}</h2></span>${icon("chevron","chevron")}</button><div class="stack">${menu("sync", "cloud", "个人同步服务")}${menu("sessions", "shield", "登录设备")}${menu("pairing", "link", "添加电脑")}${controls}</div>${logout}`);
+    const deleteBtn = !native ? '<button type="button" class="button danger full spaced" data-action="delete-account">注销并删除账号</button>' : "";
+    setMain(`<button type="button" class="profile profile-button" data-page="profile" aria-label="个人资料">${avatarMarkup(state.user.avatar)}<span class="grow"><h2 data-raw-content="1">${esc(state.user.display_name || state.user.username)}</h2></span>${icon("chevron","chevron")}</button><div class="stack">${menu("sync", "cloud", "个人同步服务")}${menu("sessions", "shield", "登录设备")}${menu("pairing", "link", "添加电脑")}${controls}${languageSelectMarkup(false)}${privacyRow}</div>${logout}${deleteBtn}`);
   }
   function renderProfile() {
     heading("个人资料", "", back("account", "我的"));
@@ -576,8 +595,8 @@
   }
   function renderSessions() {
     heading("登录设备", "", back("account", "我的"));
-    const readers = state.nativeSessions.map((session) => `<div class="card"><div class="session-card">${icon("phone")}<div class="grow"><h3>${esc(session.name || "App 设备")}</h3><p>${esc(relativeTime(session.last_seen))}</p></div><span class="badge">${session.mode === "full_app" ? "完整 App" : "实况"}</span></div><div class="session-actions"><button type="button" class="text-button" data-action="revoke-native" data-id="${encoded(session.id)}">${session.mode === "full_app" ? "退出这台 App" : "断开实况设备"}</button></div></div>`).join("");
-    setMain(state.sessions === null ? empty("正在读取", "", "shield") : `<div class="stack">${state.sessions.map((session) => `<div class="card"><div class="session-card">${icon("phone")}<div class="grow"><h3>${esc(session.name || "未命名设备")}</h3><p>${esc(relativeTime(session.last_seen))}</p></div>${session.current ? '<span class="badge">当前设备</span>' : ""}</div>${!session.current ? `<div class="session-actions"><button type="button" class="text-button" data-action="revoke-session" data-id="${encoded(session.id)}">退出此设备</button></div>` : ""}</div>`).join("")}${readers}</div>${state.nativeSessionsError ? '<button type="button" class="button secondary full spaced" data-action="reload-sessions">重试读取实况设备</button>' : ""}`);
+    const readers = state.nativeSessions.map((session) => `<div class="card"><div class="session-card">${icon("phone")}<div class="grow"><h3 data-raw-content="1">${esc(session.name || tr("App 设备"))}</h3><p>${esc(relativeTime(session.last_seen))}</p></div><span class="badge">${session.mode === "full_app" ? "完整 App" : "实况"}</span></div><div class="session-actions"><button type="button" class="text-button" data-action="revoke-native" data-id="${encoded(session.id)}">${session.mode === "full_app" ? "退出这台 App" : "断开实况设备"}</button></div></div>`).join("");
+    setMain(state.sessions === null ? empty("正在读取", "", "shield") : `<div class="stack">${state.sessions.map((session) => `<div class="card"><div class="session-card">${icon("phone")}<div class="grow"><h3 data-raw-content="1">${esc(session.name || tr("未命名设备"))}</h3><p>${esc(relativeTime(session.last_seen))}</p></div>${session.current ? '<span class="badge">当前设备</span>' : ""}</div>${!session.current ? `<div class="session-actions"><button type="button" class="text-button" data-action="revoke-session" data-id="${encoded(session.id)}">退出此设备</button></div>` : ""}</div>`).join("")}${readers}</div>${state.nativeSessionsError ? '<button type="button" class="button secondary full spaced" data-action="reload-sessions">重试读取实况设备</button>' : ""}`);
   }
   function renderPairing() {
     heading("添加电脑", "", back("devices", "我的电脑"));
@@ -677,7 +696,7 @@
     setHeader(""); navigation.hidden = true; connection.hidden = true;
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
     if (state.needsSetup && !local) {
-      setMain(`<div class="auth"><img class="auth-mark" src="/assets/app-icon.svg" alt="">${titleRow("建立账号", "auth")}<p class="subtitle">请先在服务电脑建立账号，再回来登录。</p><button type="button" class="button secondary full spaced" data-action="bootstrap">重新检查</button></div>`);
+      setMain(`<div class="auth"><img class="auth-mark" src="/assets/app-icon.svg" alt="">${titleRow("建立账号", "auth")}<p class="subtitle">请先在服务电脑建立账号，再回来登录。</p><button type="button" class="button secondary full spaced" data-action="bootstrap">重新检查</button>${languageSelectMarkup(true)}</div>`);
       return;
     }
     const native = state.nativePresentation && !state.needsSetup;
@@ -685,7 +704,7 @@
     const google = state.googleEnabled ? (native
       ? nativeLink("connect", "使用 Google 登录", "user", "", "button secondary full spaced google-button")
       : '<button type="button" class="button secondary full spaced google-button" data-action="google-login">使用 Google 登录</button>') : "";
-    setMain(`<section class="auth"><img class="auth-mark" src="/assets/app-icon.svg" alt="">${titleRow(state.needsSetup ? "建立账号" : "登录", "auth")}${connect}<form class="auth-form" id="auth-form"><label class="field"><span>邮箱 / 账号</span><input name="username" type="text" inputmode="email" enterkeyhint="next" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label><label class="field"><span>${state.needsSetup ? "密码 · 至少 12 位" : "密码"}</span><input name="password" type="password" enterkeyhint="next" required minlength="12" maxlength="128" autocomplete="${state.needsSetup ? "new-password" : "current-password"}"></label><label class="field"><span>设备名称</span><input name="device_name" type="text" enterkeyhint="done" required maxlength="60" autocomplete="off" value="${esc(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? "我的手机" : "我的浏览器")}"></label><p class="form-error" id="auth-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p><button type="submit" class="button full">${state.needsSetup ? "建立账号" : "登录"}</button></form>${google}</section>`);
+    setMain(`<section class="auth"><img class="auth-mark" src="/assets/app-icon.svg" alt="">${titleRow(state.needsSetup ? "建立账号" : "登录", "auth")}${connect}<form class="auth-form" id="auth-form"><label class="field"><span>邮箱 / 账号</span><input name="username" type="text" inputmode="email" enterkeyhint="next" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label><label class="field"><span>${state.needsSetup ? "密码 · 至少 12 位" : "密码"}</span><input name="password" type="password" enterkeyhint="next" required minlength="12" maxlength="128" autocomplete="${state.needsSetup ? "new-password" : "current-password"}"></label><label class="field"><span>设备名称</span><input name="device_name" type="text" enterkeyhint="done" required maxlength="60" autocomplete="off" value="${esc(tr(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? "我的手机" : "我的浏览器"))}"></label><p class="form-error" id="auth-error" role="alert" ${error ? "" : "hidden"}>${esc(tr(error))}</p><button type="submit" class="button full">${state.needsSetup ? "建立账号" : "登录"}</button></form>${google}${languageSelectMarkup(true)}</section>`);
   }
   function cancelBootstrap() {
     const request = state.bootstrapRequest;
@@ -793,9 +812,11 @@
   }
   async function confirmAction(title, description, label) {
     const dialog = $("#confirm-dialog");
-    $("#confirm-title").textContent = title;
-    $("#confirm-description").textContent = description;
-    $("#confirm-action").textContent = label;
+    $("#confirm-title").textContent = tr(title);
+    $("#confirm-description").textContent = tr(description);
+    $("#confirm-action").textContent = tr(label);
+    const cancelBtn = dialog.querySelector('button[value="cancel"]');
+    if (cancelBtn) cancelBtn.textContent = tr("取消");
     dialog.returnValue = "cancel";
     return new Promise((resolve) => {
       dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
@@ -1022,7 +1043,7 @@
     const active = request.status === "pending" && new Date(request.expires_at).getTime() > Date.now();
     const done = ["approved", "consumed"].includes(request.status);
     const incompatible = computerConsent(request) === null;
-    setMain(`<div class="card pairing-confirm-card">${icon("monitor")}<h2>${esc(request.name)}</h2><p class="subtitle">${esc(request.platform)}</p></div>${permissionSummary}${active && incompatible ? '<p class="inline-note warning">无法核对本次权限，请更新客户端和服务后重新扫码。</p>' : ""}${active ? `<div class="stack spaced"><button class="button full" type="button" data-action="approve-pairing" ${state.busy || incompatible ? "disabled" : ""}>${actionLabel}</button><button class="button secondary full" type="button" data-action="reject-pairing" ${state.busy ? "disabled" : ""}>取消配对</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "denied" ? "已取消配对" : "二维码已过期"}</h2>${done ? '<p>电脑端将自动完成登录或连接。</p>' : '<p>请在电脑上重新发起配对。</p>'}<button type="button" class="button secondary" data-page="devices">查看电脑</button></div>`}`);
+    setMain(`<div class="card pairing-confirm-card">${icon("monitor")}<h2 data-raw-content="1">${esc(request.name)}</h2><p class="subtitle">${esc(request.platform)}</p></div>${permissionSummary}${active && incompatible ? '<p class="inline-note warning">无法核对本次权限，请更新客户端和服务后重新扫码。</p>' : ""}${active ? `<div class="stack spaced"><button class="button full" type="button" data-action="approve-pairing" ${state.busy || incompatible ? "disabled" : ""}>${actionLabel}</button><button class="button secondary full" type="button" data-action="reject-pairing" ${state.busy ? "disabled" : ""}>取消配对</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "denied" ? "已取消配对" : "二维码已过期"}</h2>${done ? '<p>电脑端将自动完成登录或连接。</p>' : '<p>请在电脑上重新发起配对。</p>'}<button type="button" class="button secondary" data-page="devices">查看电脑</button></div>`}`);
   }
   async function decidePairing(approve) {
     if (state.busy || !state.pairingRequest) return;
@@ -1065,7 +1086,7 @@
     const done = ["approved", "consumed"].includes(request.status);
     const consent = nativeConsent(request);
     const permissions = full ? '<div class="card spaced"><h3>完整工作台</h3><p class="spaced">查看任务与结果、下载文件、回复和归档任务，管理资料、同步设置与已连接设备。在开启回复的电脑上可发起新任务，回答所属会话的提问，并对当前操作单次批准或拒绝。</p></div>' : "";
-    setMain(`<div class="card pairing-confirm-card">${icon("phone")}<h2>${esc(request.device_name)}</h2>${full ? "" : '<p class="subtitle">只读查看状态与跟踪任务</p>'}</div>${permissions}${active && !consent ? '<div class="empty"><h2>连接权限已更新</h2><p>请更新 App 后重新发起连接。</p></div>' : ""}${active ? `<div class="stack spaced">${consent ? `<button class="button full" type="button" data-action="approve-native" ${state.nativeBusy ? "disabled" : ""}>连接这台设备</button>` : ""}<button class="button secondary full" type="button" data-action="reject-native" ${state.nativeBusy ? "disabled" : ""}>取消连接</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "rejected" ? "已取消连接" : "连接链接已过期"}</h2>${done ? `<a class="button full" href="agentmonitor://paired?request_id=${encodeURIComponent(state.route.id)}">返回${appName === "Monitor" ? " Monitor" : "实况 App"}</a>` : `<p>请在${appName === "Monitor" ? " Monitor " : "实况 App "}中重新发起连接。</p>`}</div>`}`);
+    setMain(`<div class="card pairing-confirm-card">${icon("phone")}<h2 data-raw-content="1">${esc(request.device_name)}</h2>${full ? "" : '<p class="subtitle">只读查看状态与跟踪任务</p>'}</div>${permissions}${active && !consent ? '<div class="empty"><h2>连接权限已更新</h2><p>请更新 App 后重新发起连接。</p></div>' : ""}${active ? `<div class="stack spaced">${consent ? `<button class="button full" type="button" data-action="approve-native" ${state.nativeBusy ? "disabled" : ""}>连接这台设备</button>` : ""}<button class="button secondary full" type="button" data-action="reject-native" ${state.nativeBusy ? "disabled" : ""}>取消连接</button></div>` : `<div class="empty"><h2>${done ? "已确认连接" : request.status === "rejected" ? "已取消连接" : "连接链接已过期"}</h2>${done ? `<a class="button full" href="agentmonitor://paired?request_id=${encodeURIComponent(state.route.id)}">返回${appName === "Monitor" ? " Monitor" : "实况 App"}</a>` : `<p>请在${appName === "Monitor" ? " Monitor " : "实况 App "}中重新发起连接。</p>`}</div>`}`);
   }
   function nativeConsent(request) {
     const mode = request?.mode === undefined ? "read_only" : request.mode;
@@ -1192,6 +1213,7 @@
     if (state.busy) return;
     const id = decodeURIComponent(button.dataset.id || "");
     if (action === "logout" && !await confirmAction("退出当前登录？", "下次打开时需重新登录。已连接电脑上的任务会继续运行。", "退出登录")) return;
+    if (action === "delete-account" && !await confirmAction("注销并删除账号", "永久删除此服务器上的账号、所有已配对电脑连接、会话历史与本地凭证。此操作不可撤销。", "确认永久删除账号")) return;
     if (action === "revoke-session" && !await confirmAction("退出这台登录设备？", "这台设备将无法继续查看任务，需要重新登录。电脑上的任务会继续运行。", "退出此设备")) return;
     if (action === "revoke-native") {
       const full = state.nativeSessions.find((session) => String(session.id) === id)?.mode === "full_app";
@@ -1205,6 +1227,9 @@
       if (action === "logout") {
         await api("/api/logout", { method: "POST" });
         clearSession(); renderAuth();
+      } else if (action === "delete-account") {
+        await api("/api/account/delete", { method: "POST", body: { confirm: true } });
+        clearSession(); state.needsSetup = true; renderAuth();
       } else if (action === "revoke-session") {
         await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
         await loadSessions();
@@ -1265,6 +1290,7 @@
     if (event.target.id === "auth-form") { event.preventDefault(); login(event.target); }
   });
   document.addEventListener("change", async (event) => {
+    if (event.target.id === "lang-select") { window.MonitorI18n?.setPreference(event.target.value); return; }
     if (event.target.id === "avatar-file") { changeAvatar(event.target.files?.[0]); return; }
     if (event.target.id === "qr-file") { scanImage(event.target.files?.[0]); return; }
     if (event.target.id !== "sync-output") return;
@@ -1281,6 +1307,10 @@
         currentInput.disabled = false;
       }
     }
+  });
+  window.addEventListener("monitor:languagechange", () => {
+    if (state.user) render();
+    else if (!state.loading) renderAuth();
   });
   window.addEventListener("popstate", followHistory);
   window.addEventListener("hashchange", followHistory);

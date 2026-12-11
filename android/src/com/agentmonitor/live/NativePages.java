@@ -48,7 +48,10 @@ public final class NativePages {
         }
         public Segments(NativeUi ui, String[] keys, String[] labels, boolean primary, OnChoice onChoice) {
             if (keys.length == 0 || keys.length != labels.length) throw new IllegalArgumentException("Segment keys and labels must match");
-            this.ui = ui; this.keys = keys.clone(); this.labels = labels.clone(); this.primary = primary;
+            this.ui = ui; this.keys = keys.clone();
+            this.labels = new String[labels.length];
+            for (int li = 0; li < labels.length; li++) this.labels[li] = MonitorI18n.tr(labels[li]);
+            this.primary = primary;
             root = new SegmentRow();
             buttons = new TextView[keys.length];
             for (int i = 0; i < keys.length; i++) {
@@ -246,9 +249,9 @@ public final class NativePages {
             void bind(JSONObject task) {
                 current = task; JSONObject computer = devices.get(task.optString("device_id"));
                 String tool = task.optString("tool");
-                String titleValue = value(task, "title", "未命名任务"), deviceName = value(computer, "name", "未知电脑");
+                String titleValue = value(task, "title", MonitorI18n.tr("未命名任务")), deviceName = value(computer, "name", MonitorI18n.tr("未知电脑"));
                 String shortProj = shortProjectName(value(task, "project", ""));
-                String state = status(task, computer, stale); setText(title, titleValue);
+                String state = status(task, computer, stale); setRawText(title, titleValue);
                 ui.bindTaskIdentity(toolBadge, tool, deviceName, shortProj);
                 bindStatus(ui, status, state, task);
                 String contMode = NativeListPresentation.continuationState(task, computer, stale);
@@ -814,18 +817,46 @@ public final class NativePages {
         row.setOnClickListener(v -> { ui.tickHaptic(v); if (onOpen != null) onOpen.run(); });
         return row;
     }
-    private static void setText(TextView view, String value) { if (!TextUtils.equals(view.getText(), value)) view.setText(value); }
+    private static void setRawText(TextView view, String value) {
+        MonitorI18n.markRaw(view);
+        if (!TextUtils.equals(view.getText(), value)) view.setText(value);
+    }
+    private static void setText(TextView view, String value) {
+        String loc = (value == null || MonitorI18n.RAW_TAG.equals(view.getTag())) ? value : MonitorI18n.tr(value);
+        if (!TextUtils.equals(view.getText(), loc)) view.setText(loc);
+    }
     private static String rawValue(JSONObject object, String name) { return object == null || object.isNull(name) ? "" : object.optString(name, ""); }
     private static String value(JSONObject object, String name, String fallback) { if (object == null || object.isNull(name)) return fallback; String result = object.optString(name, "").trim(); return result.isEmpty() ? fallback : result; }
     private static LinearLayout.LayoutParams matchWrap() { return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); }
     private static long stableId(String id) { long result = 0xcbf29ce484222325L; for (int i = 0; i < id.length(); i++) { result ^= id.charAt(i); result *= 0x100000001b3L; } return result; }
     public static String relative(String iso) {
+        String lang = MonitorI18n.currentLanguage();
         try {
             long age = Math.max(0, System.currentTimeMillis() - Instant.parse(iso).toEpochMilli());
-            if (age < 60000) return "刚刚"; if (age < 3600000) return (age / 60000) + " 分钟前";
-            if (age < 86400000) return (age / 3600000) + " 小时前"; if (age < 604800000) return (age / 86400000) + " 天前";
-            return DateTimeFormatter.ofPattern("M月d日").withZone(ZoneId.systemDefault()).format(Instant.parse(iso));
-        } catch (Exception invalid) { return "尚未更新"; }
+            if (age < 60000) return MonitorI18n.tr("刚刚");
+            if (age < 3600000) {
+                long m = age / 60000;
+                return "en".equals(lang) ? m + "m ago" : "ja".equals(lang) ? m + "分前" : "ko".equals(lang) ? m + "분 전" : "zh-TW".equals(lang) ? m + " 分鐘前" : m + " 分钟前";
+            }
+            if (age < 86400000) {
+                long h = age / 3600000;
+                return "en".equals(lang) ? h + "h ago" : "ja".equals(lang) ? h + "時間前" : "ko".equals(lang) ? h + "시간 전" : "zh-TW".equals(lang) ? h + " 小時前" : h + " 小时前";
+            }
+            if (age < 604800000) {
+                long d = age / 86400000;
+                return "en".equals(lang) ? d + "d ago" : "ja".equals(lang) ? d + "日前" : "ko".equals(lang) ? d + "일 전" : d + " 天前";
+            }
+            String pat = "en".equals(lang) ? "MMM d" : "ko".equals(lang) ? "M월 d일" : "M月d日";
+            return DateTimeFormatter.ofPattern(pat, "en".equals(lang) ? java.util.Locale.ENGLISH : java.util.Locale.getDefault())
+                    .withZone(ZoneId.systemDefault()).format(Instant.parse(iso));
+        } catch (Exception invalid) { return MonitorI18n.tr("尚未更新"); }
     }
-    private static String absolute(String iso) { try { return DateTimeFormatter.ofPattern("M月d日 HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(iso)); } catch (Exception invalid) { return "尚未更新"; } }
+    private static String absolute(String iso) {
+        String lang = MonitorI18n.currentLanguage();
+        String pat = "en".equals(lang) ? "MMM d, HH:mm" : "ko".equals(lang) ? "M월 d일 HH:mm" : "M月d日 HH:mm";
+        try {
+            return DateTimeFormatter.ofPattern(pat, "en".equals(lang) ? java.util.Locale.ENGLISH : java.util.Locale.getDefault())
+                    .withZone(ZoneId.systemDefault()).format(Instant.parse(iso));
+        } catch (Exception invalid) { return MonitorI18n.tr("尚未更新"); }
+    }
 }

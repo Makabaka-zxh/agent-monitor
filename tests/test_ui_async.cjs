@@ -18,6 +18,10 @@ const appPath = path.resolve(process.argv[2] || path.join(__dirname, '../web/app
 const webRoot = path.dirname(appPath);
 const documents = {
   '/': { contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'index.html')) },
+  '/i18n.js': { contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'i18n.js')) },
+  '/legal.js': { contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'legal.js')) },
+  '/privacy.html': { contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'privacy.html')) },
+  '/account-deletion.html': { contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'account-deletion.html')) },
   '/app.js': { contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(appPath) },
   '/features.js': { contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'features.js')) },
   '/assets/vendor/jsQR-1.4.0.js': { contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(path.join(webRoot, 'assets/vendor/jsQR-1.4.0.js')) },
@@ -137,6 +141,7 @@ async function boot(browser, options = {}) {
       }
     }
     if (pathname === '/api/logout' && method === 'POST') { mock.authenticated = false; return {}; }
+    if (pathname === '/api/account/delete' && method === 'POST') { mock.authenticated = false; mock.needsSetup = true; return { deleted: true }; }
     if (pathname === '/api/sessions') return { sessions: [{ id: 'session-current', name: '测试浏览器', current: true, last_seen: iso() }] };
     if (pathname === '/api/native/devices' && method === 'GET') return { devices: clone(mock.nativeDevices) };
     if (pathname.startsWith('/api/native/devices/') && method === 'DELETE') {
@@ -1743,6 +1748,43 @@ async function captureSmallPreviews(browser, directory) {
   } finally { await app.close(); }
 }
 
+async function fiveLanguageSwitchingAndAccountDeletion({ page, count, routeTo }) {
+  await routeTo('account');
+  const langSelect = page.locator('#lang-select');
+  await langSelect.waitFor();
+  assert.equal(await page.locator('[data-key="privacy-link"]').getAttribute('href'), '/privacy.html');
+
+  for (const [code, expectedHeading] of [
+    ['en', 'Account'],
+    ['zh-TW', '我的'],
+    ['ja', 'アカウント'],
+    ['ko', '계정'],
+  ]) {
+    await langSelect.selectOption(code);
+    await page.getByRole('heading', { name: expectedHeading, exact: true }).waitFor();
+  }
+
+  // Navigate to tasks in English and verify UI chrome is English while raw Chinese task title stays verbatim
+  await langSelect.selectOption('en');
+  await page.locator('#navigation [data-page="tasks"]').click();
+  await page.getByRole('heading', { name: 'Workbench', exact: true }).waitFor();
+  await page.getByText('Codex 测试任务', { exact: true }).waitFor();
+
+  // Switch back to Account in English and test permanent account deletion confirmation + POST /api/account/delete
+  await page.locator('#navigation [data-page="account"]').click();
+  await page.getByRole('heading', { name: 'Account', exact: true }).waitFor();
+  await page.locator('[data-action="delete-account"]').click();
+  await page.getByRole('heading', { name: 'Delete Account & Data', exact: true }).waitFor();
+  assert.equal(count('POST', '/api/account/delete'), 0);
+  await page.locator('#confirm-action').click();
+  await page.locator('#auth-form').waitFor();
+  assert.equal(count('POST', '/api/account/delete'), 1);
+
+  // Switch language back to zh-CN on the auth screen
+  await page.locator('#lang-select').selectOption('zh-CN');
+  await page.getByRole('heading', { name: '建立账号', exact: true }).waitFor();
+}
+
 (async () => {
   qrPng = createCliQrFixture();
   foreignQrPng = createCliQrFixture('https://other.example.test');
@@ -1844,6 +1886,7 @@ async function captureSmallPreviews(browser, directory) {
     ['response body caller signal does not disable the internal ten-second deadline',(app)=>responseBodyExternalAbortAndDeadline(app,true),{streamBody:true,exposeTestApi:true}],
     ['response body completion removes timeout and external abort listener',responseBodyCompletedRequestDetachesCancellation,{streamBody:true,exposeTestApi:true}],
     ['response body already-aborted caller cannot begin a request',responseBodyAlreadyAbortedSignalNeverStartsTransport,{streamBody:true,exposeTestApi:true}],
+    ['five-language UI switching preserves raw user titles and supports permanent account deletion', fiveLanguageSwitchingAndAccountDeletion],
   ];
   const runCases = process.env.UI_SCREENSHOTS_ONLY === '1' ? [] : cases.filter(([name]) => !process.env.UI_TEST_MATCH || name.includes(process.env.UI_TEST_MATCH));
   let passed = 0;
