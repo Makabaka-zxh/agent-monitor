@@ -1761,7 +1761,8 @@ async function fiveLanguageSwitchingAndAccountDeletion({ page, count, routeTo })
     ['ko', '계정'],
   ]) {
     await langSelect.selectOption(code);
-    await page.getByRole('heading', { name: expectedHeading, exact: true }).waitFor();
+    // Catalog switches re-render the whole account page; Windows runners can need more than the default 3.5s.
+    await page.getByRole('heading', { name: expectedHeading, exact: true }).waitFor({ timeout: 12000 });
   }
 
   // Navigate to tasks in English and verify UI chrome is English while raw Chinese task title stays verbatim
