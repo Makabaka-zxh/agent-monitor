@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
     private FrameLayout stage, body;
     private NativeGlassNavigation bottomBar;
     private View scrollToTopFab;
+    private TextView demoChip;
     private long lastTopTapElapsed;
     private float lastTopTapX, lastTopTapY;
     private View fixedBottomAction;
@@ -269,6 +270,7 @@ public final class MainActivity extends Activity {
             if (pageHeader != null) {
                 pageHeader.setPadding(0, statusInsetTop, 0, ui.dp(10));
             }
+            syncDemoChip();
             expandedRootOpening = -1;
             updateNavigationInsets();
             if (stage != null) stage.requestLayout();
@@ -335,6 +337,11 @@ public final class MainActivity extends Activity {
         fabLp.setMarginEnd(ui.dp(18));
         fabLp.bottomMargin = ui.dp(96);
         stage.addView(scrollToTopFab, fabLp);
+        demoChip = buildDemoChip();
+        FrameLayout.LayoutParams demoLp = new FrameLayout.LayoutParams(-2, ui.dp(28), Gravity.TOP | Gravity.END);
+        demoLp.setMarginEnd(ui.dp(18));
+        demoLp.topMargin = ui.dp(34);
+        stage.addView(demoChip, demoLp);
         stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> { if (right - left != oldRight - oldLeft) updateNavigationInsets(); });
         setContentView(root); root.requestApplyInsets();
         if (Build.VERSION.SDK_INT >= 33) { backCallback = this::back; getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback); }
@@ -715,7 +722,7 @@ public final class MainActivity extends Activity {
         int titlePadding = ui.dp(2);
         titleBar.setPadding(ui.dp(!loadedToken.isEmpty() && !rootPage() ? 10 : 20), titlePadding,
                 ui.dp(overlayHeader ? 12 : rootPage() ? 20 : 12), titlePadding);
-        if (loadedToken.isEmpty()) { buildLogin(); MonitorI18n.localizeHierarchy(titleBar); MonitorI18n.localizeHierarchy(body); updateNavigationInsets(); return; }
+        if (loadedToken.isEmpty()) { syncDemoChip(); buildLogin(); MonitorI18n.localizeHierarchy(titleBar); MonitorI18n.localizeHierarchy(body); updateNavigationInsets(); return; }
         if (!rootPage()) addTitleAction(ui.headerIconButton("back", "返回", this::back));
         titleHeading = ui.column(); titleHeading.setGravity(Gravity.CENTER_VERTICAL); titleHeading.setMinimumHeight(ui.dp(48));
         attachDoubleTapToTop(titleHeading);
@@ -830,6 +837,48 @@ public final class MainActivity extends Activity {
         if (scrollToTopFab.getVisibility() != nextVis) {
             scrollToTopFab.setVisibility(nextVis);
         }
+    }
+    private TextView buildDemoChip() {
+        TextView chip = ui.rawText("", 11.5f, false);
+        ui.applyControlSpacing(chip);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(ui.dp(11), 0, ui.dp(11), 0);
+        chip.setTextColor(ui.muted);
+        chip.setBackground(ui.borderedRipple(NativeUi.withAlpha(ui.surface, ui.dark ? 200 : 225), 14));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        chip.setOnClickListener(v -> exitDemoMode());
+        chip.setVisibility(View.GONE);
+        return chip;
+    }
+    private void syncDemoChip() {
+        if (demoChip == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) demoChip.getLayoutParams();
+        int desiredTop = Math.max(statusInsetTop, ui.dp(24)) + ui.dp(10);
+        if (lp != null && lp.topMargin != desiredTop) {
+            lp.topMargin = desiredTop;
+            demoChip.setLayoutParams(lp);
+        }
+        boolean activeDemo = !loadedToken.isEmpty() && isDemoMode() && integratedHeader;
+        if (!activeDemo) {
+            if (demoChip.getVisibility() != View.GONE) demoChip.setVisibility(View.GONE);
+            return;
+        }
+        String label = MonitorI18n.tr("演示模式") + " · " + MonitorI18n.tr("退出");
+        if (!android.text.TextUtils.equals(demoChip.getText(), label)) {
+            demoChip.setText(label);
+            demoChip.setContentDescription(label);
+        }
+        demoChip.setTextColor(ui.muted);
+        demoChip.setBackground(ui.borderedRipple(NativeUi.withAlpha(ui.surface, ui.dark ? 200 : 225), 14));
+        boolean pinned = headerNeedsClearance();
+        float alpha = pinned ? 0f : expandedTitleAlpha;
+        demoChip.setAlpha(alpha);
+        demoChip.setClickable(alpha > 0.35f);
+        demoChip.setFocusable(alpha > 0.35f);
+        int vis = alpha > 0.08f ? View.VISIBLE : View.GONE;
+        if (demoChip.getVisibility() != vis) demoChip.setVisibility(vis);
     }
     private void attachDoubleTapToTop(View target) {
         if (target == null) return;
@@ -1026,6 +1075,7 @@ public final class MainActivity extends Activity {
             expandedRootActions.setAlpha(expandedTitleAlpha);
             expandedRootActions.setVisibility(compactOwnsControls ? View.INVISIBLE : View.VISIBLE);
         }
+        syncDemoChip();
     }
     private static float ramp(float value, float start, float end) {
         float t = Math.max(0f, Math.min(1f, (value - start) / (end - start)));
@@ -1114,37 +1164,95 @@ public final class MainActivity extends Activity {
         return column;
     }
     private void buildLogin() {
-        bottomBar.setVisibility(View.GONE); title = ui.text("Monitor", 24, true); titleBar.addView(title);
-        LinearLayout column = content(); column.addView(ui.space(32)); column.addView(ui.monitorBrand(72)); column.addView(ui.space(20)); column.addView(ui.text("你的工作，\n随时在眼前", 28, true)); column.addView(ui.space(28));
-        loginStatus = ui.text("", 17, true); column.addView(loginStatus, wrap()); column.addView(ui.space(8));
-        loginNote = ui.text("", 14, false); loginNote.setTextColor(ui.muted); column.addView(loginNote, wrap()); column.addView(ui.space(24));
+        bottomBar.setVisibility(View.GONE);
+        title = ui.text("Monitor", 22, true);
+        ui.applyControlSpacing(title);
+        titleBar.addView(title);
+        LinearLayout column = content();
+        column.addView(ui.space(10));
+        column.addView(ui.monitorBrand(64));
+        column.addView(ui.space(14));
+        TextView hero = ui.text("你的工作，\n随时在眼前", 26, true);
+        hero.setLineSpacing(ui.dp(1), 1.02f);
+        column.addView(hero);
+        column.addView(ui.space(18));
+        loginStatus = ui.text("", 16, true);
+        ui.applyControlSpacing(loginStatus);
+        column.addView(loginStatus, wrap());
+        column.addView(ui.space(3));
+        loginNote = ui.text("", 13.5f, false);
+        loginNote.setTextColor(ui.muted);
+        loginNote.setLineSpacing(ui.dp(1.5f), 1.04f);
+        column.addView(loginNote, wrap());
+        column.addView(ui.space(16));
         loginButton = ui.button("登录 Monitor", () -> {
             if (ServerSettings.legacyConnection(this)) { showServerSettings(); return; }
             if (SessionStore.read(this).optBoolean("logout_pending")) { logout(); return; }
             if (!ServerSettings.configured(this)) { scanFirstRunComputer(); return; }
             startLogin();
-        }); column.addView(loginButton, wrap());
+        });
+        loginButton.setMinHeight(ui.dp(46));
+        loginButton.setPadding(ui.dp(16), ui.dp(11), ui.dp(16), ui.dp(11));
+        column.addView(loginButton, wrap());
         loginCheckButton = ui.button("我已确认，检查连接", false, () -> { NativeConnection.check(this); updateLogin(); });
-        LinearLayout.LayoutParams checkParams = wrap(); checkParams.topMargin = ui.dp(12); column.addView(loginCheckButton, checkParams);
-        column.addView(ui.space(18)); column.addView(ui.button(ServerSettings.configured(this) ? "服务器地址" : "手动输入服务器地址", false, this::showServerSettings), wrap());
-        column.addView(ui.space(10)); column.addView(ui.button("体验演示模式", false, this::enterDemoMode), wrap());
-        if (!DistributionChannelPolicy.isGooglePlay(this)) {
-            column.addView(ui.space(10)); column.addView(ui.button("应用更新", false, () -> DistributionChannelPolicy.openUpdatePage(this)), wrap());
-        }
-        column.addView(ui.space(18));
+        loginCheckButton.setMinHeight(ui.dp(44));
+        loginCheckButton.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        LinearLayout.LayoutParams checkParams = wrap();
+        checkParams.topMargin = ui.dp(8);
+        column.addView(loginCheckButton, checkParams);
+        column.addView(ui.space(10));
+        TextView serverBtn = ui.button(ServerSettings.configured(this) ? "服务器地址" : "手动输入服务器地址", false, this::showServerSettings);
+        serverBtn.setMinHeight(ui.dp(44));
+        serverBtn.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        column.addView(serverBtn, wrap());
+        column.addView(ui.space(8));
+        TextView demoBtn = ui.button("体验演示模式", false, this::enterDemoMode);
+        demoBtn.setMinHeight(ui.dp(44));
+        demoBtn.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+        column.addView(demoBtn, wrap());
+        column.addView(ui.space(16));
         LinearLayout footer = ui.row();
         footer.setGravity(Gravity.CENTER);
-        footer.addView(ui.quietButton(MonitorI18n.tr("界面语言") + " · " + MonitorI18n.preferenceLabel(MonitorI18n.currentPreference()), this::showLanguagePickerSheet));
-        footer.addView(ui.quietButton("隐私政策", this::showPrivacyPolicySheet));
+        footer.addView(loginFooterLink(MonitorI18n.tr("界面语言") + " · " + MonitorI18n.preferenceLabel(MonitorI18n.currentPreference()), true, this::showLanguagePickerSheet));
+        footer.addView(loginFooterSep());
+        footer.addView(loginFooterLink("隐私政策", false, this::showPrivacyPolicySheet));
         column.addView(footer, wrap());
         LinearLayout footer2 = ui.row();
         footer2.setGravity(Gravity.CENTER);
-        footer2.addView(ui.quietButton("新手引导", this::showOnboarding));
-        footer2.addView(ui.quietButton("反馈与建议", this::showFeedbackSheet));
+        footer2.addView(loginFooterLink("新手引导", false, this::showOnboarding));
+        footer2.addView(loginFooterSep());
+        footer2.addView(loginFooterLink("反馈与建议", false, this::showFeedbackSheet));
+        if (!DistributionChannelPolicy.isGooglePlay(this)) {
+            footer2.addView(loginFooterSep());
+            footer2.addView(loginFooterLink("应用更新", false, () -> DistributionChannelPolicy.openUpdatePage(this)));
+        }
         column.addView(footer2, wrap());
         updateLogin();
         maybeShowOnboarding();
         maybeAutoLogin();
+    }
+    private TextView loginFooterLink(String label, boolean prelocalized, Runnable action) {
+        TextView link = prelocalized ? ui.rawText(label, 13f, false) : ui.text(label, 13f, false);
+        ui.applyControlSpacing(link);
+        link.setTextColor(ui.muted);
+        link.setGravity(Gravity.CENTER);
+        link.setMinHeight(ui.dp(32));
+        link.setMinimumHeight(ui.dp(32));
+        link.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
+        link.setBackground(ui.ripple(Color.TRANSPARENT, 8));
+        link.setClickable(true);
+        link.setFocusable(true);
+        link.setAccessibilityDelegate(NativeUi.buttonAccessibility());
+        link.setOnClickListener(v -> { if (action != null) action.run(); });
+        return link;
+    }
+    private TextView loginFooterSep() {
+        TextView sep = ui.rawText("·", 13f, false);
+        ui.applyControlSpacing(sep);
+        sep.setTextColor(NativeUi.withAlpha(ui.muted, 130));
+        sep.setPadding(ui.dp(2), 0, ui.dp(2), 0);
+        sep.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return sep;
     }
     /** Unique across every startActivityForResult in this activity (22 avatar, 23 pairing scan, 24-29 task sheets). */
     private static final int FIRST_RUN_SCAN = 31;
@@ -3001,20 +3109,17 @@ public final class MainActivity extends Activity {
         }
     }
     private void updateConnection() {
+        syncDemoChip();
         if (connection == null) return;
         if (isDemoMode()) {
-            String demoMsg = MonitorI18n.tr("演示模式（离线示例数据）") + " · " + MonitorI18n.tr("退出演示模式");
-            connection.setVisibility(View.VISIBLE);
-            if (headerMeta.getVisibility() != View.VISIBLE) {
-                headerMeta.setVisibility(View.VISIBLE);
+            connection.setVisibility(View.GONE);
+            if (headerMeta.getVisibility() != View.GONE) {
+                headerMeta.setVisibility(View.GONE);
                 updateIntegratedHeader();
             }
-            titleHeading.setClickable(false); titleHeading.setFocusable(false);
-            connection.setClickable(true); connection.setFocusable(true); connection.setMinimumHeight(ui.dp(36));
-            connection.setContentDescription(demoMsg);
+            titleHeading.setClickable(false);
+            titleHeading.setFocusable(false);
             titleHeading.setContentDescription(title.getText());
-            connection.setText(demoMsg);
-            connection.setTextColor(ui.accent);
             return;
         }
         long now = SystemClock.elapsedRealtime();

@@ -4,11 +4,11 @@ This guide covers everything required to build, verify, and submit **Agent Monit
 
 ---
 
-## 0. 上线清单（2.0.0）
+## 0. 上线清单（2.0.1）
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| 版本 | ✅ | `2.0.0` / versionCode `200`，targetSdk 36，minSdk 26 |
+| 版本 | ✅ | `2.0.1` / versionCode `201`，targetSdk 36，minSdk 26 |
 | 开发者联系邮箱 | ✅ | `monitor_support@makabaka.dev`（Play 商店页「联系方式」必填；App 内「帮助与反馈」同一地址） |
 | 隐私政策网址 | ✅ | `https://makabaka-zxh.github.io/agent-monitor/privacy.html`（`.github/workflows/pages.yml` 自动发布） |
 | 账号删除网址 | ✅ | `https://makabaka-zxh.github.io/agent-monitor/account-deletion.html`；App 内路径：我的 → 注销并删除账号 |
@@ -23,7 +23,7 @@ This guide covers everything required to build, verify, and submit **Agent Monit
 | 目标受众 | ⏳ 需本人 | 18 岁以上；不面向儿童 |
 | 广告声明 | ⏳ 需本人 | 不含广告 |
 
-### 2.0.0 版本说明（Play「此版本的新功能」，≤500 字符）
+### 2.0.1 版本说明（Play「此版本的新功能」，≤500 字符）
 
 - **zh-CN**：全新首次引导：扫一下电脑端的配对二维码即可自动填好服务器、登录并完成配对；用量页拆分为官方额度 / Token 统计 / 每日趋势；新增帮助与反馈；五种语言完整适配。
 - **en-US**: New first-run setup: scan your computer's pairing QR code to fill in the server, sign in and pair in one go. Usage is now split into Quotas, Tokens and Trends. New Help & Feedback. Full support for five languages.

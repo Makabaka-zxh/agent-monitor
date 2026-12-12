@@ -20,7 +20,7 @@ APP_OWNER = "monitor-native-macos-v1"
 def app_info() -> dict:
     return {"CFBundleIdentifier": BUNDLE_ID, "CFBundleName": "Monitor", "CFBundleDisplayName": "Monitor",
             "CFBundleExecutable": "Monitor", "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
-            "CFBundleShortVersionString": "2.0.0", "CFBundleVersion": "200", "LSMinimumSystemVersion": "14.0",
+            "CFBundleShortVersionString": "2.0.1", "CFBundleVersion": "201", "LSMinimumSystemVersion": "14.0",
             "CFBundleDevelopmentRegion": "zh_CN",
             "CFBundleLocalizations": ["zh_CN", "en", "zh_TW", "ja", "ko"],
             "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",

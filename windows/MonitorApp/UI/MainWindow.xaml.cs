@@ -392,6 +392,9 @@ public partial class MainWindow : Window
                 CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_11_dark_compact_nano.png"), Width, Height, applyWindowSize: true);
                 ToggleCompactMode();
 
+                var darkGuide = Onboarding.BuildSelfTestVisual(0);
+                CaptureElementPng(darkGuide, Path.Combine(outDir, "win_15_dark_onboarding_welcome.png"), 660, 488, applyWindowSize: false);
+
                 // English (en) end-to-end 5-language visual verification (Workbench + Usage + Account)
                 var enUi = _controller.ReadUiSettings();
                 enUi.ThemeMode = "light";
@@ -421,7 +424,7 @@ public partial class MainWindow : Window
                 foreach (var (idx, label) in new[] { (0, "welcome"), (3, "pair"), (5, "ready") })
                 {
                     var guide = Onboarding.BuildSelfTestVisual(idx);
-                    CaptureElementPng(guide, Path.Combine(outDir, $"win_15_en_onboarding_{label}.png"), 600, 470, applyWindowSize: false);
+                    CaptureElementPng(guide, Path.Combine(outDir, $"win_15_en_onboarding_{label}.png"), 660, 488, applyWindowSize: false);
                 }
 
                 _accountScrollOffset = 0;
@@ -430,6 +433,13 @@ public partial class MainWindow : Window
                 RenderAll(forceShell: false);
                 await Task.Delay(200);
                 CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_14_en_account.png"), 1220, 780, applyWindowSize: true);
+            }
+
+            AppI18n.SetPreference("zh-CN");
+            foreach (var (idx, label) in new[] { (0, "welcome"), (1, "features"), (2, "server"), (3, "pair"), (4, "phone"), (5, "ready") })
+            {
+                var guideZh = Onboarding.BuildSelfTestVisual(idx);
+                CaptureElementPng(guideZh, Path.Combine(outDir, $"win_15_zh_onboarding_{label}.png"), 660, 488, applyWindowSize: false);
             }
 
             var banner = NotificationBanner.BuildBannerVisual(
