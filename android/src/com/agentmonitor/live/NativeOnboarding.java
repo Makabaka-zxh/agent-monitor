@@ -60,7 +60,7 @@ public final class NativeOnboarding {
 
     public static void markDone(Context context) {
         SharedPreferences.Editor editor = context.getSharedPreferences(PREFS, 0).edit();
-        editor.putBoolean(DONE_KEY, true).apply();
+        editor.putBoolean(DONE_KEY, true).commit();
     }
 
     public static int pageCount() { return PAGES.length; }

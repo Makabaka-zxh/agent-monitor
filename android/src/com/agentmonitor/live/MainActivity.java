@@ -1146,6 +1146,8 @@ public final class MainActivity extends Activity {
         maybeShowOnboarding();
         maybeAutoLogin();
     }
+    /** Unique across every startActivityForResult in this activity (22 avatar, 23 pairing scan, 24-29 task sheets). */
+    private static final int FIRST_RUN_SCAN = 31;
     private void startLogin() {
         if (!NativeConnection.loginState(this).primaryEnabled) return;
         NativeConnection.start(this, url -> { if (visible && !isDestroyed()) external(url); updateLogin(); });
@@ -1153,9 +1155,9 @@ public final class MainActivity extends Activity {
     }
     /** Right after a first-run address save the app restarts itself; continue straight into sign-in once. */
     private void maybeAutoLogin() {
-        if (!loadedToken.isEmpty() || !ServerSettings.configured(this) || ServerSettings.requiresRestart(this)
+        if (!visible || !loadedToken.isEmpty() || !ServerSettings.configured(this) || ServerSettings.requiresRestart(this)
                 || SessionStore.read(this).optBoolean("logout_pending") || !ServerSettings.consumeAutoLogin(this)) return;
-        handler.postDelayed(() -> { if (visible && loadedToken.isEmpty() && !isFinishing() && !isDestroyed()) startLogin(); }, 450);
+        handler.postDelayed(() -> { if (visible && loadedToken.isEmpty() && !isFinishing() && !isDestroyed()) startLogin(); }, 250);
     }
     /** First run: scanning the computer's pairing QR fills in the server, signs in and resumes pairing. */
     private void scanFirstRunComputer() {
@@ -1168,14 +1170,16 @@ public final class MainActivity extends Activity {
         launchFirstRunScanner();
     }
     private void launchFirstRunScanner() {
-        try { startActivityForResult(new Intent(this, NativeQrScanner.class), 24); }
+        try { startActivityForResult(new Intent(this, NativeQrScanner.class), FIRST_RUN_SCAN); }
         catch (Exception failure) { notice("暂时无法打开相机"); }
     }
     private void handleFirstRunScan(String text) {
-        if (!loadedToken.isEmpty() || isFinishing() || isDestroyed()) return;
-        dismissServerSettings();
-        serverSettingsDialog = ServerSettings.confirmScanned(this, text);
-        if (serverSettingsDialog == null) notice("没有识别到 Monitor 服务地址，请扫描电脑端的配对二维码");
+        handler.post(() -> {
+            if (!loadedToken.isEmpty() || isFinishing() || isDestroyed()) return;
+            dismissServerSettings();
+            serverSettingsDialog = ServerSettings.confirmScanned(this, text);
+            if (serverSettingsDialog == null) notice("没有识别到 Monitor 服务地址，请扫描电脑端的配对二维码");
+        });
     }
     /** After the first sign-in, open the computer that was scanned before login so pairing needs no second scan. */
     private void resumePendingPairing() {
@@ -4623,7 +4627,7 @@ public final class MainActivity extends Activity {
             if (!loadedToken.isEmpty() && newTaskSheet != null) newTaskSheet.voiceInputResult(resultCode, data);
             return;
         }
-        if (requestCode == 24) { if (resultCode == RESULT_OK && data != null) handleFirstRunScan(data.getStringExtra(NativeQrScanner.EXTRA_TEXT)); return; }
+        if (requestCode == FIRST_RUN_SCAN) { if (resultCode == RESULT_OK && data != null) handleFirstRunScan(data.getStringExtra(NativeQrScanner.EXTRA_TEXT)); return; }
         if (resultCode != RESULT_OK || data == null || !pickerToken.equals(loadedToken) || !pageKey().equals(pickerPage) || pageEpoch != pickerEpoch) return;
         if (requestCode == 23) { if (!openComputerPairing(data.getStringExtra(NativeQrScanner.EXTRA_TEXT), true)) notice("这个二维码不是当前个人服务的电脑配对链接"); return; }
         if (requestCode != 22 || !page.equals("profile")) return;
@@ -4723,6 +4727,7 @@ public final class MainActivity extends Activity {
         UsageAlerts.sync(this);
         if (!pendingAvatarUri.isEmpty() && !avatarBusy && !loadedToken.isEmpty() && page.equals("profile")) readAvatar(Uri.parse(pendingAvatarUri));
         restoreTaskSearchFocus(); restoreSettingsSheet();
+        maybeAutoLogin();
     }
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
