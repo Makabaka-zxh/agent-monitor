@@ -1238,4 +1238,70 @@ public class CoreTests
             AppI18n.SetPreference("zh-CN");
         }
     }
+
+    [Fact]
+    public void SetupWindowMorphAndInlineOnboarding_CenterSymmetricallyAndStepThroughAllPages()
+    {
+        Assert.Equal(0.0, DwmInterop.EvaluateMorphEase(0.0), 5);
+        Assert.Equal(1.0, DwmInterop.EvaluateMorphEase(1.0), 5);
+        Assert.True(DwmInterop.EvaluateMorphEase(0.35) > 0.80); // responsive ease-out launch
+        Assert.True(DwmInterop.EvaluateMorphEase(0.75) > DwmInterop.EvaluateMorphEase(0.50));
+
+        // Centered small window (660x536 centered on 1920x1040 work area -> start left=630, top=252)
+        // Expanding to 1180x768 must preserve exact center (960, 520) -> left=370, top=136
+        var start = new DwmInterop.RECT { Left = 630, Top = 252, Right = 630 + 660, Bottom = 252 + 536 };
+        var expanded = DwmInterop.ComputeCenteredTargetRectPx(start, 1180, 768, 0, 0, 1920, 1040);
+        Assert.Equal(1180, expanded.Width);
+        Assert.Equal(768, expanded.Height);
+        Assert.Equal(370, expanded.Left);
+        Assert.Equal(136, expanded.Top);
+
+        // Edge clamping on secondary negative-coordinate monitor (-1920..0) when small window is near top-left corner
+        var cornerStart = new DwmInterop.RECT { Left = -1900, Top = 10, Right = -1900 + 660, Bottom = 10 + 536 };
+        var clamped = DwmInterop.ComputeCenteredTargetRectPx(cornerStart, 1180, 768, -1920, 0, 1920, 1040);
+        Assert.True(clamped.Left >= -1908);
+        Assert.True(clamped.Top >= 12);
+        Assert.Equal(1180, clamped.Width);
+        Assert.Equal(768, clamped.Height);
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                UiKit.ApplyTheme(false);
+                var visited = new List<int>();
+                var completed = false;
+                var inline = Onboarding.CreateInline(
+                    initialPage: 0,
+                    onPageChanged: idx => visited.Add(idx),
+                    onCompleted: () => completed = true);
+
+                Assert.Equal(0, inline.CurrentPage);
+                for (var i = 1; i < Onboarding.PageCount; i++)
+                {
+                    inline.StepForward();
+                    Assert.Equal(i, inline.CurrentPage);
+                    Assert.False(completed);
+                }
+                inline.StepBackward();
+                Assert.Equal(Onboarding.PageCount - 2, inline.CurrentPage);
+                inline.StepForward();
+                inline.StepForward(); // finishing last page triggers onCompleted
+                Assert.True(completed);
+                Assert.Contains(0, visited);
+                Assert.Contains(Onboarding.PageCount - 1, visited);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new AggregateException(failure);
+    }
 }

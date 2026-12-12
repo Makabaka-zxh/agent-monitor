@@ -1579,7 +1579,8 @@ public static class UiKit
         Action onClose,
         bool isMaximized = false,
         bool compact = false,
-        string? zoomTooltip = null)
+        string? zoomTooltip = null,
+        bool showZoom = true)
     {
         var btnW = compact ? 34.0 : 46.0;
         var btnH = compact ? 32.0 : 38.0;
@@ -1591,12 +1592,15 @@ public static class UiKit
             VerticalAlignment = VerticalAlignment.Stretch
         };
         row.Children.Add(BuildWinCaptionButton(WinCaptionGlyphKind.Minimize, "最小化", onMinimize, btnW, btnH));
-        row.Children.Add(BuildWinCaptionButton(
-            isMaximized ? WinCaptionGlyphKind.Restore : WinCaptionGlyphKind.Maximize,
-            resolvedZoomTip,
-            onZoomOrRestore,
-            btnW,
-            btnH));
+        if (showZoom)
+        {
+            row.Children.Add(BuildWinCaptionButton(
+                isMaximized ? WinCaptionGlyphKind.Restore : WinCaptionGlyphKind.Maximize,
+                resolvedZoomTip,
+                onZoomOrRestore,
+                btnW,
+                btnH));
+        }
         row.Children.Add(BuildWinCaptionButton(
             WinCaptionGlyphKind.Close,
             "关闭",

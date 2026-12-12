@@ -26,8 +26,21 @@ public partial class MainWindow : Window
     private System.Drawing.Icon? _trayIconSource;
     private bool _allowExit;
 
+    private const double SetupWindowWidth = 660.0;
+    private const double SetupWindowHeight = 536.0;
+    private const double DefaultWorkspaceWidth = 1180.0;
+    private const double DefaultWorkspaceHeight = 768.0;
+    private const int WM_SYSCOMMAND = 0x0112;
+    private const int SC_MAXIMIZE = 0xF030;
+
     private NavPage _page = NavPage.Tasks;
     private bool _compactMode;
+    private bool _inSetupSmallWindow;
+    private bool _inlineOnboardingActive;
+    private int _inlineOnboardingPage;
+    private InlineOnboardingView? _mountedInlineOnboarding;
+    private bool _windowMorphing;
+    private double _morphTargetWidth = DefaultWorkspaceWidth;
     private int _compactCardIndex;
     private int _compactSlideDirection;
     private DateTimeOffset _lastCompactWheelAt = DateTimeOffset.MinValue;
@@ -124,6 +137,23 @@ public partial class MainWindow : Window
             ? _controller.Origin
             : (ServerOrigin.SuggestedOrigin() ?? "");
 
+        if (!_controller.Connected)
+        {
+            _inSetupSmallWindow = true;
+            Width = SetupWindowWidth;
+            Height = SetupWindowHeight;
+            MinWidth = SetupWindowWidth;
+            MinHeight = 480;
+            if (WindowChrome.GetWindowChrome(this) is { } initChrome)
+                initChrome.ResizeBorderThickness = new Thickness(0);
+
+            if (!_controller.ReadUiSettings().OnboardingDone && TryGetSelfTestOutputDir() is null)
+            {
+                _inlineOnboardingActive = true;
+                _inlineOnboardingPage = 0;
+            }
+        }
+
         SetupSystemTray();
 
         _controller.StateChanged += OnControllerStateChanged;
@@ -148,9 +178,13 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) =>
         {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                HwndSource.FromHwnd(hwnd)?.AddHook(SetupWindowWndProc);
             ApplyMaximizedFramePadding();
             _dwmBackdropActive = DwmInterop.ApplyWindowStyling(this, UiKit.IsDark, transientAcrylic: _compactMode);
             Background = _dwmBackdropActive ? UiKit.MicaCanvasBrush : UiKit.CanvasBrush;
+            ApplySetupOrWorkspaceSurface();
         };
         StateChanged += (_, _) =>
         {
@@ -159,7 +193,7 @@ public partial class MainWindow : Window
         };
         SizeChanged += (_, _) =>
         {
-            if (!_controller.Connected) return;
+            if (!_controller.Connected || _windowMorphing) return;
             if (_compactMode)
             {
                 RebuildTitleBar();
@@ -172,7 +206,7 @@ public partial class MainWindow : Window
         };
         RootHost.SizeChanged += (_, e) =>
         {
-            if (!_controller.Connected || !_compactMode) return;
+            if (!_controller.Connected || !_compactMode || _windowMorphing) return;
             if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) >= 0.5
                 || Math.Abs(e.NewSize.Height - e.PreviousSize.Height) >= 0.5)
             {
@@ -184,20 +218,13 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             _ = RefreshBingWallpaperIfNeededAsync(force: false);
-            RenderAll(forceShell: true);
             var firstRunUi = _controller.ReadUiSettings();
-            if (!firstRunUi.OnboardingDone && TryGetSelfTestOutputDir() is null)
+            if (!firstRunUi.OnboardingDone && _controller.Connected && TryGetSelfTestOutputDir() is null)
             {
-                if (_controller.Connected)
-                {
-                    firstRunUi.OnboardingDone = true;
-                    _controller.SaveUiSettings(firstRunUi);
-                }
-                else
-                {
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ShowOnboardingGuide));
-                }
+                firstRunUi.OnboardingDone = true;
+                _controller.SaveUiSettings(firstRunUi);
             }
+            RenderAll(forceShell: true);
             if (_controller.Connected)
             {
                 await Task.WhenAll(
@@ -206,7 +233,7 @@ public partial class MainWindow : Window
                     _controller.RefreshUsageAsync(),
                     _controller.Collector.RefreshAsync(_controller.Origin));
             }
-            else if (!string.IsNullOrEmpty(_controller.Origin) && !_controller.PendingBrowserLogin)
+            else if (!_inlineOnboardingActive && !string.IsNullOrEmpty(_controller.Origin) && !_controller.PendingBrowserLogin)
             {
                 await _controller.StartQrLoginAsync();
             }
@@ -442,6 +469,43 @@ public partial class MainWindow : Window
                 CaptureElementPng(guideZh, Path.Combine(outDir, $"win_15_zh_onboarding_{label}.png"), 660, 488, applyWindowSize: false);
             }
 
+            // Verify unified 660x536 compact setup window (Inline Step 1 -> Inline Sign-In -> Animated Expand to 1180x768)
+            var savedEdit = _editingServer;
+            try
+            {
+                _inSetupSmallWindow = true;
+                _inlineOnboardingActive = true;
+                _inlineOnboardingPage = 0;
+                ApplySetupOrWorkspaceSurface();
+                RebuildTitleBar(force: true);
+                var inlineStep1 = Onboarding.CreateInline(0, null, () => { });
+                RootHost.Content = inlineStep1;
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_16_setup_small_step1.png"), SetupWindowWidth, SetupWindowHeight, applyWindowSize: true);
+
+                _inlineOnboardingActive = false;
+                _editingServer = true;
+                RebuildTitleBar(force: true);
+                RootHost.Content = BuildLoginScreen();
+                CaptureElementPng(OuterFrame, Path.Combine(outDir, "win_16b_setup_small_signin_url.png"), SetupWindowWidth, SetupWindowHeight, applyWindowSize: true);
+
+                // Exercise live VSync morph expansion from 660x536 -> 1180x768
+                _editingServer = savedEdit;
+                _inSetupSmallWindow = false;
+                ApplySetupOrWorkspaceSurface();
+                RenderAll(forceShell: true);
+                PlaySetupToWorkspaceExpandAnimation(DefaultWorkspaceWidth, DefaultWorkspaceHeight, animate: true);
+                await Task.Delay(540);
+            }
+            finally
+            {
+                _editingServer = savedEdit;
+                _inSetupSmallWindow = !_controller.Connected;
+                _inlineOnboardingActive = false;
+                _windowMorphing = false;
+                ApplySetupOrWorkspaceSurface();
+                RenderAll(forceShell: true);
+            }
+
             var banner = NotificationBanner.BuildBannerVisual(
                 "Codex 额度提醒",
                 "5 小时额度剩余 18%（低于 20% 提醒线），约 1 小时 12 分钟后重置");
@@ -549,6 +613,32 @@ public partial class MainWindow : Window
         if (applyDwm)
             _dwmBackdropActive = DwmInterop.ApplyWindowStyling(this, dark, transientAcrylic: _compactMode);
         Background = _dwmBackdropActive ? UiKit.MicaCanvasBrush : UiKit.CanvasBrush;
+        ApplySetupOrWorkspaceSurface();
+    }
+
+    private IntPtr SetupWindowWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_inSetupSmallWindow && msg == WM_SYSCOMMAND && (wParam.ToInt32() & 0xFFF0) == SC_MAXIMIZE)
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+        return IntPtr.Zero;
+    }
+
+    private void ApplySetupOrWorkspaceSurface()
+    {
+        if (OuterFrame is null || BackdropHost is null) return;
+        if (_inSetupSmallWindow)
+        {
+            BackdropHost.Visibility = Visibility.Collapsed;
+            OuterFrame.Background = Onboarding.SolidSurfaceBg();
+        }
+        else
+        {
+            BackdropHost.Visibility = Visibility.Visible;
+            OuterFrame.Background = Brushes.Transparent;
+        }
     }
 
     private async Task RefreshBingWallpaperIfNeededAsync(bool force)
@@ -601,7 +691,28 @@ public partial class MainWindow : Window
 
     private async void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (!_controller.Connected) return;
+        if (!_controller.Connected)
+        {
+            if (_inlineOnboardingActive && _mountedInlineOnboarding is { } guide)
+            {
+                if (e.Key == Key.Right)
+                {
+                    e.Handled = true;
+                    guide.StepForward();
+                }
+                else if (e.Key == Key.Left)
+                {
+                    e.Handled = true;
+                    guide.StepBackward();
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    guide.Skip();
+                }
+            }
+            return;
+        }
         if (_compactMode)
         {
             if (e.Key is Key.Up or Key.PageUp)
@@ -657,14 +768,17 @@ public partial class MainWindow : Window
     private void RebuildTitleBar(bool force = false)
     {
         var effectiveW = ActualWidth > 180 ? ActualWidth : Width;
-        var titleSig = $"{AppI18n.CurrentLanguage}|{_controller.Connected}|{_compactMode}|{Topmost}|{WindowState}|{_controller.IsFresh}|{_controller.OnlineDeviceCount}|{(effectiveW < 340 ? 0 : effectiveW < 348 ? 1 : 2)}|{UiKit.IsDark}";
+        var setupBadgeKey = _inSetupSmallWindow
+            ? (_inlineOnboardingActive ? $"guide:{_inlineOnboardingPage}" : "signin")
+            : "work";
+        var titleSig = $"{AppI18n.CurrentLanguage}|{_controller.Connected}|{_compactMode}|{_inSetupSmallWindow}|{setupBadgeKey}|{Topmost}|{WindowState}|{_controller.IsFresh}|{_controller.OnlineDeviceCount}|{(effectiveW < 340 ? 0 : effectiveW < 348 ? 1 : 2)}|{UiKit.IsDark}";
         if (!force && TitleBarHost.Child is not null && titleSig == _lastTitleBarSignature)
             return;
         _lastTitleBarSignature = titleSig;
 
         var barH = _compactMode ? 32.0 : 38.0;
         TitleBarHost.Height = barH;
-        TitleBarHost.Background = UiKit.GlassHeaderBrush;
+        TitleBarHost.Background = _inSetupSmallWindow ? Onboarding.SolidSurfaceBg() : UiKit.GlassHeaderBrush;
         TitleBarHost.BorderThickness = new Thickness(0);
         if (WindowChrome.GetWindowChrome(this) is { } chrome && Math.Abs(chrome.CaptionHeight - barH) > 0.5)
             chrome.CaptionHeight = barH;
@@ -679,7 +793,7 @@ public partial class MainWindow : Window
         var leftGrid = new Grid
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(_compactMode ? compactSideInset : 16, 0, 8, 0),
+            Margin = new Thickness(_compactMode ? compactSideInset : _inSetupSmallWindow ? 20 : 16, 0, 8, 0),
             ClipToBounds = true
         };
         leftGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -694,16 +808,36 @@ public partial class MainWindow : Window
         {
             Text = "Monitor",
             FontFamily = UiKit.AppFont,
-            FontSize = _compactMode ? 12.2 : 13,
+            FontSize = _compactMode ? 12.2 : 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = UiKit.TextBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0)
+            Margin = new Thickness(7, 0, 0, 0)
         };
         Grid.SetColumn(appTitle, 1);
         leftGrid.Children.Add(appTitle);
 
-        if (_compactMode && _controller.Connected)
+        if (_inSetupSmallWindow && !_controller.Connected)
+        {
+            var badgeLabel = _inlineOnboardingActive
+                ? $"{_inlineOnboardingPage + 1} / {Onboarding.PageCount}"
+                : AppI18n.Tr("连接服务");
+            var stepTxt = UiKit.RawBody(badgeLabel, 11.5, UiKit.MutedBrush);
+            stepTxt.FontWeight = FontWeights.Medium;
+            var stepBadge = new Border
+            {
+                Background = UiKit.SoftBrush,
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(10, 0, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = stepTxt
+            };
+            Grid.SetColumn(stepBadge, 2);
+            leftGrid.Children.Add(stepBadge);
+        }
+        else if (_compactMode && _controller.Connected)
         {
             var online = _controller.IsFresh && _controller.OnlineDeviceCount > 0;
             var statusTip = AppI18n.Tr(_controller.IsFresh ? $"{_controller.OnlineDeviceCount} 台电脑在线" : "等待同步");
@@ -822,9 +956,10 @@ public partial class MainWindow : Window
                 ? ToggleCompactMode
                 : () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
             onClose: Close,
-            isMaximized: !_compactMode && WindowState == WindowState.Maximized,
+            isMaximized: !_compactMode && !_inSetupSmallWindow && WindowState == WindowState.Maximized,
             compact: _compactMode,
-            zoomTooltip: _compactMode ? "展开完整工作台" : null);
+            zoomTooltip: _compactMode ? "展开完整工作台" : null,
+            showZoom: !_inSetupSmallWindow);
         right.Children.Add(winControls);
 
         Grid.SetColumn(right, 1);
@@ -942,6 +1077,7 @@ public partial class MainWindow : Window
             Hide();
             return;
         }
+        DwmInterop.CancelActiveMorph();
         NotificationBanner.CloseAll();
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
         _timer.Stop();
@@ -1084,7 +1220,9 @@ public partial class MainWindow : Window
 
     private MainShellPlan CurrentMainShellPlan()
     {
-        var effW = ActualWidth >= 560 ? ActualWidth : Math.Max(600, Width);
+        var effW = _windowMorphing
+            ? _morphTargetWidth
+            : (ActualWidth >= 560 ? ActualWidth : Math.Max(600, Width));
         return ResponsiveLayoutPolicy.PlanMainShell(effW);
     }
 
@@ -1216,10 +1354,16 @@ public partial class MainWindow : Window
 
     private void RenderAll(bool forceShell)
     {
-        RebuildTitleBar(force: forceShell);
-
         if (!_controller.Connected)
         {
+            var enteringSetupFromWorkspace = !_inSetupSmallWindow;
+            if (enteringSetupFromWorkspace)
+            {
+                EnterSetupSmallWindowFromWorkspace(animate: IsLoaded && TryGetSelfTestOutputDir() is null);
+            }
+
+            RebuildTitleBar(force: forceShell || enteringSetupFromWorkspace);
+
             _taskDetail?.Dispose();
             _taskDetail = null;
             _selectedTaskId = null;
@@ -1231,9 +1375,57 @@ public partial class MainWindow : Window
             _lastUsageSignature = "";
             _lastDevicesSignature = "";
             _lastAccountSignature = "";
-            RootHost.Content = BuildLoginScreen();
+
+            if (_inlineOnboardingActive)
+            {
+                if (_mountedInlineOnboarding is null || forceShell)
+                {
+                    _mountedInlineOnboarding = Onboarding.CreateInline(
+                        _inlineOnboardingPage,
+                        onPageChanged: idx =>
+                        {
+                            _inlineOnboardingPage = idx;
+                            RebuildTitleBar(force: true);
+                        },
+                        onCompleted: CompleteInlineOnboarding);
+                }
+                if (!ReferenceEquals(RootHost.Content, _mountedInlineOnboarding))
+                    RootHost.Content = _mountedInlineOnboarding;
+            }
+            else
+            {
+                _mountedInlineOnboarding = null;
+                RootHost.Content = BuildLoginScreen();
+            }
             return;
         }
+
+        var expandingFromSetup = _inSetupSmallWindow;
+        double expandTargetW = DefaultWorkspaceWidth;
+        double expandTargetH = DefaultWorkspaceHeight;
+        var shouldAnimateExpand = false;
+
+        if (expandingFromSetup)
+        {
+            _inSetupSmallWindow = false;
+            _inlineOnboardingActive = false;
+            _mountedInlineOnboarding = null;
+            if (WindowChrome.GetWindowChrome(this) is { } expandChrome)
+                expandChrome.ResizeBorderThickness = new Thickness(6);
+            ApplySetupOrWorkspaceSurface();
+
+            var work = GetCurrentMonitorWorkAreaDip();
+            expandTargetW = Math.Min(Math.Max(1040, _savedWidth), Math.Max(660, work.Width));
+            expandTargetH = Math.Min(Math.Max(700, _savedHeight), Math.Max(480, work.Height));
+            shouldAnimateExpand = IsLoaded && TryGetSelfTestOutputDir() is null && SystemParameters.ClientAreaAnimation;
+            if (shouldAnimateExpand)
+            {
+                _windowMorphing = true;
+                _morphTargetWidth = expandTargetW;
+            }
+        }
+
+        RebuildTitleBar(force: forceShell || expandingFromSetup);
 
         if (_compactMode)
         {
@@ -1245,6 +1437,7 @@ public partial class MainWindow : Window
         }
 
         var shellChanged = forceShell
+                           || expandingFromSetup
                            || _mountedConnectedState != true
                            || _mountedCompactState != false
                            || _mountedPage != _page;
@@ -1305,66 +1498,244 @@ public partial class MainWindow : Window
                 }
                 break;
         }
+
+        if (expandingFromSetup)
+        {
+            PlaySetupToWorkspaceExpandAnimation(expandTargetW, expandTargetH, shouldAnimateExpand);
+        }
     }
 
-    // ==================== LOGIN SCREEN ====================
+    private void CompleteInlineOnboarding()
+    {
+        var ui = _controller.ReadUiSettings();
+        if (!ui.OnboardingDone)
+        {
+            ui.OnboardingDone = true;
+            _controller.SaveUiSettings(ui);
+        }
+        _inlineOnboardingActive = false;
+        _mountedInlineOnboarding = null;
+        RebuildTitleBar(force: true);
+        var loginView = BuildLoginScreen();
+        RootHost.Content = loginView;
+        AnimateSetupStepSlide(loginView, forward: true);
+        if (!_controller.Connected && !string.IsNullOrEmpty(_controller.Origin) && !_controller.PendingBrowserLogin && _controller.QrLogin is null)
+        {
+            _ = _controller.StartQrLoginAsync();
+        }
+    }
+
+    private static void AnimateSetupStepSlide(UIElement view, bool forward)
+    {
+        if (!SystemParameters.ClientAreaAnimation) return;
+        var tt = new TranslateTransform(forward ? 28 : -28, 0);
+        view.RenderTransform = tt;
+        view.Opacity = 0;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(250)) { EasingFunction = ease });
+        view.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+    }
+
+    private void PlaySetupToWorkspaceExpandAnimation(double targetW, double targetH, bool animate)
+    {
+        if (!animate)
+        {
+            _windowMorphing = false;
+            var work = GetCurrentMonitorWorkAreaDip();
+            Width = targetW;
+            Height = targetH;
+            MinWidth = 660;
+            MinHeight = 480;
+            Left = Math.Round(work.Left + (work.Width - targetW) / 2.0);
+            Top = Math.Round(work.Top + (work.Height - targetH) / 2.0);
+            ApplyResponsiveMainShellInPlace();
+            return;
+        }
+
+        var cubic = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var quint = new QuinticEase { EasingMode = EasingMode.EaseOut };
+
+        if (BackdropHost is not null)
+        {
+            BackdropHost.Opacity = 0;
+            BackdropHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(420)) { EasingFunction = cubic });
+        }
+
+        var scale = new ScaleTransform(0.955, 0.955);
+        var lift = new TranslateTransform(0, 10);
+        var tg = new TransformGroup();
+        tg.Children.Add(scale);
+        tg.Children.Add(lift);
+
+        RootHost.RenderTransformOrigin = new Point(0.5, 0.5);
+        RootHost.RenderTransform = tg;
+        RootHost.Opacity = 0;
+
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(460)) { EasingFunction = quint });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(460)) { EasingFunction = quint });
+        lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(440)) { EasingFunction = quint });
+        RootHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(340)) { EasingFunction = cubic });
+
+        DwmInterop.AnimateWindowBounds(
+            this,
+            targetW,
+            targetH,
+            TimeSpan.FromMilliseconds(460),
+            onCompleted: () =>
+            {
+                _windowMorphing = false;
+                RootHost.RenderTransform = Transform.Identity;
+                MinWidth = 660;
+                MinHeight = 480;
+                ApplyResponsiveMainShellInPlace();
+                RebuildTitleBar(force: true);
+            });
+    }
+
+    private void EnterSetupSmallWindowFromWorkspace(bool animate)
+    {
+        if (!_compactMode && WindowState == WindowState.Normal && Width >= 800 && Height >= 560)
+        {
+            _savedLeft = Left;
+            _savedTop = Top;
+            _savedWidth = Width;
+            _savedHeight = Height;
+        }
+        if (_compactMode)
+        {
+            _compactMode = false;
+            Topmost = false;
+        }
+        if (WindowState == WindowState.Maximized)
+            WindowState = WindowState.Normal;
+
+        _inSetupSmallWindow = true;
+        _inlineOnboardingActive = false;
+        _mountedInlineOnboarding = null;
+        MinWidth = SetupWindowWidth;
+        MinHeight = 480;
+        if (WindowChrome.GetWindowChrome(this) is { } setupChrome)
+            setupChrome.ResizeBorderThickness = new Thickness(0);
+        ApplySetupOrWorkspaceSurface();
+
+        if (animate && SystemParameters.ClientAreaAnimation)
+        {
+            RootHost.Opacity = 0;
+            RootHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(280))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+            DwmInterop.AnimateWindowBounds(this, SetupWindowWidth, SetupWindowHeight, TimeSpan.FromMilliseconds(360));
+        }
+        else
+        {
+            var work = GetCurrentMonitorWorkAreaDip();
+            Width = SetupWindowWidth;
+            Height = SetupWindowHeight;
+            Left = Math.Round(work.Left + (work.Width - SetupWindowWidth) / 2.0);
+            Top = Math.Round(work.Top + (work.Height - SetupWindowHeight) / 2.0);
+        }
+    }
+
+    // ==================== LOGIN SCREEN (COMPACT SETUP STEP) ====================
 
     private UIElement BuildLoginScreen()
     {
-        var outer = new Grid { Background = Brushes.Transparent };
-        var cardStack = new StackPanel
-        {
-            Width = 460,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(20)
-        };
-
-        var inner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        var icon = UiKit.BrandImage("app", 72);
-        icon.Margin = new Thickness(0, 0, 0, 16);
-        inner.Children.Add(icon);
-
-        var heading = UiKit.Heading("工作，尽在眼前", 28);
-        heading.HorizontalAlignment = HorizontalAlignment.Center;
-        inner.Children.Add(heading);
+        var root = new Grid { Background = Brushes.Transparent };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var envLocked = ServerOrigin.IsEnvironmentControlled;
         var showEditor = !envLocked && !_controller.PendingBrowserLogin && (string.IsNullOrEmpty(_controller.Origin) || _editingServer);
 
+        var stage = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 540,
+            Margin = new Thickness(28, 4, 28, 4)
+        };
+
+        if (showEditor || string.IsNullOrEmpty(_controller.Origin))
+        {
+            var iconBadge = new Border
+            {
+                Width = 58,
+                Height = 58,
+                CornerRadius = new CornerRadius(15),
+                Background = UiKit.SoftBrush,
+                BorderBrush = UiKit.LineBrush,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 14),
+                Child = UiKit.BrandImage("app", 38)
+            };
+            stage.Children.Add(iconBadge);
+        }
+
+        var headingText = _controller.PendingBrowserLogin
+            ? "等待浏览器确认"
+            : (!string.IsNullOrEmpty(_controller.Origin) && !showEditor)
+            ? "扫码登录桌面端"
+            : "工作，尽在眼前";
+
+        var heading = UiKit.Heading(headingText, 22);
+        heading.HorizontalAlignment = HorizontalAlignment.Center;
+        stage.Children.Add(heading);
+
         var subtitleText = envLocked && string.IsNullOrEmpty(_controller.Origin)
             ? "环境变量 MONITOR_SERVER_URL 无效，请改为有效的 HTTPS 根地址后重启。"
             : _controller.PendingBrowserLogin
-            ? "请在打开的浏览器页面确认本次连接，确认后自动进入工作台"
+            ? "请在打开的浏览器页面确认本次连接，确认后将自动展开完整工作台"
             : !string.IsNullOrEmpty(_controller.Origin) && !showEditor
             ? (_controller.QrLogin?.IncludeCollector == true
                 ? "打开手机 Monitor 点右上角「扫一扫」，一键登录并连接这台电脑"
                 : "打开手机 Monitor 点右上角「扫一扫」，确认登录桌面端")
-            : "查看每台电脑上的 Claude Code、Codex 与 Antigravity";
+            : "填写你的服务器地址，连接每台电脑上的 Claude Code、Codex 与 Antigravity";
 
-        var sub = UiKit.Body(subtitleText, 13.5, UiKit.MutedBrush);
+        var sub = UiKit.Body(subtitleText, 13, UiKit.MutedBrush);
         sub.TextAlignment = TextAlignment.Center;
-        sub.Margin = new Thickness(0, 8, 0, 20);
-        inner.Children.Add(sub);
+        sub.MaxWidth = 500;
+        sub.Margin = new Thickness(0, 6, 0, showEditor ? 18 : 12);
+        stage.Children.Add(sub);
 
         if (showEditor)
         {
-            var label = UiKit.Body("自建服务器 HTTPS 地址", 12.5, UiKit.MutedBrush);
+            var label = UiKit.Body("自建服务器 HTTPS 地址", 12, UiKit.MutedBrush);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
             label.Margin = new Thickness(0, 0, 0, 6);
-            inner.Children.Add(label);
+            stage.Children.Add(label);
 
             var serverBox = UiKit.StyledTextBox(_serverDraft, "https://monitor.example.com");
-            serverBox.Width = 370;
+            serverBox.Width = 384;
+            serverBox.HorizontalAlignment = HorizontalAlignment.Center;
             serverBox.TextChanged += (_, _) => _serverDraft = serverBox.Text;
-            inner.Children.Add(serverBox);
+            serverBox.KeyDown += async (_, ke) =>
+            {
+                if (ke.Key == Key.Enter && !_controller.QrBusy)
+                {
+                    ke.Handled = true;
+                    await _controller.StartQrLoginAsync(_serverDraft);
+                    if (!string.IsNullOrEmpty(_controller.Origin)) _editingServer = false;
+                    RenderAll(forceShell: true);
+                }
+            };
+            stage.Children.Add(serverBox);
 
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
-            btnRow.Children.Add(UiKit.PrimaryButton("扫码登录", async () =>
+            var btnRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 16, 0, 0)
+            };
+            var qrBtn = UiKit.PrimaryButton("扫码登录", async () =>
             {
                 await _controller.StartQrLoginAsync(_serverDraft);
                 if (!string.IsNullOrEmpty(_controller.Origin)) _editingServer = false;
                 RenderAll(forceShell: true);
-            }, !_controller.QrBusy, glyph: "scan"));
+            }, !_controller.QrBusy, glyph: "scan");
+            qrBtn.MinWidth = 122;
+            btnRow.Children.Add(qrBtn);
 
             var browserBtn = UiKit.SecondaryButton("浏览器登录", async () =>
             {
@@ -1372,9 +1743,10 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(_controller.Origin)) _editingServer = false;
                 RenderAll(forceShell: true);
             }, !_controller.LoginBusy);
+            browserBtn.MinWidth = 114;
             browserBtn.Margin = new Thickness(10, 0, 0, 0);
             btnRow.Children.Add(browserBtn);
-            inner.Children.Add(btnRow);
+            stage.Children.Add(btnRow);
 
             if (!string.IsNullOrEmpty(_controller.Origin) && _editingServer)
             {
@@ -1386,15 +1758,15 @@ public partial class MainWindow : Window
                     RenderAll(forceShell: true);
                 }, color: UiKit.MutedBrush);
                 cancelLink.HorizontalAlignment = HorizontalAlignment.Center;
-                cancelLink.Margin = new Thickness(0, 12, 0, 0);
-                inner.Children.Add(cancelLink);
+                cancelLink.Margin = new Thickness(0, 10, 0, 0);
+                stage.Children.Add(cancelLink);
             }
         }
         else if (!string.IsNullOrEmpty(_controller.Origin))
         {
-            var originRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 16) };
-            originRow.Children.Add(new MonitorIcon("shield", UiKit.MutedBrush, 14) { Margin = new Thickness(0, 0, 6, 0) });
-            originRow.Children.Add(UiKit.Body(_controller.Origin, 12.5, UiKit.MutedBrush));
+            var originPillInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            originPillInner.Children.Add(new MonitorIcon("shield", UiKit.MutedBrush, 13) { Margin = new Thickness(0, 0, 5, 0) });
+            originPillInner.Children.Add(UiKit.Body(_controller.Origin, 12, UiKit.MutedBrush));
             if (!envLocked && !_controller.PendingBrowserLogin)
             {
                 var changeBtn = UiKit.LinkButton("更改", () =>
@@ -1405,78 +1777,104 @@ public partial class MainWindow : Window
                     RenderAll(forceShell: true);
                 });
                 changeBtn.Margin = new Thickness(8, 0, 0, 0);
-                originRow.Children.Add(changeBtn);
+                originPillInner.Children.Add(changeBtn);
             }
-            inner.Children.Add(originRow);
+            var originPill = new Border
+            {
+                Background = UiKit.SoftBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 4, 12, 4),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 14),
+                Child = originPillInner
+            };
+            stage.Children.Add(originPill);
 
             if (_controller.PendingBrowserLogin)
             {
-                inner.Children.Add(UiKit.PrimaryButton("重新打开浏览器确认", async () => await _controller.BeginBrowserLoginAsync(), !_controller.LoginBusy));
+                var reopenBtn = UiKit.PrimaryButton("重新打开浏览器确认", async () => await _controller.BeginBrowserLoginAsync(), !_controller.LoginBusy);
+                reopenBtn.HorizontalAlignment = HorizontalAlignment.Center;
+                stage.Children.Add(reopenBtn);
+
                 var backQr = UiKit.LinkButton("改用手机扫码一键登录", async () =>
                 {
                     _controller.ClearPendingBrowserLogin();
                     await _controller.StartQrLoginAsync();
                 });
                 backQr.HorizontalAlignment = HorizontalAlignment.Center;
-                backQr.Margin = new Thickness(0, 14, 0, 0);
-                inner.Children.Add(backQr);
+                backQr.Margin = new Thickness(0, 12, 0, 0);
+                stage.Children.Add(backQr);
             }
             else
             {
                 if (_controller.QrLogin is { } qr && QrDrawing.CreateImage(qr.VerificationUrl) is { } qrSource)
                 {
-                    var qrImg = new Image { Source = qrSource, Width = 180, Height = 180, Stretch = Stretch.Uniform };
+                    var qrImg = new Image { Source = qrSource, Width = 164, Height = 164, Stretch = Stretch.Uniform };
                     RenderOptions.SetBitmapScalingMode(qrImg, BitmapScalingMode.NearestNeighbor);
                     var qrPad = new Border
                     {
                         Background = Brushes.White,
-                        BorderBrush = UiKit.LineBrush,
+                        BorderBrush = Onboarding.SolidSurfaceRim(),
                         BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(UiKit.CardRadius),
-                        Padding = new Thickness(14),
+                        CornerRadius = new CornerRadius(14),
+                        Padding = new Thickness(12),
                         HorizontalAlignment = HorizontalAlignment.Center,
                         Child = qrImg
                     };
-                    inner.Children.Add(qrPad);
+                    stage.Children.Add(qrPad);
                 }
                 else if (_controller.QrBusy)
                 {
-                var loadingBox = new Border
-                {
-                    Width = 208,
-                    Height = 208,
-                    Background = UiKit.SoftBrush,
-                    CornerRadius = new CornerRadius(UiKit.CardRadius),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Child = new TextBlock
+                    var loadingBox = new Border
                     {
-                        Text = AppI18n.Tr("正在生成登录二维码…"),
-                        FontFamily = UiKit.AppFont,
-                        FontSize = 13,
-                        Foreground = UiKit.MutedBrush,
+                        Width = 190,
+                        Height = 190,
+                        Background = UiKit.SoftBrush,
+                        CornerRadius = new CornerRadius(14),
                         HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
-                };
-                    inner.Children.Add(loadingBox);
+                        Child = new TextBlock
+                        {
+                            Text = AppI18n.Tr("正在生成登录二维码…"),
+                            FontFamily = UiKit.AppFont,
+                            FontSize = 13,
+                            Foreground = UiKit.MutedBrush,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    stage.Children.Add(loadingBox);
                 }
                 else if (!string.IsNullOrEmpty(_controller.QrError))
                 {
-                    var err = UiKit.Body(_controller.QrError, 13, UiKit.WarningBrush);
+                    var err = UiKit.Body(_controller.QrError, 12.5, UiKit.WarningBrush);
                     err.TextAlignment = TextAlignment.Center;
-                    err.Margin = new Thickness(0, 12, 0, 12);
-                    inner.Children.Add(err);
+                    err.Margin = new Thickness(0, 10, 0, 10);
+                    stage.Children.Add(err);
                 }
 
-                var links = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
+                var links = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 12, 0, 0)
+                };
                 links.Children.Add(UiKit.LinkButton(_controller.QrLogin is null ? "生成二维码" : "刷新二维码", async () => await _controller.StartQrLoginAsync(), !_controller.QrBusy));
-                var sep = UiKit.Body(" · ", 13, UiKit.MutedBrush);
-                sep.Margin = new Thickness(10, 0, 10, 0);
+                var sep = UiKit.Body(" · ", 12.5, UiKit.MutedBrush);
+                sep.Margin = new Thickness(8, 0, 8, 0);
                 links.Children.Add(sep);
                 links.Children.Add(UiKit.LinkButton("改用浏览器确认登录", async () => await _controller.BeginBrowserLoginAsync(), !_controller.LoginBusy, UiKit.MutedBrush));
-                inner.Children.Add(links);
+                stage.Children.Add(links);
             }
         }
+
+        Grid.SetRow(stage, 0);
+        root.Children.Add(stage);
+
+        var footerStack = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(24, 4, 24, 16)
+        };
 
         var loginUi = _controller.ReadUiSettings();
         var langSeg = UiKit.SegmentedControl(
@@ -1494,26 +1892,37 @@ public partial class MainWindow : Window
             }).ToList(),
             equalColumns: false,
             compact: true);
-        langSeg.Margin = new Thickness(0, 18, 0, 8);
+        langSeg.Margin = new Thickness(0, 0, 0, 8);
         langSeg.HorizontalAlignment = HorizontalAlignment.Center;
-        inner.Children.Add(langSeg);
+        footerStack.Children.Add(langSeg);
 
         var privRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         privRow.Children.Add(UiKit.LinkButton("新手引导", ShowOnboardingGuide, color: UiKit.MutedBrush));
-        var privSep = UiKit.Body(" · ", 13, UiKit.MutedBrush);
+        var privSep = UiKit.Body(" · ", 12.5, UiKit.MutedBrush);
         privSep.Margin = new Thickness(8, 0, 8, 0);
         privRow.Children.Add(privSep);
         privRow.Children.Add(UiKit.LinkButton("隐私政策", OpenPrivacyPolicy, color: UiKit.MutedBrush));
-        inner.Children.Add(privRow);
+        footerStack.Children.Add(privRow);
 
-        cardStack.Children.Add(UiKit.ElevatedGlass(inner, 32, UiKit.CardRadius));
-        outer.Children.Add(cardStack);
-        return outer;
+        Grid.SetRow(footerStack, 1);
+        root.Children.Add(footerStack);
+        return root;
     }
 
     private void ShowOnboardingGuide()
     {
-        if (!IsLoaded || OwnedWindows.Count > 0) return;
+        if (!IsLoaded) return;
+        if (!_controller.Connected && _inSetupSmallWindow)
+        {
+            _inlineOnboardingActive = true;
+            _inlineOnboardingPage = 0;
+            _mountedInlineOnboarding = null;
+            RenderAll(forceShell: true);
+            if (RootHost.Content is UIElement inlineEl)
+                AnimateSetupStepSlide(inlineEl, forward: false);
+            return;
+        }
+        if (OwnedWindows.Count > 0) return;
         Onboarding.Show(this);
         var ui = _controller.ReadUiSettings();
         if (!ui.OnboardingDone)

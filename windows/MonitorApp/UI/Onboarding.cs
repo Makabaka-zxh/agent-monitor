@@ -31,6 +31,9 @@ public static class Onboarding
 
     public static int PageCount => Pages.Length;
 
+    public static SolidColorBrush SolidSurfaceBg() => SolidModalBg();
+    public static SolidColorBrush SolidSurfaceRim() => SolidModalRim();
+
     private static SolidColorBrush SolidModalBg()
     {
         var b = new SolidColorBrush(UiKit.IsDark
@@ -435,6 +438,195 @@ public static class Onboarding
         win.ShowDialog();
 
         if (startRequested) onGetStarted?.Invoke();
+    }
+
+    /// <summary>
+    /// Creates an inline step-by-step onboarding view hosted directly inside MainWindow's compact setup window
+    /// (no secondary popup window), sliding seamlessly into the Sign-In step on completion.
+    /// </summary>
+    public static InlineOnboardingView CreateInline(int initialPage, Action<int>? onPageChanged, Action onCompleted)
+    {
+        return new InlineOnboardingView(Pages, BuildStageContainer, BuildDotsPanel, initialPage, onPageChanged, onCompleted);
+    }
+}
+
+public sealed class InlineOnboardingView : ContentControl
+{
+    private readonly (string Title, string Body, Onboarding.Scene Scene)[] _pages;
+    private readonly Func<OnboardingScene, Border> _stageFactory;
+    private readonly Func<int, StackPanel> _dotsFactory;
+    private readonly Action<int>? _onPageChanged;
+    private readonly Action _onCompleted;
+    private readonly OnboardingScene _scene = new();
+    private readonly StackPanel _animatedCenter = new();
+    private readonly TextBlock _title;
+    private readonly TextBlock _body;
+    private readonly StackPanel _extra;
+    private readonly ContentControl _backHost = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ContentControl _dotsHost = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ContentControl _nextHost = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+    private int _page;
+
+    public int CurrentPage => _page;
+
+    internal InlineOnboardingView(
+        (string Title, string Body, Onboarding.Scene Scene)[] pages,
+        Func<OnboardingScene, Border> stageFactory,
+        Func<int, StackPanel> dotsFactory,
+        int initialPage,
+        Action<int>? onPageChanged,
+        Action onCompleted)
+    {
+        _pages = pages;
+        _stageFactory = stageFactory;
+        _dotsFactory = dotsFactory;
+        _page = Math.Clamp(initialPage, 0, pages.Length - 1);
+        _onPageChanged = onPageChanged;
+        _onCompleted = onCompleted;
+
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        Focusable = false;
+
+        var stageBox = _stageFactory(_scene);
+        stageBox.Height = 216;
+        stageBox.Margin = new Thickness(24, 6, 24, 0);
+
+        _title = UiKit.RawHeading("", 20);
+        _title.TextAlignment = TextAlignment.Center;
+        _title.HorizontalAlignment = HorizontalAlignment.Center;
+
+        _body = UiKit.RawBody("", 13.5, UiKit.MutedBrush);
+        _body.TextAlignment = TextAlignment.Center;
+        _body.LineHeight = 20.5;
+        _body.MaxWidth = 548;
+        _body.Margin = new Thickness(0, 8, 0, 0);
+        _body.HorizontalAlignment = HorizontalAlignment.Center;
+
+        _extra = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 8, 0, 0),
+            MinHeight = 22
+        };
+
+        var textPanel = new StackPanel
+        {
+            Margin = new Thickness(32, 16, 32, 0),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        textPanel.Children.Add(_title);
+        textPanel.Children.Add(_body);
+        textPanel.Children.Add(_extra);
+
+        _animatedCenter.Children.Add(stageBox);
+        _animatedCenter.Children.Add(textPanel);
+
+        var footer = new Grid { Margin = new Thickness(26, 6, 26, 20) };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_backHost, 0);
+        footer.Children.Add(_backHost);
+        Grid.SetColumn(_dotsHost, 1);
+        footer.Children.Add(_dotsHost);
+        Grid.SetColumn(_nextHost, 2);
+        footer.Children.Add(_nextHost);
+
+        var root = new Grid { Background = Brushes.Transparent };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_animatedCenter, 0);
+        root.Children.Add(_animatedCenter);
+        Grid.SetRow(footer, 1);
+        root.Children.Add(footer);
+
+        Content = root;
+        Unloaded += (_, _) => _scene.Stop();
+
+        Bind(forward: true, animate: false);
+    }
+
+    public void StepForward()
+    {
+        if (_page < _pages.Length - 1)
+        {
+            _page++;
+            Bind(forward: true, animate: true);
+        }
+        else
+        {
+            Finish();
+        }
+    }
+
+    public void StepBackward()
+    {
+        if (_page > 0)
+        {
+            _page--;
+            Bind(forward: false, animate: true);
+        }
+    }
+
+    public void Skip() => Finish();
+
+    private void Finish()
+    {
+        _scene.Stop();
+        _onCompleted();
+    }
+
+    private void Bind(bool forward, bool animate)
+    {
+        var p = _pages[_page];
+        _title.Text = AppI18n.Tr(p.Title);
+        _body.Text = AppI18n.Tr(p.Body);
+        _scene.Scene = p.Scene;
+
+        _extra.Children.Clear();
+        if (p.Scene == Onboarding.Scene.Server)
+            _extra.Children.Add(UiKit.LinkButton("查看部署指南", () => MonitorController.OpenBrowserUrl(FeedbackChannel.DeploymentGuide)));
+        else if (p.Scene == Onboarding.Scene.Phone)
+            _extra.Children.Add(UiKit.LinkButton("打开下载页", () => MonitorController.OpenBrowserUrl(FeedbackChannel.Releases)));
+
+        _dotsHost.Content = _dotsFactory(_page);
+
+        var last = _page == _pages.Length - 1;
+        var primary = UiKit.PrimaryButton(last ? "开始使用" : _page == 0 ? "开始了解" : "下一步", StepForward);
+        primary.MinWidth = 108;
+        _nextHost.Content = primary;
+
+        if (_page == 0)
+        {
+            _backHost.Content = UiKit.LinkButton("跳过", Skip);
+        }
+        else
+        {
+            var leftRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            leftRow.Children.Add(UiKit.SecondaryButton("上一步", StepBackward, textBrush: UiKit.MutedBrush));
+            if (!last)
+            {
+                var skipLink = UiKit.LinkButton("跳过", Skip);
+                skipLink.Margin = new Thickness(12, 0, 0, 0);
+                skipLink.VerticalAlignment = VerticalAlignment.Center;
+                leftRow.Children.Add(skipLink);
+            }
+            _backHost.Content = leftRow;
+        }
+
+        _onPageChanged?.Invoke(_page);
+
+        if (animate && SystemParameters.ClientAreaAnimation)
+        {
+            var tt = new TranslateTransform(forward ? 24 : -24, 0);
+            _animatedCenter.RenderTransform = tt;
+            _animatedCenter.Opacity = 0;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            _animatedCenter.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        }
     }
 }
 
