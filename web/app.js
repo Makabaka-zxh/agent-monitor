@@ -157,6 +157,7 @@
     if (state.onboardingChecked) return;
     state.onboardingChecked = true;
     if (navigator.webdriver) return;
+    if (/^#\/(?:native-connect|pairing-confirm)(?:\/|$)/.test(location.hash)) return;
     try { if (localStorage.getItem(ONBOARDING_KEY)) return; } catch (_) { return; }
     setTimeout(openOnboarding, 300);
   }

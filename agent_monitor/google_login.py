@@ -66,14 +66,34 @@ def load_config(state_dir: Path, public_url: str | None):
         return None
 
 
+def _handshake_only_failure(exc: BaseException) -> bool:
+    """True when TCP/TLS setup failed before any HTTP request bytes were sent."""
+    if isinstance(exc, (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError)):
+        return True
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if "handshake" in str(cur).lower():
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 def exchange_identity(code: str, verifier: str, nonce: str, config: dict) -> dict:
     """Verify Google's signature, issuer, audience, expiry, nonce and stable ID."""
+    post_data = {
+        'grant_type': 'authorization_code', 'code': code, 'code_verifier': verifier,
+        'client_id': config['client_id'], 'client_secret': config['client_secret'],
+        'redirect_uri': config['redirect_uri'],
+    }
     with requests.Session() as client:
-        result = client.post(TOKEN_ENDPOINT, data={
-            'grant_type': 'authorization_code', 'code': code, 'code_verifier': verifier,
-            'client_id': config['client_id'], 'client_secret': config['client_secret'],
-            'redirect_uri': config['redirect_uri'],
-        }, timeout=15, allow_redirects=False)
+        try:
+            result = client.post(TOKEN_ENDPOINT, data=post_data, timeout=15, allow_redirects=False)
+        except requests.RequestException as exc:
+            if not _handshake_only_failure(exc):
+                raise
+            result = client.post(TOKEN_ENDPOINT, data=post_data, timeout=15, allow_redirects=False)
         if result.status_code != 200 or len(result.content) > 65536:
             raise ValueError('Google token exchange failed')
         token = result.json().get('id_token')
@@ -82,8 +102,12 @@ def exchange_identity(code: str, verifier: str, nonce: str, config: dict) -> dic
         # google-auth verifies cryptographic signature and aud/iss/exp claims.
         transport = GoogleRequest(session=client)
         def bounded_transport(*args, **kwargs):
-            return transport(*args, **{**kwargs, 'timeout': 10})
-        claims = verify_oauth2_token(token, bounded_transport, config['client_id'])
+            call_kwargs = {**kwargs, 'timeout': 10}
+            try:
+                return transport(*args, **call_kwargs)
+            except Exception:
+                return transport(*args, **call_kwargs)
+        claims = verify_oauth2_token(token, bounded_transport, config['client_id'], clock_skew_in_seconds=60)
     if not isinstance(claims.get('nonce'), str) or not hmac.compare_digest(claims['nonce'], nonce):
         raise ValueError('Invalid nonce')
     if not isinstance(claims.get('sub'), str) or not 1 <= len(claims['sub']) <= 255:

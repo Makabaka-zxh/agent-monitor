@@ -484,3 +484,24 @@ def test_google_link_callback_rejects_expired_session_and_rate_limits_start(hub,
     assert statuses[:9] == [200] * 9
     assert statuses[9] == 429
 
+
+def test_exchange_retries_once_on_tls_handshake_timeout_only(monkeypatch):
+    session, response, verifier = mock_exchange_network(monkeypatch)
+    ssl_timeout = TimeoutError("_ssl.c:1064: The handshake operation timed out")
+    read_timeout = google.requests.exceptions.ReadTimeout("Read timed out")
+    read_timeout.__cause__ = ssl_timeout
+    session.post.side_effect = [read_timeout, response]
+    result = google.exchange_identity("test-code", "test-verifier", "expected-nonce", CONFIG)
+    assert result["sub"] == IDENTITY["sub"]
+    assert session.post.call_count == 2
+    assert verifier.call_args.kwargs.get("clock_skew_in_seconds") == 60
+
+    # Ordinary read timeout after bytes may have been sent must NOT repost a single-use code.
+    plain_timeout = google.requests.exceptions.ReadTimeout("Read timed out waiting for HTTP response")
+    session.post.reset_mock()
+    session.post.side_effect = plain_timeout
+    with pytest.raises(google.requests.exceptions.ReadTimeout):
+        google.exchange_identity("test-code", "test-verifier", "expected-nonce", CONFIG)
+    assert session.post.call_count == 1
+
+
