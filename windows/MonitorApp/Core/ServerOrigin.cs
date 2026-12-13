@@ -18,20 +18,20 @@ public static partial class ServerOrigin
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Monitor", "server-origin.json");
 
     public static bool IsEnvironmentControlled =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MONITOR_SERVER_URL"));
+        Environment.GetEnvironmentVariable("MONITOR_SERVER_URL") is not null;
 
     public static string? Current
     {
         get
         {
-            var env = Environment.GetEnvironmentVariable("MONITOR_SERVER_URL")?.Trim();
-            if (!string.IsNullOrEmpty(env))
+            if (Environment.GetEnvironmentVariable("MONITOR_SERVER_URL") is { } rawEnv)
             {
-                return Normalize(env);
+                // Fail closed when MONITOR_SERVER_URL is explicitly defined (even if empty or malformed).
+                return Normalize(rawEnv);
             }
             try
             {
-                if (!File.Exists(SettingsPath)) return null;
+                if (!File.Exists(SettingsPath) || MonitorSecurity.HasReparsePoint(SettingsPath)) return null;
                 var json = File.ReadAllText(SettingsPath);
                 using var doc = JsonDocument.Parse(json);
                 if (doc.RootElement.TryGetProperty("origin", out var prop) && prop.ValueKind == JsonValueKind.String)
@@ -54,9 +54,26 @@ public static partial class ServerOrigin
         if (normalized is null) return null;
         var dir = Path.GetDirectoryName(SettingsPath)!;
         Directory.CreateDirectory(dir);
+        if (MonitorSecurity.HasReparsePoint(dir) || (File.Exists(SettingsPath) && MonitorSecurity.HasReparsePoint(SettingsPath)))
+            return null;
         var payload = JsonSerializer.Serialize(new { origin = normalized });
-        File.WriteAllText(SettingsPath, payload);
+        var temp = $"{SettingsPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, payload);
+            File.Move(temp, SettingsPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
         return normalized;
+    }
+
+    public static bool IsLocalCollectorPairedTo(string? activeOrigin)
+    {
+        if (Normalize(activeOrigin) is not { } expected) return false;
+        return string.Equals(SuggestedOrigin(), expected, StringComparison.Ordinal);
     }
 
     public static string? SuggestedOrigin()
@@ -66,7 +83,9 @@ public static partial class ServerOrigin
             var collectorConfig = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Monitor", "collector", "agent", "config.json");
-            if (File.Exists(collectorConfig) && new FileInfo(collectorConfig).Length <= 64 * 1024)
+            if (File.Exists(collectorConfig)
+                && !MonitorSecurity.HasReparsePoint(collectorConfig)
+                && new FileInfo(collectorConfig).Length <= 64 * 1024)
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(collectorConfig));
                 if (doc.RootElement.TryGetProperty("server", out var server) && server.ValueKind == JsonValueKind.String)

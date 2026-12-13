@@ -2122,6 +2122,8 @@ class UsageLedger:
 
     def clear_all(self) -> None:
         with self.lock, self.db:
+            self._pending.clear()
+            self._ag_step_models.clear()
             for table in (
                 "usage_events",
                 "usage_sessions",

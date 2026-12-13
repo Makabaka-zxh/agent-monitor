@@ -64,14 +64,61 @@ class AgentActionUpdate(BaseModel):
     output: str = Field(default="", max_length=MAX_ACTION_OUTPUT_CHARS)
 
 
+_ALLOWED_WORKSPACE_ENV = {
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC",
+    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME",
+    "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA",
+    "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+    "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "GOMODCACHE", "GOROOT",
+    "DOTNET_ROOT", "DOTNET_CLI_HOME", "NUGET_PACKAGES",
+    "NVM_DIR", "FNM_DIR", "VOLTA_HOME", "PNPM_HOME",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+}
+
+
 def _sanitized_env() -> dict[str, str]:
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if k.upper() in _ALLOWED_WORKSPACE_ENV}
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "never"
     env["CI"] = "true"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["NO_COLOR"] = "1"
+    env["DOTNET_NOLOGO"] = "1"
+    env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
     return env
+
+
+def _which_outside_workspace(binary: str, cwd: Path) -> str | None:
+    raw_path = os.environ.get("PATH", "")
+    try:
+        resolved_cwd = cwd.resolve()
+    except OSError:
+        resolved_cwd = cwd
+    safe_dirs: list[str] = []
+    for entry in raw_path.split(os.pathsep):
+        cleaned = entry.strip().strip('"')
+        if not cleaned or cleaned in {".", "./", ".\\"}:
+            continue
+        try:
+            p = Path(cleaned)
+            if not p.is_absolute():
+                continue
+            rp = p.resolve()
+            if rp == resolved_cwd or resolved_cwd in rp.parents:
+                continue
+            safe_dirs.append(str(p))
+        except OSError:
+            continue
+    found = shutil.which(binary, path=os.pathsep.join(safe_dirs))
+    if not found:
+        return None
+    try:
+        fp = Path(found).resolve()
+        if fp == resolved_cwd or resolved_cwd in fp.parents:
+            return None
+    except OSError:
+        return None
+    return found
 
 
 def _scrub_workspace_output(raw: str, cwd: Path) -> str:
@@ -128,13 +175,13 @@ def detect_test_runner(cwd: Path) -> tuple[str, list[str]] | None:
         import importlib.util
         if sys.executable and Path(sys.executable).is_file() and importlib.util.find_spec("pytest") is not None:
             return ("pytest -q", [sys.executable, "-m", "pytest", "-q", "--maxfail=5"])
-        pytest_bin = shutil.which("pytest")
+        pytest_bin = _which_outside_workspace("pytest", cwd)
         if pytest_bin:
             return ("pytest -q", [pytest_bin, "-q", "--maxfail=5"])
 
     # 2. Rust / Cargo
     if (cwd / "Cargo.toml").is_file():
-        cargo_bin = shutil.which("cargo")
+        cargo_bin = _which_outside_workspace("cargo", cwd)
         if cargo_bin:
             return ("cargo test", [cargo_bin, "test", "--quiet"])
 
@@ -146,14 +193,14 @@ def detect_test_runner(cwd: Path) -> tuple[str, list[str]] | None:
             scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
             test_script = scripts.get("test") if isinstance(scripts, dict) else None
             if isinstance(test_script, str) and test_script.strip() and "no test specified" not in test_script.lower():
-                npm_bin = shutil.which("npm.cmd" if os.name == "nt" else "npm") or shutil.which("npm")
+                npm_bin = _which_outside_workspace("npm.cmd" if os.name == "nt" else "npm", cwd) or _which_outside_workspace("npm", cwd)
                 if npm_bin:
                     return ("npm test", [npm_bin, "test", "--silent"])
         except (OSError, ValueError):
             pass
 
     # 4. .NET / dotnet test
-    dotnet_bin = shutil.which("dotnet")
+    dotnet_bin = _which_outside_workspace("dotnet", cwd)
     if dotnet_bin:
         try:
             has_dotnet = any(
@@ -167,13 +214,13 @@ def detect_test_runner(cwd: Path) -> tuple[str, list[str]] | None:
 
     # 5. Swift Package
     if (cwd / "Package.swift").is_file():
-        swift_bin = shutil.which("swift")
+        swift_bin = _which_outside_workspace("swift", cwd)
         if swift_bin:
             return ("swift test", [swift_bin, "test"])
 
     # 6. Go module
     if (cwd / "go.mod").is_file():
-        go_bin = shutil.which("go")
+        go_bin = _which_outside_workspace("go", cwd)
         if go_bin:
             return ("go test", [go_bin, "test", "./..."])
 
@@ -306,7 +353,7 @@ def execute_workspace_action(
         }
 
     # Git actions require git CLI and an active worktree.
-    git_bin = shutil.which("git")
+    git_bin = _which_outside_workspace("git", cwd)
     if not git_bin:
         return {
             "state": "blocked",
@@ -316,8 +363,12 @@ def execute_workspace_action(
             "summary": "电脑端未安装 Git 命令行工具",
             "output": "",
         }
+
+    def _git(*git_args: str) -> list[str]:
+        return [git_bin, "-c", "core.fsmonitor=false", *git_args]
+
     try:
-        rc_wt, out_wt, _ = _run_argv([git_bin, "rev-parse", "--is-inside-work-tree"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+        rc_wt, out_wt, _ = _run_argv(_git("rev-parse", "--is-inside-work-tree"), cwd, timeout=GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         rc_wt, out_wt = 1, ""
     if rc_wt != 0 or out_wt.strip().lower() != "true":
@@ -332,13 +383,13 @@ def execute_workspace_action(
 
     if action == "git_status":
         try:
-            rc_b, branch_out, _ = _run_argv([git_bin, "symbolic-ref", "--quiet", "--short", "HEAD"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+            rc_b, branch_out, _ = _run_argv(_git("symbolic-ref", "--quiet", "--short", "HEAD"), cwd, timeout=GIT_TIMEOUT_SECONDS)
             if rc_b != 0 or not branch_out.strip():
-                _, branch_out, _ = _run_argv([git_bin, "rev-parse", "--short", "HEAD"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+                _, branch_out, _ = _run_argv(_git("rev-parse", "--short", "HEAD"), cwd, timeout=GIT_TIMEOUT_SECONDS)
             branch = branch_out.strip() or "HEAD"
-            _, head_log, _ = _run_argv([git_bin, "log", "-1", "--pretty=format:%h %s"], cwd, timeout=GIT_TIMEOUT_SECONDS)
-            _, status_z, _ = _run_argv([git_bin, "status", "--porcelain=v1", "-z", "-uall"], cwd, timeout=GIT_TIMEOUT_SECONDS)
-            _, stash_out, _ = _run_argv([git_bin, "stash", "list", "-n", "2"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, head_log, _ = _run_argv(_git("log", "-1", "--pretty=format:%h %s"), cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, status_z, _ = _run_argv(_git("status", "--porcelain=v1", "-z", "-uall"), cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, stash_out, _ = _run_argv(_git("stash", "list", "-n", "2"), cwd, timeout=GIT_TIMEOUT_SECONDS)
         except (OSError, subprocess.TimeoutExpired):
             return {
                 "state": "failed",
@@ -386,7 +437,7 @@ def execute_workspace_action(
 
     if action == "git_checkpoint":
         try:
-            _, status_z, _ = _run_argv([git_bin, "status", "--porcelain=v1", "-z", "-uall"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, status_z, _ = _run_argv(_git("status", "--porcelain=v1", "-z", "-uall"), cwd, timeout=GIT_TIMEOUT_SECONDS)
             entries = _parse_porcelain_z(status_z)
             safe_paths = [p for _, p in entries if not is_sensitive_path(p, cwd)]
             skipped_sensitive = len(entries) - len(safe_paths)
@@ -411,7 +462,7 @@ def execute_workspace_action(
             # Stage only verified non-sensitive paths in bounded argv chunks.
             for offset in range(0, len(safe_paths), 40):
                 chunk = safe_paths[offset:offset + 40]
-                rc_add, out_add, _ = _run_argv([git_bin, "add", "-A", "--", *chunk], cwd, timeout=GIT_TIMEOUT_SECONDS)
+                rc_add, out_add, _ = _run_argv(_git("add", "-A", "--", *chunk), cwd, timeout=GIT_TIMEOUT_SECONDS)
                 if rc_add != 0:
                     return {
                         "state": "failed",
@@ -421,7 +472,7 @@ def execute_workspace_action(
                         "summary": "暂存文件准备检查点失败",
                         "output": _scrub_workspace_output(out_add, cwd),
                     }
-            rc_cached, _, _ = _run_argv([git_bin, "diff", "--cached", "--quiet"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+            rc_cached, _, _ = _run_argv(_git("diff", "--cached", "--quiet"), cwd, timeout=GIT_TIMEOUT_SECONDS)
             if rc_cached == 0:
                 return {
                     "state": "succeeded",
@@ -431,15 +482,15 @@ def execute_workspace_action(
                     "summary": "当前没有可提交的代码差异",
                     "output": "",
                 }
-            _, u_name, _ = _run_argv([git_bin, "config", "user.name"], cwd, timeout=GIT_TIMEOUT_SECONDS)
-            _, u_mail, _ = _run_argv([git_bin, "config", "user.email"], cwd, timeout=GIT_TIMEOUT_SECONDS)
-            commit_cmd = [git_bin]
+            _, u_name, _ = _run_argv(_git("config", "user.name"), cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, u_mail, _ = _run_argv(_git("config", "user.email"), cwd, timeout=GIT_TIMEOUT_SECONDS)
+            commit_cmd = _git()
             if not u_name.strip():
                 commit_cmd.extend(["-c", "user.name=Monitor Checkpoint"])
             if not u_mail.strip():
                 commit_cmd.extend(["-c", "user.email=checkpoint@monitor.local"])
             note = clean_label or "手机端安全检查点"
-            commit_cmd.extend(["commit", "--no-gpg-sign", "-m", f"checkpoint(monitor): {note}"])
+            commit_cmd.extend(["commit", "--no-gpg-sign", "--no-verify", "-m", f"checkpoint(monitor): {note}"])
             rc_c, out_c, _ = _run_argv(commit_cmd, cwd, timeout=GIT_TIMEOUT_SECONDS)
             if rc_c != 0:
                 return {
@@ -447,11 +498,11 @@ def execute_workspace_action(
                     "passed": False,
                     "exit_code": rc_c,
                     "runner_label": "git commit",
-                    "summary": "生成本地 Git 检查点失败（可能受 Git Hook 拦截）",
+                    "summary": "生成本地 Git 检查点失败",
                     "output": _scrub_workspace_output(out_c, cwd),
                 }
-            _, sha_out, _ = _run_argv([git_bin, "rev-parse", "--short", "HEAD"], cwd, timeout=GIT_TIMEOUT_SECONDS)
-            _, stat_out, _ = _run_argv([git_bin, "show", "--stat", "--oneline", "-1", "HEAD"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, sha_out, _ = _run_argv(_git("rev-parse", "--short", "HEAD"), cwd, timeout=GIT_TIMEOUT_SECONDS)
+            _, stat_out, _ = _run_argv(_git("show", "--stat", "--oneline", "-1", "HEAD"), cwd, timeout=GIT_TIMEOUT_SECONDS)
             sha = sha_out.strip() or "HEAD"
             skip_note = f"（已自动跳过 {skipped_sensitive} 个敏感文件）" if skipped_sensitive > 0 else ""
             return {
@@ -474,7 +525,7 @@ def execute_workspace_action(
 
     # action == "git_stash"
     try:
-        _, status_z, _ = _run_argv([git_bin, "status", "--porcelain=v1", "-z", "-uall"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+        _, status_z, _ = _run_argv(_git("status", "--porcelain=v1", "-z", "-uall"), cwd, timeout=GIT_TIMEOUT_SECONDS)
         entries = _parse_porcelain_z(status_z)
         if not entries:
             return {
@@ -485,9 +536,32 @@ def execute_workspace_action(
                 "summary": "当前工作区干净，无需暂存回退",
                 "output": "",
             }
+        safe_paths = [p for _, p in entries if not is_sensitive_path(p, cwd)]
+        skipped_sensitive = len(entries) - len(safe_paths)
+        if not safe_paths:
+            return {
+                "state": "blocked",
+                "passed": False,
+                "exit_code": None,
+                "runner_label": "git stash",
+                "summary": "仅检测到敏感凭据相关文件变更，为保护本地凭据已跳过暂存",
+                "output": "",
+            }
+        if skipped_sensitive > 0 and len(safe_paths) > 80:
+            return {
+                "state": "blocked",
+                "passed": False,
+                "exit_code": None,
+                "runner_label": "git stash",
+                "summary": "工作区同时包含未忽略敏感文件与大量变更，请先将敏感文件加入 .gitignore 后再远程暂存",
+                "output": "",
+            }
         note = clean_label or "手机端安全暂存回退"
+        stash_cmd = _git("stash", "push", "-u", "-m", f"monitor-mobile: {note}")
+        if skipped_sensitive > 0:
+            stash_cmd.extend(["--", *safe_paths])
         rc_s, out_s, _ = _run_argv(
-            [git_bin, "stash", "push", "-u", "-m", f"monitor-mobile: {note}"],
+            stash_cmd,
             cwd,
             timeout=GIT_TIMEOUT_SECONDS,
         )
@@ -500,7 +574,7 @@ def execute_workspace_action(
                 "summary": "执行 git stash 暂存回退失败",
                 "output": _scrub_workspace_output(out_s, cwd),
             }
-        _, top_stash, _ = _run_argv([git_bin, "stash", "list", "-n", "1"], cwd, timeout=GIT_TIMEOUT_SECONDS)
+        _, top_stash, _ = _run_argv(_git("stash", "list", "-n", "1"), cwd, timeout=GIT_TIMEOUT_SECONDS)
         combined_out = (out_s.strip() + ("\n" + top_stash.strip() if top_stash.strip() else "")).strip()
         return {
             "state": "succeeded",
@@ -553,6 +627,7 @@ class WorkspaceActions:
                     expires_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS workspace_actions_pending ON workspace_actions(device_id, state);
+                CREATE INDEX IF NOT EXISTS workspace_actions_task_reader ON workspace_actions(reader_id, task_id, queued_at DESC);
             """)
             store.db.execute(
                 "UPDATE workspace_actions SET state='uncertain',summary='服务曾重启，请核对工作区状态后再操作',"
@@ -578,6 +653,47 @@ class WorkspaceActions:
             "finished_at": iso(row["finished_at"]) if row["finished_at"] else None,
         }
 
+    def _expire_stale(self, now: float, device_id: str | None = None) -> None:
+        if device_id:
+            self.store.db.execute(
+                "UPDATE workspace_actions SET state='blocked',summary='等待电脑接收超时',label='',finished_at=? "
+                "WHERE device_id=? AND state='queued' AND expires_at<?",
+                (now, device_id, now),
+            )
+            self.store.db.execute(
+                "UPDATE workspace_actions SET state='uncertain',summary='执行超时，请核对工作区状态',label='',finished_at=? "
+                "WHERE device_id=? AND state IN ('dispatching','running') AND expires_at<?",
+                (now, device_id, now),
+            )
+        else:
+            self.store.db.execute(
+                "UPDATE workspace_actions SET state='blocked',summary='等待电脑接收超时',label='',finished_at=? "
+                "WHERE state='queued' AND expires_at<?",
+                (now, now),
+            )
+            self.store.db.execute(
+                "UPDATE workspace_actions SET state='uncertain',summary='执行超时，请核对工作区状态',label='',finished_at=? "
+                "WHERE state IN ('dispatching','running') AND expires_at<?",
+                (now, now),
+            )
+
+    def _prune_tombstones(self, now: float) -> None:
+        self.store.db.execute(
+            "DELETE FROM workspace_actions WHERE state NOT IN ('queued','dispatching','running') AND queued_at < ?",
+            (now - 14 * 86400,),
+        )
+        total = self.store.db.execute("SELECT COUNT(*) FROM workspace_actions").fetchone()[0]
+        if total >= 45000:
+            self.store.db.execute(
+                "DELETE FROM workspace_actions WHERE id IN ("
+                "SELECT id FROM workspace_actions WHERE state NOT IN ('queued','dispatching','running') "
+                "ORDER BY queued_at ASC LIMIT 5000)"
+            )
+
+    def reset_for_account_delete(self) -> None:
+        with self.store.lock, self.store.db:
+            self.store.db.execute("DELETE FROM workspace_actions")
+
     def _capability(self, task_id: str, *, mutating: bool = True):
         if self.replies is None:
             raise HTTPException(503, "操作通道尚未就绪")
@@ -587,6 +703,7 @@ class WorkspaceActions:
         if device_row["archived"]:
             return device_id, source_id, device_row, task, "任务已归档，请先恢复后再操作"
         now = time.time()
+        self._expire_stale(now, device_id)
         if now - device_row["last_seen"] >= ONLINE_SECONDS:
             return device_id, source_id, device_row, task, "所属电脑当前离线"
         if device_row["local"]:
@@ -650,12 +767,14 @@ class WorkspaceActions:
         device_id, source_id, device_row, _, reason = self._capability(data.task_id, mutating=mutating)
         if reason:
             raise HTTPException(409, reason)
+        now = time.time()
+        self._prune_tombstones(now)
         if self.store.db.execute("SELECT COUNT(*) FROM workspace_actions").fetchone()[0] >= 50000:
             raise HTTPException(429, "操作记录较多，请稍后再试")
 
-        now = time.time()
         is_local = bool(device_row["local"])
         initial_state = "running" if is_local else "queued"
+        ttl = (TEST_TIMEOUT_SECONDS + 60) if is_local else ACTION_TTL_SECONDS
         self.store.db.execute(
             """INSERT INTO workspace_actions
                (id,reader_id,device_id,source_id,task_id,action,label,state,summary,queued_at,expires_at)
@@ -671,7 +790,7 @@ class WorkspaceActions:
                 initial_state,
                 f"正在执行{ACTION_LABELS.get(data.action, '操作')}…",
                 now,
-                now + ACTION_TTL_SECONDS,
+                now + ttl,
             ),
         )
         row = self.store.db.execute("SELECT * FROM workspace_actions WHERE id=?", (data.request_id,)).fetchone()
@@ -717,11 +836,7 @@ class WorkspaceActions:
     def claim_for_agent(self, device_id: str) -> dict[str, Any] | None:
         """Called under Store.lock + Store.db during /api/agent/replies/poll."""
         now = time.time()
-        self.store.db.execute(
-            "UPDATE workspace_actions SET state='blocked',summary='等待电脑接收超时',label='',finished_at=? "
-            "WHERE device_id=? AND state='queued' AND expires_at<?",
-            (now, device_id, now),
-        )
+        self._expire_stale(now, device_id)
         if self.store.db.execute(
             "SELECT 1 FROM workspace_actions WHERE device_id=? AND state IN ('dispatching','running')",
             (device_id,),
@@ -740,8 +855,8 @@ class WorkspaceActions:
             )
             return None
         self.store.db.execute(
-            "UPDATE workspace_actions SET state='running',label='' WHERE id=?",
-            (row["id"],),
+            "UPDATE workspace_actions SET state='running',label='',expires_at=? WHERE id=?",
+            (now + TEST_TIMEOUT_SECONDS + 60, row["id"]),
         )
         return {
             "id": row["id"],

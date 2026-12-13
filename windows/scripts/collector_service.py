@@ -85,10 +85,16 @@ def paths(local_app_data: Path | None = None) -> dict[str, Path]:
     }
 
 
+def _no_reparse(path: Path) -> None:
+    for part in (path, *path.parents):
+        if policy._is_reparse(part):
+            raise ValueError(f"Refusing reparse point: {part.name}")
+
+
 def write_private(path: Path, data: bytes) -> None:
-    if path.is_symlink():
-        raise ValueError(f"Refusing symbolic link: {path.name}")
+    _no_reparse(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    _no_reparse(path.parent)
     descriptor, temporary = tempfile.mkstemp(prefix=".monitor-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as output:
@@ -107,9 +113,10 @@ def json_bytes(value: dict) -> bytes:
 def paired_server_matches(locations: dict[str, Path], server: str) -> bool:
     expected = normalize_server_origin(server)
     config = locations["state"] / "config.json"
-    if not config.is_file() or config.is_symlink() or config.stat().st_size > 64 * 1024:
+    if policy._is_reparse(config) or not config.is_file() or config.stat().st_size > 64 * 1024:
         return False
     try:
+        _no_reparse(config)
         data = json.loads(config.read_text(encoding="utf-8"))
         return isinstance(data, dict) and normalize_server_origin(data.get("server")) == expected
     except (OSError, ValueError, TypeError):
@@ -122,6 +129,8 @@ def require_paired_server(locations: dict[str, Path], server: str | None) -> Non
 
 
 def require_install(locations: dict[str, Path]) -> None:
+    for key in ("base", "state", "releases", "owner"):
+        _no_reparse(locations[key])
     if not locations["owner"].is_file():
         raise ValueError("Collector is not installed")
     if json.loads(locations["owner"].read_text(encoding="utf-8")).get("owner") != OWNER:
@@ -130,10 +139,12 @@ def require_install(locations: dict[str, Path]) -> None:
 
 def current_runtime(locations: dict[str, Path]) -> Path:
     require_install(locations)
+    _no_reparse(locations["current"])
     release = json.loads(locations["current"].read_text(encoding="utf-8")).get("release", "")
     if not isinstance(release, str) or len(release) != 32 or any(c not in "0123456789abcdef" for c in release):
         raise ValueError("Invalid installed release")
     runtime = locations["releases"] / release
+    _no_reparse(runtime)
     if runtime.resolve().parent != locations["releases"].resolve():
         raise ValueError("Invalid installed runtime")
     if json.loads((runtime / "managed-release.json").read_text(encoding="utf-8")).get("owner") != OWNER:
@@ -208,6 +219,20 @@ def _is_managed_collector_process(pid: int, locations: dict[str, Path]) -> bool:
 
 
 def _terminate_pid(pid: int) -> None:
+    if sys.platform == "win32" and pid > 0:
+        sys_root = Path(os.environ.get("SYSTEMROOT") or r"C:\Windows")
+        taskkill = sys_root / "System32" / "taskkill.exe"
+        if taskkill.is_file():
+            try:
+                subprocess.run(
+                    [str(taskkill), "/PID", str(pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=8,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
     PROCESS_TERMINATE = 0x0001
     handle = ctypes.windll.kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
     if handle:
@@ -268,6 +293,19 @@ def start(locations: dict[str, Path]) -> None:
     raise RuntimeError("Collector did not become ready; check its private log")
 
 
+def _sanitize_windows_path(raw_path: str) -> str:
+    safe: list[str] = []
+    for item in raw_path.split(os.pathsep):
+        cleaned = item.strip().strip('"')
+        if not cleaned or cleaned in {".", "./", ".\\"} or cleaned.startswith("\\\\"):
+            continue
+        p = Path(cleaned)
+        if not p.is_absolute():
+            continue
+        safe.append(str(p))
+    return os.pathsep.join(safe)
+
+
 def captured_environment(source: dict[str, str], previous: dict[str, str] | None = None) -> dict[str, str]:
     result = {key: value for key, value in (previous or {}).items() if key in CAPTURE_KEYS}
     for key in CAPTURE_KEYS:
@@ -278,7 +316,7 @@ def captured_environment(source: dict[str, str], previous: dict[str, str] | None
             result[key] = value
     path_value = source.get("PATH") or os.environ.get("PATH") or ""
     if "\x00" not in path_value and len(path_value) <= 32768:
-        result["PATH"] = path_value
+        result["PATH"] = _sanitize_windows_path(path_value)
     return result
 
 

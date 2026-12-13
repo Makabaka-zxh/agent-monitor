@@ -59,10 +59,14 @@ enum Keychain {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        if status == errSecAuthFailed || status == errSecInteractionNotAllowed {
+        if status == errSecAuthFailed {
             // Ad-hoc local rebuilds produce a new CDHash; clear unreadable stale entries so re-login works cleanly.
             _ = SecItemDelete(baseQuery as CFDictionary)
             return nil
+        }
+        if status == errSecInteractionNotAllowed {
+            // Keychain is temporarily locked; fail closed without deleting saved user credentials.
+            throw MonitorError.keychain
         }
         guard status == errSecSuccess, let data = result as? Data else { throw MonitorError.keychain }
         do { return try JSONDecoder().decode(type, from: data) } catch { throw MonitorError.keychain }

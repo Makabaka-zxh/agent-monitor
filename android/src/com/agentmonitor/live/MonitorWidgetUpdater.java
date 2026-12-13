@@ -107,15 +107,25 @@ public final class MonitorWidgetUpdater {
     public static void cacheWorkbench(Context context, JSONObject workbench, String expectedToken) {
         if (context == null || workbench == null || expectedToken == null || expectedToken.isEmpty()) return;
         final Context app = context.getApplicationContext();
-        final String serialized = workbench.toString();
-        REFRESH_EXECUTOR.execute(() -> writeCachedPayload(app, "workbench", "workbench_at", serialized, expectedToken));
+        REFRESH_EXECUTOR.execute(() -> {
+            if (!hasAnyInstances(app)) {
+                clearPayloadCache(app);
+                return;
+            }
+            writeCachedPayload(app, "workbench", "workbench_at", workbench.toString(), expectedToken);
+        });
     }
 
     public static void cacheUsage(Context context, JSONObject usage, String expectedToken) {
         if (context == null || usage == null || expectedToken == null || expectedToken.isEmpty()) return;
         final Context app = context.getApplicationContext();
-        final String serialized = usage.toString();
-        REFRESH_EXECUTOR.execute(() -> writeCachedPayload(app, "usage", "usage_at", serialized, expectedToken));
+        REFRESH_EXECUTOR.execute(() -> {
+            if (!hasAnyInstances(app)) {
+                clearPayloadCache(app);
+                return;
+            }
+            writeCachedPayload(app, "usage", "usage_at", usage.toString(), expectedToken);
+        });
     }
 
     private static synchronized void writeCachedPayload(Context app, String key, String timeKey, String serialized, String expectedToken) {
@@ -193,6 +203,7 @@ public final class MonitorWidgetUpdater {
         if ((smallIds == null || smallIds.length == 0)
                 && (mediumIds == null || mediumIds.length == 0)
                 && (largeIds == null || largeIds.length == 0)) {
+            clearPayloadCache(app);
             return;
         }
 

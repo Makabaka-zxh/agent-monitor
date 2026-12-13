@@ -183,6 +183,7 @@ class TaskReplies:
                     started_at REAL, finished_at REAL, expires_at REAL NOT NULL, claimed_at REAL
                 );
                 CREATE INDEX IF NOT EXISTS task_replies_pending ON task_replies(device_id,state);
+                CREATE INDEX IF NOT EXISTS task_replies_task_reader ON task_replies(task_id, reader_id, queued_at DESC);
             """)
             if 'claimed_at' not in {r['name'] for r in store.db.execute('PRAGMA table_info(task_replies)')}:
                 store.db.execute('ALTER TABLE task_replies ADD COLUMN claimed_at REAL')
@@ -465,9 +466,21 @@ class TaskReplies:
             self.controls.validate_selection(device_id, source_id, data.selection)
         # Keep request IDs as durable tombstones: an old mobile retry must never
         # become a new execution after result/history retention or a restart.
-        if self.store.db.execute("SELECT COUNT(*) FROM task_replies").fetchone()[0] >= 50000:
-            raise HTTPException(429, "发送记录较多，请稍后再试")
         now = time.time()
+        self.store.db.execute(
+            "DELETE FROM task_replies WHERE state NOT IN ('staged','queued','dispatching','running') AND queued_at < ?",
+            (now - 14 * 86400,),
+        )
+        total_rows = self.store.db.execute("SELECT COUNT(*) FROM task_replies").fetchone()[0]
+        if total_rows >= 45000:
+            self.store.db.execute(
+                "DELETE FROM task_replies WHERE id IN ("
+                "SELECT id FROM task_replies WHERE state NOT IN ('staged','queued','dispatching','running') "
+                "ORDER BY queued_at ASC LIMIT 5000)"
+            )
+            total_rows = self.store.db.execute("SELECT COUNT(*) FROM task_replies").fetchone()[0]
+        if total_rows >= 50000:
+            raise HTTPException(429, "发送记录较多，请稍后再试")
         if staging:
             from .session_stream import redact_secrets
             spawn_title = " ".join(redact_secrets(data.text, max_input_chars=400).split())[:80]
@@ -976,6 +989,16 @@ class TaskReplies:
                 await asyncio.sleep(0.25)
         finally:
             self.close()
+
+    def reset_for_account_delete(self) -> None:
+        with self.lifecycle_lock:
+            if self.executor is not None:
+                self.executor.cancel_all()
+        with self.store.lock:
+            self._capabilities.clear()
+            self.controls.catalogs.clear()
+            self.controls.catalog_requests.clear()
+            self.controls.catalog_attempts.clear()
 
     def close(self):
         self.stopping.set()

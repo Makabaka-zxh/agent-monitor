@@ -69,8 +69,7 @@ public final class NativeAvatar {
     static Bitmap decodeDocument(Context context, Uri uri, int longestEdge) throws IOException {
         if (uri == null || !"content".equals(uri.getScheme())) throw new IOException("请选择相册中的图片");
         byte[] bytes;
-        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("无法读取这张图片");
+        try (InputStream input = SafeContentUri.openExternalInput(context, uri)) {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             int count, total = 0;

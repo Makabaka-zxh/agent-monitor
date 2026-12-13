@@ -200,6 +200,45 @@ public sealed class MonitorApi : IDisposable
         return data;
     }
 
+    public const int MaxSseLineBytes = 16 * 1024;
+    public const int MaxSseFrameChars = 64 * 1024;
+
+    public static async Task<string?> ReadBoundedSseLineAsync(
+        Stream stream,
+        MemoryStream lineBuffer,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        lineBuffer.SetLength(0);
+        var one = new byte[1];
+        var sawByte = false;
+        while (true)
+        {
+            var read = await stream.ReadAsync(one.AsMemory(0, 1), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return !sawByte && lineBuffer.Length == 0
+                    ? null
+                    : Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length);
+            }
+            sawByte = true;
+            var b = one[0];
+            if (b == (byte)'\n')
+            {
+                return Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length);
+            }
+            if (b == (byte)'\r')
+            {
+                continue;
+            }
+            if (lineBuffer.Length >= maxBytes)
+            {
+                throw new MonitorApiException(0, "事件流单行长度超出安全上限");
+            }
+            lineBuffer.WriteByte(b);
+        }
+    }
+
     public async Task StreamEventsAsync(
         string origin,
         string token,
@@ -228,12 +267,13 @@ public sealed class MonitorApi : IDisposable
         try
         {
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096);
+            using var buffered = new BufferedStream(stream, 4096);
+            using var lineBuffer = new MemoryStream(256);
             var eventType = "message";
             var dataBuilder = new StringBuilder();
             while (!ct.IsCancellationRequested)
             {
-                var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                var line = await ReadBoundedSseLineAsync(buffered, lineBuffer, MaxSseLineBytes, ct).ConfigureAwait(false);
                 if (line is null) break;
                 if (line.Length == 0)
                 {
@@ -253,11 +293,12 @@ public sealed class MonitorApi : IDisposable
                 }
                 else if (line.StartsWith("data:", StringComparison.Ordinal))
                 {
-                    if (dataBuilder.Length > 0) dataBuilder.Append('\n');
                     var val = line[5..];
                     if (val.Length > 0 && val[0] == ' ') val = val[1..];
-                    if (dataBuilder.Length + val.Length <= 8192)
-                        dataBuilder.Append(val);
+                    if (dataBuilder.Length + val.Length + 1 > MaxSseFrameChars)
+                        throw new MonitorApiException(0, "事件流单帧数据超出安全上限");
+                    if (dataBuilder.Length > 0) dataBuilder.Append('\n');
+                    dataBuilder.Append(val);
                 }
             }
         }

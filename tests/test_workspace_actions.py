@@ -92,12 +92,13 @@ def test_execute_workspace_action_tests_checkpoint_secret_guard_and_stash(tmp_pa
     assert "app.py" in committed_files
     assert ".env" not in committed_files
 
-    # Remove .env, make a scratch edit, and verify git_stash safely rolls back without data loss.
-    (repo / ".env").unlink()
+    # Verify untracked .env is NEVER wiped/swept into git_stash, while tracked edits still stash cleanly.
+    (repo / ".env").write_text("SECRET_TOKEN=keep_me_on_disk\n", encoding="utf-8")
     (repo / "app.py").write_text("def add(a, b):\n    return 999\n", encoding="utf-8")
     stashed = execute_workspace_action("claude:" + SESSION, "git_stash", "回退实验改动", workspace_resolver=resolver)
     assert stashed["state"] == "succeeded"
     assert "# fixed" in (repo / "app.py").read_text(encoding="utf-8")
+    assert (repo / ".env").exists() and "keep_me_on_disk" in (repo / ".env").read_text(encoding="utf-8")
     stash_list = subprocess.run(
         ["git", "stash", "list"],
         cwd=str(repo),
@@ -229,4 +230,57 @@ def test_workspace_actions_api_local_and_remote_and_sync_output_gate(tmp_path):
         app.state.workspace_actions.close()
         app.state.task_replies.close()
         client.close()
+        store.close()
+
+
+def test_hub_client_allows_actions_update_and_stale_running_actions_expire_and_env_is_sanitized(tmp_path, monkeypatch):
+    from agent_monitor.remote_agent import HubClient
+    from agent_monitor.workspace_actions import WorkspaceActionInput, _sanitized_env
+
+    hub = HubClient("https://hub.example.test")
+    monkeypatch.setattr(hub, "_post_keepalive", lambda *a, **kw: b'{"ok":true}')
+    assert hub.post("/api/agent/actions/update", {"id": "1"}, token="test-token") == {"ok": True}
+
+    monkeypatch.setenv("MONITOR_TEST_PARENT_SECRET", "super-secret-do-not-leak")
+    env = _sanitized_env()
+    assert "MONITOR_TEST_PARENT_SECRET" not in env
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+    app = create_app(tmp_path / "stale-hub", public_url=ORIGIN, allowed_hosts=["actions.test"])
+    store = app.state.store
+    monkeypatch.setattr(store, "valid_full_reader", lambda _rid: True)
+    actions = app.state.workspace_actions
+    try:
+        remote = store.register(store.create_pairing()["code"], "Stale Mac", "macOS")
+        dev_id = remote["device_id"]
+        source = "claude:" + SESSION
+        store.ingest(dev_id, [{
+            "id": source,
+            "tool": "claude",
+            "title": "Stale test",
+            "status": "completed",
+            "updated_at": iso(),
+        }], [])
+        app.state.task_replies._capabilities[dev_id] = (["claude"], time.time())
+        task_id = dev_id + ":" + source
+        reader = {"id": "reader-1"}
+
+        req1 = str(uuid.uuid4())
+        enq1, _ = actions.enqueue(reader, WorkspaceActionInput(task_id=task_id, request_id=req1, action="run_tests"))
+        assert enq1["state"] == "queued"
+        claimed = actions.claim_for_agent(dev_id)
+        assert claimed is not None and claimed["id"] == req1
+
+        # Backdate expires_at past current time so a new action is not wedged by an orphaned worker
+        with store.lock, store.db:
+            store.db.execute("UPDATE workspace_actions SET expires_at = ? WHERE id = ?", (time.time() - 5, req1))
+
+        req2 = str(uuid.uuid4())
+        enq2, _ = actions.enqueue(reader, WorkspaceActionInput(task_id=task_id, request_id=req2, action="git_status"))
+        assert enq2["state"] == "queued"
+        expired = actions.get(reader, task_id, req1)
+        assert expired["state"] == "uncertain"
+    finally:
+        actions.close()
+        app.state.task_replies.close()
         store.close()

@@ -166,13 +166,14 @@ public final class TrackingPolicyTest {
     }
     private static void testDurationSelectionAndCancellation() {
         check(TrackingPolicy.DEFAULT_DURATION_MINUTES == 30, "first use defaults to 30 minutes");
-        for (int preferred : new int[]{-1, 1, 14, 15, 16, 30, 31, 60, 90, 120, 121, 360, 1439}) {
+        check(TrackingPolicy.MAX_DURATION_MINUTES == 360, "timed tracking capped at 6h Android 15+ dataSync FGS budget");
+        for (int preferred : new int[]{-1, 1, 14, 15, 16, 30, 31, 60, 90, 120, 121, 240, 360}) {
             TrackingPolicy.DurationChoice choice = new TrackingPolicy.DurationChoice(preferred);
             check(choice.selectedMinutes() == preferred, "last legal preference is restored");
             check(choice.confirm() == preferred, "explicit confirmation emits the selected duration");
             check(choice.confirm() == 0, "a second callback cannot start a duplicate run");
         }
-        for (int invalid : new int[]{Integer.MIN_VALUE, -2, 0, 1440, 1441, Integer.MAX_VALUE}) {
+        for (int invalid : new int[]{Integer.MIN_VALUE, -2, 0, 361, 1439, 1440, 1441, Integer.MAX_VALUE}) {
             check(!TrackingPolicy.validDurationMinutes(invalid), "unsupported durations are not accepted");
             check(TrackingPolicy.sanitizeDurationMinutes(invalid) == 30, "invalid intent/preference uses bounded default");
             check(TrackingPolicy.durationMs(invalid) == 30 * 60 * 1000L, "invalid minutes cannot overflow into a lease");
@@ -181,7 +182,7 @@ public final class TrackingPolicyTest {
             choice.select(60); choice.select(invalid);
             check(choice.confirm() == 60, "invalid option does not replace a legal choice");
         }
-        for (int duration : new int[]{-1, 1, 15, 30, 60, 120, 1439}) {
+        for (int duration : new int[]{-1, 1, 15, 30, 60, 120, 360}) {
             TrackingPolicy.DurationChoice choice = new TrackingPolicy.DurationChoice(30);
             choice.select(duration);
             choice.cancel();
@@ -194,14 +195,14 @@ public final class TrackingPolicyTest {
         previous.cancel();
         TrackingPolicy.DurationChoice next = new TrackingPolicy.DurationChoice(120);
         check(previous.confirm() == 0 && next.confirm() == 120, "replaced dialog callbacks cannot start an old selection");
-        for (long invalid : new long[]{Long.MIN_VALUE, -2L, 0L, 15L, 900001L, 7200001L, 86400000L, Long.MAX_VALUE}) {
+        for (long invalid : new long[]{Long.MIN_VALUE, -2L, 0L, 15L, 900001L, 7200001L, 21660000L, 86400000L, Long.MAX_VALUE}) {
             check(TrackingPolicy.sanitizeDurationMs(invalid) == TrackingPolicy.DEFAULT_DURATION_MS,
                     "only exact supported millisecond durations reach a deadline");
         }
     }
 
     private static void testEveryDurationKeepsIndependentTerminationRules() {
-        for (int minutes : new int[]{1, 15, 30, 31, 60, 90, 120, 121, 360, 1439}) {
+        for (int minutes : new int[]{1, 15, 30, 31, 60, 90, 120, 121, 240, 360}) {
             long duration = TrackingPolicy.durationMs(minutes);
             check(duration == minutes * 60000L && TrackingPolicy.sanitizeDurationMs(duration) == duration,
                     "supported duration is preserved in both policy units");

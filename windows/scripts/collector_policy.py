@@ -19,10 +19,29 @@ def validate_mode(value: object) -> str:
     return value
 
 
+def _is_reparse(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junc = getattr(path, "is_junction", None)
+    if callable(is_junc):
+        try:
+            if is_junc():
+                return True
+        except OSError:
+            return True
+    try:
+        st = os.lstat(path)
+        if getattr(st, "st_file_attributes", 0) & 0x0400:  # FILE_ATTRIBUTE_REPARSE_POINT
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _no_symlinks(path: Path) -> None:
     for part in (path, *path.parents):
-        if part.is_symlink():
-            raise ValueError("Symbolic link in local mode path")
+        if _is_reparse(part):
+            raise ValueError("Symbolic link or junction in local mode path")
 
 
 def read_mode(path: Path) -> str:
@@ -68,7 +87,7 @@ def mode_lock(base: Path):
     _no_symlinks(base)
     base.mkdir(parents=True, exist_ok=True)
     lock_path = base / "mode-change.lock"
-    if lock_path.is_symlink():
+    if _is_reparse(lock_path):
         raise ValueError("Invalid mode lock")
     with open(lock_path, "a+b") as handle:
         handle.seek(0)

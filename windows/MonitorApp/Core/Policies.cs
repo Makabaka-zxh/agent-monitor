@@ -576,11 +576,119 @@ public static class SessionControlPolicy
         return MonitorSecurity.Sha256Hex(sb.ToString());
     }
 
+    public const int MaxStoredDecisions = 64;
+
+    public static bool HasDangerousFormatting(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (var ch in text)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
+                return true;
+            if (char.IsControl(ch) && ch is not ('\n' or '\r' or '\t'))
+                return true;
+        }
+        return false;
+    }
+
+    public static bool IsRequestActionable(
+        SessionPendingRequestDto? req,
+        SessionCapabilitiesDto? capabilities = null,
+        DateTimeOffset? now = null)
+    {
+        if (req is null || req.State != "pending"
+            || string.IsNullOrWhiteSpace(req.Id)
+            || string.IsNullOrWhiteSpace(req.Revision)
+            || req.Kind is not ("approval" or "question"))
+        {
+            return false;
+        }
+        if (capabilities is not null)
+        {
+            if (req.Kind == "approval" && !capabilities.Approvals) return false;
+            if (req.Kind == "question" && !capabilities.Questions) return false;
+        }
+        var nowSec = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        if (req.ExpiresAt is { } exp && exp <= nowSec)
+            return false;
+        if (HasDangerousFormatting(req.Title)
+            || HasDangerousFormatting(req.Detail)
+            || HasDangerousFormatting(req.Operation))
+        {
+            return false;
+        }
+        if (req.Questions is { } qs)
+        {
+            foreach (var q in qs)
+            {
+                if (HasDangerousFormatting(q.Text)) return false;
+                if (q.Options is { } opts && opts.Any(o => HasDangerousFormatting(o.Label) || HasDangerousFormatting(o.Description)))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    public static bool SameAnswers(
+        IReadOnlyList<SessionAnswerPayloadDto>? a,
+        IReadOnlyList<SessionAnswerPayloadDto>? b)
+    {
+        var left = a ?? [];
+        var right = b ?? [];
+        if (left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (left[i].QuestionId != right[i].QuestionId) return false;
+            if ((left[i].Text ?? "") != (right[i].Text ?? "")) return false;
+            var lc = left[i].Choices ?? [];
+            var rc = right[i].Choices ?? [];
+            if (lc.Count != rc.Count || !lc.SequenceEqual(rc, StringComparer.Ordinal)) return false;
+        }
+        return true;
+    }
+
+    public static (SessionDecisionPayloadDto? Payload, bool FingerprintChanged, bool UpdatedVault) ResolveDecisionPayload(
+        Dictionary<string, StoredDecisionEntry> decisions,
+        string taskId,
+        SessionPendingRequestDto request,
+        string decision,
+        List<SessionAnswerPayloadDto>? answers)
+    {
+        var fingerprint = AttentionFingerprint(request);
+        var normalizedAnswers = answers ?? [];
+        if (decisions.TryGetValue(request.Id, out var existing))
+        {
+            if (existing.Fingerprint != fingerprint)
+                return (null, FingerprintChanged: true, UpdatedVault: false);
+            if (existing.Payload.Decision == decision && SameAnswers(existing.Payload.Answers, normalizedAnswers))
+                return (existing.Payload, FingerprintChanged: false, UpdatedVault: false);
+        }
+
+        while (decisions.Count >= MaxStoredDecisions && !decisions.ContainsKey(request.Id))
+        {
+            var firstKey = decisions.Keys.FirstOrDefault();
+            if (firstKey is null) break;
+            decisions.Remove(firstKey);
+        }
+
+        var created = new SessionDecisionPayloadDto
+        {
+            TaskId = taskId,
+            RequestId = request.Id,
+            Revision = request.Revision,
+            DecisionId = Guid.NewGuid().ToString("D").ToLowerInvariant(),
+            Decision = decision,
+            Answers = normalizedAnswers
+        };
+        decisions[request.Id] = new StoredDecisionEntry { Fingerprint = fingerprint, Payload = created };
+        return (created, FingerprintChanged: false, UpdatedVault: true);
+    }
+
     public static bool IsCatalogUsable(SessionModelCatalogDto? catalog, DateTimeOffset now)
     {
         if (catalog is null || string.IsNullOrWhiteSpace(catalog.CatalogRevision)) return false;
         if (catalog.Models is not { Count: > 0 }) return false;
-        if (catalog.ValidUntil is { } until && until <= now.ToUnixTimeSeconds()) return false;
+        if (catalog.ValidUntil is not { } until || until <= now.ToUnixTimeSeconds()) return false;
         return true;
     }
 
@@ -1367,7 +1475,7 @@ public static class DevPreviewPolicy
         return ValidNetworkHost(uri.Host) is not null;
     }
 
-    public static List<DevPreviewItem> ItemsFor(MonitorTask? task, Computer? computer, bool fresh)
+    public static List<DevPreviewItem> ItemsFor(MonitorTask? task, Computer? computer, bool fresh, bool allowLocalLoopback = true)
     {
         if (!fresh || computer is not { Online: true, DevPorts.Count: > 0 })
             return [];
@@ -1408,7 +1516,7 @@ public static class DevPreviewPolicy
             var proc = string.IsNullOrWhiteSpace(dp.Process) ? "dev" : dp.Process!.Trim();
             var fixPrompt = $"请把当前监听 127.0.0.1:{dp.Port} 的本地开发服务改为绑定 0.0.0.0:{dp.Port}（例如加上 --host 0.0.0.0），方便手机或其他设备直接真机预览。";
 
-            if (computer.Local)
+            if (computer.Local && allowLocalLoopback)
             {
                 var localUrl = $"http://127.0.0.1:{dp.Port}/";
                 var shareUrl = dp.BindScope == "network" && primaryHost is not null
@@ -1825,20 +1933,33 @@ public sealed record InlineQuestionChoiceChip(string QuestionId, string OptionId
 
 public static class CompactQuickActionPolicy
 {
-    public static bool CanInlineApprove(MonitorTask? task, SessionPendingRequestDto? pending, bool fresh)
+    public static bool CanInlineApprove(
+        MonitorTask? task,
+        SessionPendingRequestDto? pending,
+        bool fresh,
+        SessionCapabilitiesDto? capabilities = null,
+        DateTimeOffset? now = null)
     {
         if (!fresh || task is null || task.Archived || task.Stale == true || !task.SupportsReply)
             return false;
-        return pending is { Kind: "approval", State: "pending" }
-               && !string.IsNullOrWhiteSpace(pending.Id)
-               && !string.IsNullOrWhiteSpace(pending.Revision);
+        return pending is { Kind: "approval" }
+               && SessionControlPolicy.IsRequestActionable(pending, capabilities, now);
+    }
+
+    public static bool RequiresPopoverForAllow(SessionPendingRequestDto? pending, bool isNano, int maxLen = 62)
+    {
+        if (isNano || pending is null) return true;
+        var raw = pending.Operation?.Trim();
+        if (string.IsNullOrEmpty(raw)) return true;
+        if (raw.Contains('\n') || raw.Contains('\r')) return true;
+        var summary = SummarizeOperation(raw, null, maxLen);
+        return summary.EndsWith('…') || summary.Length < Regex.Replace(raw, @"\s+", " ").Length;
     }
 
     public static List<InlineQuestionChoiceChip> BuildInlineQuestionChips(SessionPendingRequestDto? pending, int maxChips = 3)
     {
         if (pending is not { Kind: "question", State: "pending", Questions.Count: 1 }
-            || string.IsNullOrWhiteSpace(pending.Id)
-            || string.IsNullOrWhiteSpace(pending.Revision))
+            || !SessionControlPolicy.IsRequestActionable(pending))
             return [];
 
         var q = pending.Questions[0];

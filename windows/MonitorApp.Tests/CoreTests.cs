@@ -1304,4 +1304,95 @@ public class CoreTests
         if (failure is not null)
             throw new AggregateException(failure);
     }
+
+    [Fact]
+    public async Task SecurityHardening_ValidatesFileNamesEnvFailClosedApprovalIntegrityAndBoundedSse()
+    {
+        // 1. SafeFileName strips RLO / Unicode format controls and blocks trailing-space reserved device stems
+        var rloName = MonitorSecurity.SafeFileName("report\u202Etxt.exe");
+        Assert.Equal("report_txt.exe", rloName);
+        Assert.DoesNotContain("\u202E", rloName, StringComparison.Ordinal);
+        Assert.Equal("_CON .txt", MonitorSecurity.SafeFileName("CON .txt"));
+        Assert.Equal("_NUL..log", MonitorSecurity.SafeFileName("NUL..log"));
+        Assert.Equal("_LPT1", MonitorSecurity.SafeFileName("LPT1"));
+
+        // 2. ServerOrigin.Current fails closed when MONITOR_SERVER_URL is explicitly defined as empty/whitespace
+        var prevEnv = Environment.GetEnvironmentVariable("MONITOR_SERVER_URL");
+        try
+        {
+            Environment.SetEnvironmentVariable("MONITOR_SERVER_URL", "   ");
+            Assert.True(ServerOrigin.IsEnvironmentControlled);
+            Assert.Null(ServerOrigin.Current);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MONITOR_SERVER_URL", prevEnv);
+        }
+
+        // 3. Approval integrity: Bidi spoofing & expiry rejected; decision switching updates DecisionId; truncated allow requires popover
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        var cleanReq = new SessionPendingRequestDto
+        {
+            Id = "req-sec-1",
+            Revision = "rev-1",
+            Kind = "approval",
+            State = "pending",
+            Title = "运行构建检查",
+            Operation = "dotnet test --nologo",
+            ExpiresAt = now.AddMinutes(5).ToUnixTimeSeconds()
+        };
+        Assert.True(SessionControlPolicy.IsRequestActionable(cleanReq, new SessionCapabilitiesDto { Approvals = true }, now));
+        Assert.False(SessionControlPolicy.IsRequestActionable(cleanReq, new SessionCapabilitiesDto { Approvals = false }, now));
+        Assert.False(SessionControlPolicy.IsRequestActionable(cleanReq, new SessionCapabilitiesDto { Approvals = true }, now.AddMinutes(6)));
+
+        var bidiReq = new SessionPendingRequestDto
+        {
+            Id = "req-bidi",
+            Revision = "rev-1",
+            Kind = "approval",
+            State = "pending",
+            Title = "检视文件",
+            Operation = "cat safe\u202Etxt.sh"
+        };
+        Assert.False(SessionControlPolicy.IsRequestActionable(bidiReq, null, now));
+
+        Assert.False(CompactQuickActionPolicy.RequiresPopoverForAllow(cleanReq, isNano: false));
+        Assert.True(CompactQuickActionPolicy.RequiresPopoverForAllow(cleanReq, isNano: true));
+        var longReq = new SessionPendingRequestDto
+        {
+            Id = "req-long",
+            Revision = "rev-1",
+            Kind = "approval",
+            State = "pending",
+            Operation = new string('a', 90)
+        };
+        Assert.True(CompactQuickActionPolicy.RequiresPopoverForAllow(longReq, isNano: false));
+
+        var decisions = new Dictionary<string, StoredDecisionEntry>(StringComparer.Ordinal);
+        var firstAllow = SessionControlPolicy.ResolveDecisionPayload(decisions, "task-1", cleanReq, "allow_once", null);
+        Assert.NotNull(firstAllow.Payload);
+        Assert.True(firstAllow.UpdatedVault);
+
+        var retrySameAllow = SessionControlPolicy.ResolveDecisionPayload(decisions, "task-1", cleanReq, "allow_once", null);
+        Assert.Equal(firstAllow.Payload!.DecisionId, retrySameAllow.Payload!.DecisionId);
+        Assert.False(retrySameAllow.UpdatedVault);
+
+        var switchedToDeny = SessionControlPolicy.ResolveDecisionPayload(decisions, "task-1", cleanReq, "deny", null);
+        Assert.Equal("deny", switchedToDeny.Payload!.Decision);
+        Assert.NotEqual(firstAllow.Payload.DecisionId, switchedToDeny.Payload.DecisionId);
+        Assert.True(switchedToDeny.UpdatedVault);
+
+        // 4. Bounded UTF-8 SSE line reader handles multibyte UTF-8 and rejects oversized single lines
+        var validSseBytes = System.Text.Encoding.UTF8.GetBytes("event: sync\r\ndata: {\"状态\":\"正常\"}\n\n");
+        using var sseStream = new MemoryStream(validSseBytes);
+        using var lineBuf = new MemoryStream();
+        Assert.Equal("event: sync", await MonitorApi.ReadBoundedSseLineAsync(sseStream, lineBuf, 128, CancellationToken.None));
+        Assert.Equal("data: {\"状态\":\"正常\"}", await MonitorApi.ReadBoundedSseLineAsync(sseStream, lineBuf, 128, CancellationToken.None));
+        Assert.Equal("", await MonitorApi.ReadBoundedSseLineAsync(sseStream, lineBuf, 128, CancellationToken.None));
+        Assert.Null(await MonitorApi.ReadBoundedSseLineAsync(sseStream, lineBuf, 128, CancellationToken.None));
+
+        using var oversizedStream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(new string('x', 96)));
+        await Assert.ThrowsAsync<MonitorApiException>(() =>
+            MonitorApi.ReadBoundedSseLineAsync(oversizedStream, lineBuf, maxBytes: 64, CancellationToken.None));
+    }
 }

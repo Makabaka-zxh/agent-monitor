@@ -431,14 +431,27 @@ class TaskInteractions:
                 if old["command_id"] != command_id or old["source_id"] != source_id or old["revision"] != request.revision or old["payload_hash"] != digest:
                     raise HTTPException(409, "请求编号已使用")
                 return self._public(self._refresh(old))
-            if not time.time() < request.expires_at <= time.time() + MAX_REQUEST_SECONDS:
+            now_ts = time.time()
+            if not now_ts < request.expires_at <= now_ts + MAX_REQUEST_SECONDS:
                 raise HTTPException(422, "请求有效期无效")
-            if self.store.db.execute("SELECT COUNT(*) FROM task_interactions").fetchone()[0] >= 50000:
+            self.store.db.execute(
+                "DELETE FROM task_interactions WHERE state NOT IN ('pending','submitted') AND created_at < ?",
+                (now_ts - 14 * 86400,),
+            )
+            total_interactions = self.store.db.execute("SELECT COUNT(*) FROM task_interactions").fetchone()[0]
+            if total_interactions >= 45000:
+                self.store.db.execute(
+                    "DELETE FROM task_interactions WHERE rowid IN ("
+                    "SELECT rowid FROM task_interactions WHERE state NOT IN ('pending','submitted') "
+                    "ORDER BY created_at ASC LIMIT 5000)"
+                )
+                total_interactions = self.store.db.execute("SELECT COUNT(*) FROM task_interactions").fetchone()[0]
+            if total_interactions >= 50000:
                 raise HTTPException(429, "交互记录较多，暂时不能接收新请求")
             if self.store.db.execute("SELECT COUNT(*) FROM task_interactions WHERE command_id=? AND state IN ('pending','submitted')", (command_id,)).fetchone()[0] >= 8:
                 raise HTTPException(429, "待处理请求较多")
             self.store.db.execute("""INSERT INTO task_interactions(device_id,id,revision,command_id,reader_id,source_id,provider,kind,turn_id,payload,payload_hash,state,expires_at,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)""", (device_id, request.id, request.revision, command_id, command["reader_id"], source_id, request.provider, request.kind, request.turn_id, payload, digest, request.expires_at, time.time()))
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)""", (device_id, request.id, request.revision, command_id, command["reader_id"], source_id, request.provider, request.kind, request.turn_id, payload, digest, request.expires_at, now_ts))
             pub = self._public(self._row(device_id, request.id, request.revision))
         self.store.notify_event("interaction", task_id=f"{device_id}:{source_id}")
         return pub
@@ -585,6 +598,17 @@ class TaskInteractions:
 
     def expire_invalid(self):
         # Caller owns the store transaction. No provider I/O occurs here.
+        now = time.time()
+        for key, val in list(self.catalogs.items()):
+            if val.get("valid_until", 0) <= now:
+                self.catalogs.pop(key, None)
+        while len(self.catalogs) > 2048:
+            self.catalogs.pop(next(iter(self.catalogs)))
+        for key, (stamp, pending) in list(self.catalog_attempts.items()):
+            if not pending and stamp < now - 600:
+                self.catalog_attempts.pop(key, None)
+        while len(self.catalog_attempts) > 2048:
+            self.catalog_attempts.pop(next(iter(self.catalog_attempts)))
         for row in self.store.db.execute("SELECT * FROM task_interactions WHERE state IN ('pending','submitted')").fetchall():
             self._refresh(row)
 

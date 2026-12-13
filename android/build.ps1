@@ -118,16 +118,58 @@ if ($buildInputs.XiaomiConfigured) {
 }
 if (Test-Path -LiteralPath (Join-Path $projectDirectory 'assets')) { $linkArguments += @('-A', (Join-Path $projectDirectory 'assets')) }
 Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') $linkArguments
-$selfUpdaterFiles = @('NativeUpdateActivity.java', 'UpdateInstallProvider.java', 'UpdateClient.java', 'UpdatePackage.java', 'UpdatePolicy.java', 'UpdateRecoveryPolicy.java', 'UpdateRetryPolicy.java')
+$playExcludedFiles = @(
+    'NativeUpdateActivity.java',
+    'UpdateInstallProvider.java',
+    'UpdateClient.java',
+    'UpdatePackage.java',
+    'UpdatePolicy.java',
+    'UpdateRecoveryPolicy.java',
+    'UpdateRetryPolicy.java',
+    'TrackingRemovalListener.java',
+    'NotificationListenerBridge.java',
+    'NotificationListenerSettings.java'
+)
+if ($DistributionChannel -eq 'google-play') {
+    $genLiveDir = Join-Path $buildDirectory 'generated/com/agentmonitor/live'
+    New-Item -ItemType Directory -Force -Path $genLiveDir | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $genLiveDir 'NotificationListenerBridge.java'), @'
+package com.agentmonitor.live;
+import android.app.NotificationManager;
+import android.content.Context;
+final class NotificationListenerBridge {
+    private NotificationListenerBridge() { }
+    static long connectionGeneration() { return 0L; }
+    static boolean isReady(Context context, NotificationManager manager) { return false; }
+    static boolean isCancelAllReason(int reason) { return false; }
+}
+'@, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText((Join-Path $genLiveDir 'NotificationListenerSettings.java'), @'
+package com.agentmonitor.live;
+import android.app.Activity;
+final class NotificationListenerSettings {
+    private NotificationListenerSettings() { }
+    static void open(Activity activity, Runnable onUnavailable) { }
+}
+'@, (New-Object System.Text.UTF8Encoding($false)))
+}
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'src'), (Join-Path $buildDirectory 'generated') -Filter '*.java' -Recurse -File | Where-Object {
-    $DistributionChannel -ne 'google-play' -or ($_.Name -notin $selfUpdaterFiles)
+    $DistributionChannel -ne 'google-play' -or ($_.DirectoryName.StartsWith((Join-Path $buildDirectory 'generated'), [System.StringComparison]::OrdinalIgnoreCase)) -or ($_.Name -notin $playExcludedFiles)
 } | ForEach-Object { $_.FullName })
 Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$platformJar;$qrLibrary", '-d', (Join-Path $buildDirectory 'classes')) + $sources)
 Run-Checked (Join-Path $javaBin 'jar.exe') @('cf', (Join-Path $buildDirectory 'classes.jar'), '-C', (Join-Path $buildDirectory 'classes'), '.')
 Run-Checked (Join-Path $toolsDirectory 'd8.bat') @('--lib', $platformJar, '--min-api', '26', '--output', (Join-Path $buildDirectory 'dex'), (Join-Path $buildDirectory 'classes.jar'), $qrLibrary)
 if ($DistributionChannel -eq 'google-play') {
     $dexText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $buildDirectory 'dex/classes.dex')))
-    foreach ($forbiddenDex in @('application/vnd.android.package-archive', 'REQUEST_INSTALL_PACKAGES', 'ACTION_MANAGE_UNKNOWN_APP_SOURCES')) {
+    foreach ($forbiddenDex in @(
+        'application/vnd.android.package-archive',
+        'REQUEST_INSTALL_PACKAGES',
+        'ACTION_MANAGE_UNKNOWN_APP_SOURCES',
+        'NotificationListenerService',
+        'TrackingRemovalListener',
+        'ACTION_NOTIFICATION_LISTENER',
+        'isNotificationListenerAccessGranted'
+    )) {
         if ($dexText.Contains($forbiddenDex)) {
             throw "Google Play DEX compliance check failed: '$forbiddenDex' found in classes.dex."
         }
@@ -273,7 +315,7 @@ Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 
 # Compile the real notification/receiver implementation against offline recording stubs.
 # These classes stay outside build/classes and therefore never enter the APK.
 $notificationTestSources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'tests/notification-stubs') -Filter '*.java' -Recurse -File | ForEach-Object { $_.FullName })
-foreach ($source in @('TrackingService', 'MonitorWidgetBridge', 'TrackingRequestDiagnostics', 'TrackingRemovalListener', 'NotificationRecoveryPolicy', 'StopReceiver', 'DismissReceiver', 'ApprovalActionReceiver', 'TrackingPolicy', 'NativeNavigationPolicy', 'NativeWebPolicy', 'NativeScreenPolicy', 'NativeListPresentation', 'NativeSessionControlPolicy', 'LivePresentation', 'LivePresentationPreferences', 'UsageAlertNotification', 'DeviceBrand', 'XiaomiLiveCapabilities', 'XiaomiLiveNotification')) {
+foreach ($source in @('TrackingService', 'MonitorWidgetBridge', 'TrackingRequestDiagnostics', 'TrackingRemovalListener', 'NotificationListenerBridge', 'NotificationRecoveryPolicy', 'StopReceiver', 'DismissReceiver', 'ApprovalActionReceiver', 'TrackingPolicy', 'NativeNavigationPolicy', 'NativeWebPolicy', 'NativeScreenPolicy', 'NativeListPresentation', 'NativeSessionControlPolicy', 'LivePresentation', 'LivePresentationPreferences', 'UsageAlertNotification', 'DeviceBrand', 'XiaomiLiveCapabilities', 'XiaomiLiveNotification')) {
     $notificationTestSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$source.java"
 }
 $notificationTestSources += Join-Path $projectDirectory 'tests/TrackingNotificationTest.java'

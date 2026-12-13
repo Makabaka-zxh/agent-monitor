@@ -3,7 +3,6 @@ package com.agentmonitor.live;
 import android.app.Activity;
 import android.app.Dialog;
 import android.app.NotificationManager;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -238,16 +237,7 @@ final class LiveActivitySettings {
 
     private void openClearAllSettings() {
         if (DistributionChannelPolicy.isGooglePlay(activity)) return;
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                ComponentName component = new ComponentName(activity.getPackageName(), "com.agentmonitor.live.TrackingRemovalListener");
-                activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString()));
-                return;
-            } catch (Exception ignored) { }
-        }
-        try { activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
-        catch (Exception ignored) { notice("请在系统设置中搜索通知访问权限，选择 Monitor"); }
+        NotificationListenerSettings.open(activity, () -> notice("请在系统设置中搜索通知访问权限，选择 Monitor"));
     }
 
     private void openDevelopmentSettings() {

@@ -45,9 +45,22 @@ class LogStream:
         self.pending = ""
 
 
+def _sanitize_windows_path(raw_path: str) -> str:
+    safe: list[str] = []
+    for item in raw_path.split(os.pathsep):
+        cleaned = item.strip().strip('"')
+        if not cleaned or cleaned in {".", "./", ".\\"} or cleaned.startswith("\\\\"):
+            continue
+        p = Path(cleaned)
+        if not p.is_absolute():
+            continue
+        safe.append(str(p))
+    return os.pathsep.join(safe)
+
+
 def load_environment(state: Path) -> None:
     path = state.parent / "environment.json"
-    if not path.is_file() or path.is_symlink():
+    if not path.is_file() or policy._is_reparse(path):
         return
     values = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(values, dict) or set(values) - ENV_KEYS:
@@ -58,7 +71,7 @@ def load_environment(state: Path) -> None:
         if key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR") and not value:
             os.environ.pop(key, None)
             continue
-        os.environ[key] = value
+        os.environ[key] = _sanitize_windows_path(value) if key == "PATH" else value
 
 
 def main() -> int:
@@ -72,7 +85,7 @@ def main() -> int:
     if sys.platform != "win32":
         parser.error("This service entry point is for Windows")
     state = args.state_dir
-    if not state.is_absolute() or state.is_symlink() or not state.is_dir():
+    if not state.is_absolute() or not state.is_dir() or any(policy._is_reparse(p) for p in (state, *state.parents)):
         parser.error("Invalid state directory")
     runtime = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(runtime))

@@ -80,17 +80,22 @@ class RateLimit:
     """Small, thread-safe, bounded cache; global buckets survive key rotation."""
     def __init__(self):
         self.lock = threading.Lock()
+        self.global_entries = {}
         self.entries = OrderedDict()
 
     def check(self, key, limit, window=60):
         now = time.monotonic()
+        is_global = isinstance(key, tuple) and len(key) == 1
         with self.lock:
-            queue = self.entries.pop(key, deque())
+            if is_global:
+                queue = self.global_entries.setdefault(key, deque())
+            else:
+                queue = self.entries.pop(key, deque())
+                self.entries[key] = queue
+                while len(self.entries) > 4096:
+                    self.entries.popitem(last=False)
             while queue and queue[0] <= now - window:
                 queue.popleft()
-            self.entries[key] = queue
-            while len(self.entries) > 4096:
-                self.entries.popitem(last=False)
             if len(queue) >= limit:
                 retry = max(1, int(window - (now - queue[0])) + 1)
                 raise HTTPException(429, "连接请求过于频繁，请稍后再试", headers={"Retry-After": str(retry)})
@@ -451,6 +456,7 @@ def install_native_routes(app, store, public_url, authenticated, same_origin, go
 
     @app.delete("/api/native/session")
     def disconnect(request: Request):
+        same_origin(request)
         reader_gate(request)
         return access.revoke_current(bearer(request))
 

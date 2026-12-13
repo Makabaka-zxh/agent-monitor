@@ -157,7 +157,11 @@ public partial class MainWindow : Window
         SetupSystemTray();
 
         _controller.StateChanged += OnControllerStateChanged;
-        _controller.LoginCompleted += () => Dispatcher.Invoke(RestoreMainWindow);
+        _controller.LoginCompleted += () =>
+        {
+            if (Dispatcher.CheckAccess()) RestoreMainWindow();
+            else _ = Dispatcher.InvokeAsync(RestoreMainWindow);
+        };
         _controller.QuotaAlertTriggered += OnQuotaAlertTriggered;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
 
@@ -251,7 +255,29 @@ public partial class MainWindow : Window
         for (var i = 1; i + 1 < args.Length; i++)
         {
             if (string.Equals(args[i], "--ui-self-test", StringComparison.Ordinal))
-                return args[i + 1];
+            {
+                var candidate = args[i + 1];
+                if (string.IsNullOrWhiteSpace(candidate)) return null;
+                try
+                {
+                    var full = Path.GetFullPath(candidate);
+                    var root = Path.GetPathRoot(full);
+                    if (string.IsNullOrEmpty(root)
+                        || string.Equals(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                    if (MonitorSecurity.HasReparsePoint(full))
+                        return null;
+                    return full;
+                }
+                catch
+                {
+                    return null;
+                }
+            }
         }
         return null;
     }
@@ -1109,14 +1135,23 @@ public partial class MainWindow : Window
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.Invoke(OnControllerStateChanged);
+            _ = Dispatcher.InvokeAsync(OnControllerStateChanged);
             return;
+        }
+        if (!_controller.Connected)
+        {
+            _attentionDrafts.Clear();
+            _expandedDiffFiles.Clear();
+            _selectedDeviceId = null;
         }
         if (!string.IsNullOrEmpty(_controller.Notice))
         {
             var msg = _controller.Notice!;
             _controller.Notice = null;
-            Dialogs.ShowMessage(this, "Monitor", msg);
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                if (IsLoaded) Dialogs.ShowMessage(this, "Monitor", msg);
+            }));
         }
         _taskDetail?.ObserveWorkbench();
         RenderAll(forceShell: false);
@@ -1129,7 +1164,7 @@ public partial class MainWindow : Window
         if (next != NavPage.Devices) _selectedDeviceId = null;
         RenderAll(forceShell: true);
         if (next == NavPage.Devices)
-            _ = _controller.Collector.RefreshAsync(_controller.Origin).ContinueWith(_ => Dispatcher.Invoke(() => RenderAll(false)));
+            _ = _controller.Collector.RefreshAsync(_controller.Origin).ContinueWith(t => { _ = Dispatcher.InvokeAsync(() => RenderAll(false)); });
         else if (next == NavPage.Usage)
             _ = _controller.RefreshUsageAsync();
         else if (next == NavPage.Account)
@@ -2318,19 +2353,27 @@ public partial class MainWindow : Window
                         });
                     }
 
+                    var requiresFullReview = CompactQuickActionPolicy.RequiresPopoverForAllow(reqSnap, isNano, isNano ? 42 : 62);
                     var pills = new WrapPanel { Orientation = Orientation.Horizontal };
                     pills.Children.Add(BuildMiniPillButton(
-                        sendingQuick ? "处理中…" : "✓ 允许一次",
+                        sendingQuick ? "处理中…" : (requiresFullReview ? "⋯ 查看并批准" : "✓ 允许一次"),
                         UiKit.GreenBrush,
                         UiKit.GreenBrush,
                         async () =>
                         {
+                            if (requiresFullReview)
+                            {
+                                OpenQuickPopover();
+                                return;
+                            }
                             var (ok, err) = await _controller.SubmitQuickDecisionAsync(captured, reqSnap, "allow_once");
                             if (!ok && !string.IsNullOrWhiteSpace(err))
                                 Dialogs.ShowMessage(this, "快捷批准", err!);
                         },
                         enabled: !sendingQuick,
-                        tooltip: $"免展开仅允许这一次：{reqSnap.Operation ?? reqSnap.Title}"));
+                        tooltip: requiresFullReview
+                            ? "命令较长或当前小窗已折叠，请先查看完整操作内容后确认"
+                            : $"免展开仅允许这一次：{reqSnap.Operation ?? reqSnap.Title}"));
 
                     pills.Children.Add(BuildMiniPillButton(
                         "✕ 拒绝",
@@ -5711,9 +5754,12 @@ public partial class MainWindow : Window
         OpenNewTaskFlow(handoff.DeviceId, handoff.ProjectId, handoff);
     }
 
+    private bool IsLocalLoopbackVerified() =>
+        _controller.Collector.Status?.Paired == true || ServerOrigin.IsLocalCollectorPairedTo(_controller.Origin);
+
     private Border? BuildDevPreviewCard(MonitorTask? task, Computer? computer, Action<string>? onPrefillPrompt = null)
     {
-        var items = DevPreviewPolicy.ItemsFor(task, computer, _controller.IsFresh);
+        var items = DevPreviewPolicy.ItemsFor(task, computer, _controller.IsFresh, allowLocalLoopback: IsLocalLoopbackVerified());
         if (items.Count == 0 || computer is null) return null;
 
         var stack = new StackPanel();
@@ -6290,7 +6336,7 @@ public partial class MainWindow : Window
     private void SyncComposerQuickChips(MonitorTask task, Computer? computer)
     {
         if (_replyQuickChipsHost is null || !task.SupportsReply) return;
-        var previewItems = DevPreviewPolicy.ItemsFor(task, computer, _controller.IsFresh);
+        var previewItems = DevPreviewPolicy.ItemsFor(task, computer, _controller.IsFresh, allowLocalLoopback: IsLocalLoopbackVerified());
         var firstLoopback = previewItems.FirstOrDefault(x => !string.IsNullOrEmpty(x.LoopbackFixPrompt));
         var hasError = task.ErrorAnalysis is not null && !string.IsNullOrWhiteSpace(task.ErrorAnalysis.Summary);
         var diffFiles = _taskDetail?.EffectiveDiff?.Files?.Count ?? 0;
@@ -6481,7 +6527,7 @@ public partial class MainWindow : Window
         var activeDiff = _taskDetail.EffectiveDiff;
         var diffFileCount = Math.Max(activeDiff?.Files?.Count ?? 0, activeDiff?.TotalFiles ?? 0);
         var deliverableCount = _taskDetail.Result?.Files?.Count ?? 0;
-        var devPreviews = DevPreviewPolicy.ItemsFor(liveTask, taskComputer, _controller.IsFresh);
+        var devPreviews = DevPreviewPolicy.ItemsFor(liveTask, taskComputer, _controller.IsFresh, allowLocalLoopback: IsLocalLoopbackVerified());
 
         static Button BuildHeaderPillButton(string label, Action onClick, bool active = false, string? tooltip = null, bool enabled = true)
         {
@@ -7734,15 +7780,31 @@ public partial class MainWindow : Window
         {
             var saveTxtBtn = UiKit.SecondaryButton("导出结果 TXT", async () =>
             {
-                var bytes = await detail.DownloadTxtBytesAsync();
-                if (bytes is null) return;
-                var sfd = new SaveFileDialog
+                try
                 {
-                    FileName = MonitorSecurity.SafeFileName(liveTask.Title) + ".txt",
-                    Filter = "文本文件 (*.txt)|*.txt"
-                };
-                if (sfd.ShowDialog(this) == true)
-                    await File.WriteAllBytesAsync(sfd.FileName, bytes);
+                    var expectedToken = _controller.ActiveToken;
+                    var bytes = await detail.DownloadTxtBytesAsync();
+                    if (bytes is null || !_controller.Connected || !_controller.SyncOutput || _controller.ActiveToken != expectedToken)
+                        return;
+                    var sfd = new SaveFileDialog
+                    {
+                        FileName = MonitorSecurity.SafeFileName(liveTask.Title) + ".txt",
+                        Filter = "文本文件 (*.txt)|*.txt"
+                    };
+                    if (sfd.ShowDialog(this) == true)
+                    {
+                        if (!_controller.Connected || !_controller.SyncOutput || _controller.ActiveToken != expectedToken)
+                        {
+                            Dialogs.ShowMessage(this, "保存已中止", "登录或结果同步状态已变更，未写入磁盘。");
+                            return;
+                        }
+                        await MonitorSecurity.WriteBytesAtomicallyNoReparseAsync(sfd.FileName, bytes);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Dialogs.ShowMessage(this, "导出失败", string.IsNullOrWhiteSpace(ex.Message) ? "无法写入目标文件，请检查目录权限与磁盘空间。" : ex.Message);
+                }
             }, !detail.Downloading, glyph: "download");
             DockPanel.SetDock(saveTxtBtn, Dock.Right);
             head.Children.Add(saveTxtBtn);
@@ -7773,11 +7835,27 @@ public partial class MainWindow : Window
                     file.Ready == false ? "同步中" : $"下载 ({file.Size / 1024.0:0.#} KB)",
                     async () =>
                     {
-                        var bytes = await detail.DownloadDeliverableAsync(capturedFile);
-                        if (bytes is null) return;
-                        var sfd = new SaveFileDialog { FileName = MonitorSecurity.SafeFileName(capturedFile.Name) };
-                        if (sfd.ShowDialog(this) == true)
-                            await File.WriteAllBytesAsync(sfd.FileName, bytes);
+                        try
+                        {
+                            var expectedToken = _controller.ActiveToken;
+                            var bytes = await detail.DownloadDeliverableAsync(capturedFile);
+                            if (bytes is null || !_controller.Connected || !_controller.SyncOutput || _controller.ActiveToken != expectedToken)
+                                return;
+                            var sfd = new SaveFileDialog { FileName = MonitorSecurity.SafeFileName(capturedFile.Name) };
+                            if (sfd.ShowDialog(this) == true)
+                            {
+                                if (!_controller.Connected || !_controller.SyncOutput || _controller.ActiveToken != expectedToken)
+                                {
+                                    Dialogs.ShowMessage(this, "保存已中止", "登录或结果同步状态已变更，未写入磁盘。");
+                                    return;
+                                }
+                                await MonitorSecurity.WriteBytesAtomicallyNoReparseAsync(sfd.FileName, bytes);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Dialogs.ShowMessage(this, "下载保存失败", string.IsNullOrWhiteSpace(ex.Message) ? "无法写入目标文件，请检查目录权限与磁盘空间。" : ex.Message);
+                        }
                     },
                     file.Ready != false && !detail.Downloading,
                     glyph: "download");

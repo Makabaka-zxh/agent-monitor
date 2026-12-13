@@ -507,8 +507,11 @@ public sealed class MonitorController : IDisposable
                     {
                         await disp.InvokeAsync(async () =>
                         {
+                            if (_generation != epoch || !Connected || !string.Equals(Origin, originSnapshot, StringComparison.Ordinal))
+                                return;
                             await Collector.PairAsync(originSnapshot, codeSnapshot);
-                            await RefreshWorkbenchAsync();
+                            if (_generation == epoch && Connected)
+                                await RefreshWorkbenchAsync();
                         }).Task.Unwrap();
                     }
                 });
@@ -1026,6 +1029,10 @@ public sealed class MonitorController : IDisposable
         Connected = false;
         Refreshing = false;
         Mutating = false;
+        SyncOutput = false;
+        SearchQuery = "";
+        ConnectionMessage = "";
+        SyncDiagnostics = new SyncDiagnosticsSample();
         Account = null;
         Tasks = [];
         Devices = [];
@@ -1065,18 +1072,29 @@ public sealed class MonitorController : IDisposable
 
     public static void OpenBrowserUrl(string url)
     {
-        if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
+        if (string.IsNullOrWhiteSpace(url) || url.Length > 4096 || url.Any(char.IsControl)) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrEmpty(uri.Host))
+        {
+            return;
+        }
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true });
         }
         catch { }
     }
 
     public static void OpenMailto(string url)
     {
-        if (!url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || url.Length > 8000) return;
-        try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); }
+        if (string.IsNullOrWhiteSpace(url) || url.Length > 8000 || url.Any(char.IsControl)) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, "mailto", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        try { Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true }); }
         catch { }
     }
 
@@ -1405,35 +1423,31 @@ public sealed class MonitorController : IDisposable
         if (!task.SupportsReply || _quickDecisionSendingIds.Contains(task.Id))
             return (false, null);
 
+        var caps = _pendingControlsCache.TryGetValue(task.Id, out var cachedControls)
+            ? cachedControls.Controls.Capabilities
+            : null;
+        if (!SessionControlPolicy.IsRequestActionable(request, caps, DateTimeOffset.UtcNow))
+        {
+            await RefreshPendingControlsForWaitingTasksAsync(force: true, specificTaskId: task.Id);
+            return (false, "该审批请求已过期或包含异常控制字符，已自动刷新");
+        }
+
         var scopeHash = MonitorSecurity.Sha256Hex($"{TokenFingerprint}:{task.Id}");
         var decisionVaultKey = "decisions:" + scopeHash;
         var decisions = DpapiVault.Read<Dictionary<string, StoredDecisionEntry>>(Origin, decisionVaultKey) ?? new();
-        var fingerprint = SessionControlPolicy.AttentionFingerprint(request);
 
-        SessionDecisionPayloadDto payload;
-        if (decisions.TryGetValue(request.Id, out var existing))
+        var (resolvedPayload, fingerprintChanged, updatedVault) =
+            SessionControlPolicy.ResolveDecisionPayload(decisions, task.Id, request, decision, answers);
+        if (fingerprintChanged || resolvedPayload is null)
         {
-            if (existing.Fingerprint != fingerprint)
-            {
-                await RefreshPendingControlsForWaitingTasksAsync(force: true, specificTaskId: task.Id);
-                return (false, "请求内容已变化，已自动刷新最新内容");
-            }
-            payload = existing.Payload;
+            await RefreshPendingControlsForWaitingTasksAsync(force: true, specificTaskId: task.Id);
+            return (false, "请求内容已变化，已自动刷新最新内容");
         }
-        else
+        if (updatedVault)
         {
-            payload = new SessionDecisionPayloadDto
-            {
-                TaskId = task.Id,
-                RequestId = request.Id,
-                Revision = request.Revision,
-                DecisionId = Guid.NewGuid().ToString("D").ToLowerInvariant(),
-                Decision = decision,
-                Answers = answers ?? []
-            };
-            decisions[request.Id] = new StoredDecisionEntry { Fingerprint = fingerprint, Payload = payload };
             DpapiVault.Write(Origin, decisionVaultKey, decisions);
         }
+        var payload = resolvedPayload;
 
         _quickDecisionSendingIds.Add(task.Id);
         var epoch = _generation;

@@ -248,9 +248,22 @@ struct RootView: View {
                 Spacer(minLength: 0)
             }
             if let req = pendingReq, req.kind == "approval", req.state == "pending" {
+                let rawOp = (req.operation ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let requiresFullReview = rawOp.isEmpty || rawOp.contains("\n") || rawOp.contains("\r") || rawOp.count > 64
+                if !rawOp.isEmpty {
+                    Text(rawOp)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.leading, 36)
+                }
                 HStack(spacing: 8) {
-                    Button(sendingQuick ? "处理中…" : "允许一次") {
-                        Task { await store.submitQuickApproval(task: task, request: req, allowOnce: true) }
+                    Button(sendingQuick ? "处理中…" : (requiresFullReview ? "查看并批准…" : "允许一次")) {
+                        if requiresFullReview {
+                            taskSelection = task.id
+                        } else {
+                            Task { await store.submitQuickApproval(task: task, request: req, allowOnce: true) }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -2710,16 +2723,22 @@ struct MenuBarQuickView: View {
                                 }
 
                                 if let req = pendingReq, req.kind == "approval", req.state == "pending" {
-                                    if let op = req.operation, !op.isEmpty {
-                                        Text(op)
+                                    let rawOp = (req.operation ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let requiresFullReview = rawOp.isEmpty || rawOp.contains("\n") || rawOp.contains("\r") || rawOp.count > 56
+                                    if !rawOp.isEmpty {
+                                        Text(rawOp)
                                             .font(.system(size: 11, design: .monospaced))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                             .padding(.leading, 28)
                                     }
                                     HStack(spacing: 6) {
-                                        Button(sendingQuick ? "处理中…" : "✓ 允许一次") {
-                                            Task { await store.submitQuickApproval(task: task, request: req, allowOnce: true) }
+                                        Button(sendingQuick ? "处理中…" : (requiresFullReview ? "查看并批准…" : "✓ 允许一次")) {
+                                            if requiresFullReview {
+                                                focusMainWorkbench()
+                                            } else {
+                                                Task { await store.submitQuickApproval(task: task, request: req, allowOnce: true) }
+                                            }
                                         }
                                         .buttonStyle(.borderedProminent)
                                         .controlSize(.small)

@@ -588,6 +588,8 @@ final class MonitorStore: ObservableObject {
         refreshing = false
         mutating = false
         accountBusy = false
+        syncOutput = false
+        connectionMessage = ""
         account = nil
         tasks = []
         devices = []
@@ -825,6 +827,7 @@ final class MonitorStore: ObservableObject {
         let decisionsKey = "decisions:" + scopedHash
         var savedDecisions = (try? Keychain.read([String: StoredDecisionRecord].self, key: decisionsKey)) ?? [:]
 
+        let desiredDecision = allowOnce ? "allow_once" : "deny"
         let payload: SessionDecisionPayload
         if let existing = savedDecisions[request.id] {
             guard existing.fingerprint == fingerprint else {
@@ -832,14 +835,34 @@ final class MonitorStore: ObservableObject {
                 await refreshPendingControlsForWaitingTasks(force: true)
                 return
             }
-            payload = existing.payload
+            if existing.payload.decision == desiredDecision {
+                payload = existing.payload
+            } else {
+                let updated = SessionDecisionPayload(
+                    taskId: task.id,
+                    requestId: request.id,
+                    revision: request.revision,
+                    decisionId: UUID().uuidString.lowercased(),
+                    decision: desiredDecision,
+                    answers: []
+                )
+                guard SessionControlPolicy.validDecision(request, payload: updated, taskId: task.id, now: nowSec) else {
+                    return
+                }
+                savedDecisions[request.id] = StoredDecisionRecord(fingerprint: fingerprint, payload: updated)
+                try? Keychain.write(savedDecisions, key: decisionsKey)
+                payload = updated
+            }
         } else {
+            while savedDecisions.count >= 64, let oldestKey = savedDecisions.keys.sorted().first {
+                savedDecisions.removeValue(forKey: oldestKey)
+            }
             let created = SessionDecisionPayload(
                 taskId: task.id,
                 requestId: request.id,
                 revision: request.revision,
                 decisionId: UUID().uuidString.lowercased(),
-                decision: allowOnce ? "allow_once" : "deny",
+                decision: desiredDecision,
                 answers: []
             )
             guard SessionControlPolicy.validDecision(request, payload: created, taskId: task.id, now: nowSec) else {
@@ -858,6 +881,12 @@ final class MonitorStore: ObservableObject {
             await refreshPendingControlsForWaitingTasks(force: true)
             await refresh()
         } catch {
+            if let failure = error as? MonitorError, [400, 404, 409, 410, 422].contains(failure.status) {
+                if savedDecisions.removeValue(forKey: request.id) != nil {
+                    if savedDecisions.isEmpty { try? Keychain.remove(decisionsKey) }
+                    else { try? Keychain.write(savedDecisions, key: decisionsKey) }
+                }
+            }
             handle(error, token: login.token, alert: true)
         }
     }

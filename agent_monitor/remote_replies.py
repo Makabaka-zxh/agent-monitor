@@ -250,21 +250,25 @@ class RemoteReplyWorker:
                 }
             if self.stop.is_set():
                 return
+            payload = {
+                'id': action_id,
+                'state': outcome.get('state', 'failed'),
+                'passed': bool(outcome.get('passed')),
+                'exit_code': outcome.get('exit_code'),
+                'runner_label': str(outcome.get('runner_label') or '')[:80],
+                'summary': str(outcome.get('summary') or '')[:320],
+                'output': str(outcome.get('output') or '')[:3600],
+            }
             try:
-                self._post(
-                    '/api/agent/actions/update',
-                    {
-                        'id': action_id,
-                        'state': outcome.get('state', 'failed'),
-                        'passed': bool(outcome.get('passed')),
-                        'exit_code': outcome.get('exit_code'),
-                        'runner_label': str(outcome.get('runner_label') or '')[:80],
-                        'summary': str(outcome.get('summary') or '')[:320],
-                        'output': str(outcome.get('output') or '')[:3600],
-                    },
-                )
-            except Exception:
-                pass
+                for attempt in range(3):
+                    if self.stop.is_set():
+                        break
+                    try:
+                        self._post('/api/agent/actions/update', payload)
+                        break
+                    except Exception:
+                        if attempt == 2 or self.stop.wait(1.5):
+                            break
             finally:
                 with self.lock:
                     self.catalog_threads.discard(threading.current_thread())

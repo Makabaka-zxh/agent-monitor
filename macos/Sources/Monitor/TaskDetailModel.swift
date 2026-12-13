@@ -43,10 +43,13 @@ final class TaskDetailModel: ObservableObject {
     @Published private(set) var liveActivity = ""
     @Published private(set) var historyTruncated = false
     @Published private(set) var sessionDiff: DiffSummary?
+    static let maxStreamWindowItems = 500
+    static let maxLoadedStreamDetails = 32
     @Published private(set) var streamItems: [StreamItem] = []
     @Published var streamCollapsed = false
     @Published var expandedStreamIds: Set<String> = []
     @Published private(set) var loadedStreamDetails: [String: StreamItemDetail] = [:]
+    private var loadedStreamDetailOrder: [String] = []
     @Published private(set) var loadingStreamDetailIds: Set<String> = []
 
     var effectiveDiff: DiffSummary? {
@@ -395,6 +398,18 @@ final class TaskDetailModel: ObservableObject {
                         if item.seq > maxSeq { maxSeq = item.seq }
                     }
                     merged.sort { $0.seq < $1.seq }
+                    if merged.count > Self.maxStreamWindowItems {
+                        let dropCount = merged.count - Self.maxStreamWindowItems
+                        for idx in 0..<dropCount {
+                            let evictedId = merged[idx].id
+                            if !evictedId.isEmpty {
+                                expandedStreamIds.remove(evictedId)
+                                loadedStreamDetails.removeValue(forKey: evictedId)
+                            }
+                        }
+                        merged.removeFirst(dropCount)
+                        historyTruncated = true
+                    }
                 }
                 streamItems = merged
                 streamMaxSeq = maxSeq
@@ -439,6 +454,13 @@ final class TaskDetailModel: ObservableObject {
                 token: token
             )
             guard !Task.isCancelled, current else { return }
+            if loadedStreamDetails[itemId] == nil {
+                while loadedStreamDetails.count >= Self.maxLoadedStreamDetails, !loadedStreamDetailOrder.isEmpty {
+                    let oldest = loadedStreamDetailOrder.removeFirst()
+                    loadedStreamDetails.removeValue(forKey: oldest)
+                }
+                loadedStreamDetailOrder.append(itemId)
+            }
             loadedStreamDetails[itemId] = detail
             expandedStreamIds.insert(itemId)
         } catch {
@@ -794,18 +816,25 @@ final class TaskDetailModel: ObservableObject {
                 return
             }
         } else {
-            guard existing == nil else {
-                store.notice = "已有发送记录，请先确认原决定的状态"
-                return
+            if let existing {
+                guard existing.fingerprint == fingerprint else {
+                    store.notice = "请求状态已变化，请刷新后确认"
+                    await refreshControls(force: true)
+                    return
+                }
+                if existing.payload.decision == payload.decision && existing.payload.answers == payload.answers {
+                    store.notice = "已有发送记录，请先确认原决定的状态"
+                    return
+                }
             }
-            guard decisionRecords.count < 64 else {
+            guard decisionRecords[latest.id] != nil || decisionRecords.count < 64 else {
                 store.notice = "待确认的发送记录过多，请先在电脑确认结果"
                 return
             }
             var next = decisionRecords
             next[latest.id] = StoredDecisionRecord(fingerprint: fingerprint, payload: payload)
             do {
-                // Persist before transport so an interrupted response never permits switching choices.
+                // Persist before transport so an interrupted response remains idempotent for the chosen decision.
                 try writeDecisionRecords(next)
                 decisionRecords = next
             } catch {
@@ -821,6 +850,12 @@ final class TaskDetailModel: ObservableObject {
             succeeded = true
         } catch {
             if current {
+                if let failure = error as? MonitorError, [400, 404, 409, 410, 422].contains(failure.status) {
+                    var next = decisionRecords
+                    if next.removeValue(forKey: latest.id) != nil, (try? writeDecisionRecords(next)) != nil {
+                        decisionRecords = next
+                    }
+                }
                 store.handle(error, token: token, alert: false)
                 if let failure = error as? MonitorError, failure.status == 429 {
                     rateLimitUntil = Date().addingTimeInterval(failure.retryAfter)

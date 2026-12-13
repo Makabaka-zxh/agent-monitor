@@ -20,7 +20,7 @@ APP_OWNER = "monitor-native-macos-v1"
 def app_info() -> dict:
     return {"CFBundleIdentifier": BUNDLE_ID, "CFBundleName": "Monitor", "CFBundleDisplayName": "Monitor",
             "CFBundleExecutable": "Monitor", "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
-            "CFBundleShortVersionString": "2.0.1", "CFBundleVersion": "201", "LSMinimumSystemVersion": "14.0",
+            "CFBundleShortVersionString": "2.0.2", "CFBundleVersion": "202", "LSMinimumSystemVersion": "14.0",
             "CFBundleDevelopmentRegion": "zh_CN",
             "CFBundleLocalizations": ["zh_CN", "en", "zh_TW", "ja", "ko"],
             "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
@@ -101,7 +101,7 @@ def main() -> int:
                 info["CFBundleIconFile"] = "Monitor.icns"
             (staged / "Contents/Info.plist").write_bytes(plistlib.dumps(info, sort_keys=False))
             (resources / "monitor-managed.json").write_text(json.dumps({"owner": APP_OWNER}) + "\n")
-            subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(staged)], check=True)
+            subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--options", "runtime", "--sign", "-", str(staged)], check=True)
             subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(staged)], check=True)
             backup = destination_root / (".Monitor-previous-" + uuid.uuid4().hex + ".app")
             if destination.exists():

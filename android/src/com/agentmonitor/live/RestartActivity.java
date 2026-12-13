@@ -45,7 +45,11 @@ public final class RestartActivity extends Activity {
         int old = getIntent().getIntExtra(EXTRA_PID, -1);
         if (old > 0 && old != android.os.Process.myPid()) {
             android.os.Process.killProcess(old);
-            try { Thread.sleep(60); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            java.io.File procDir = new java.io.File("/proc/" + old);
+            for (int i = 0; i < 32 && procDir.exists(); i++) {
+                try { Thread.sleep(25); }
+                catch (InterruptedException ignored) { Thread.currentThread().interrupt(); break; }
+            }
         }
         Intent launch = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);

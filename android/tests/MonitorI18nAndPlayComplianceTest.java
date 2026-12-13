@@ -83,6 +83,22 @@ public final class MonitorI18nAndPlayComplianceTest {
         MonitorI18n.setLanguageForTest("ja");
         check("日次推移".equals(MonitorI18n.tr("每日趋势")), "ja daily trends tab");
 
+        // 7. Bounded SSE UTF-8 line reader protects against newline-starved stream OOM
+        java.io.ByteArrayOutputStream sseBuf = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayInputStream validSse = new java.io.ByteArrayInputStream(
+                "event: update\r\ndata: {\"kind\":\"任务\"}\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        check("event: update".equals(NativeEventStream.readBoundedLine(validSse, sseBuf, 64)), "bounded SSE reads CRLF event line");
+        check("data: {\"kind\":\"任务\"}".equals(NativeEventStream.readBoundedLine(validSse, sseBuf, 64)), "bounded SSE preserves UTF-8 payload");
+        check("".equals(NativeEventStream.readBoundedLine(validSse, sseBuf, 64)), "bounded SSE reads blank frame separator");
+        check(NativeEventStream.readBoundedLine(validSse, sseBuf, 64) == null, "bounded SSE signals EOF cleanly");
+        boolean rejectedOversized = false;
+        try {
+            NativeEventStream.readBoundedLine(new java.io.ByteArrayInputStream(new byte[128]), sseBuf, 64);
+        } catch (java.io.IOException expected) {
+            rejectedOversized = true;
+        }
+        check(rejectedOversized, "bounded SSE aborts oversized newline-starved stream");
+
         // Reset to zh-CN
         MonitorI18n.setLanguageForTest("zh-CN");
         System.out.println("MonitorI18nAndPlayComplianceTest: " + checks + " checks passed");

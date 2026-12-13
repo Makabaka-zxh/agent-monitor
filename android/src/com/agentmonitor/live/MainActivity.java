@@ -4519,7 +4519,7 @@ public final class MainActivity extends Activity {
                 }
                 TrackingService.requestStop(this, TrackingService.generation);
                 SessionStore.clear(this);
-                WebSessionCookies.clear();
+                LocalSessionPurge.clearSessionCaches(this);
                 NativeDemoMode.exit();
                 reconcileConnection();
                 notice("账号及关联数据已永久删除");
@@ -4638,9 +4638,16 @@ public final class MainActivity extends Activity {
                     notice("任务跟踪通知已关闭，请开启后重新开始跟踪");
                     liveSettings.openTrackingChannelSettings(); return;
                 }
+                TrackingService.markStartDispatched();
                 startForegroundService(new Intent(this, TrackingService.class).setAction("track").putExtra("task_id", id).putExtra("title", task.optString("title")).putExtra("tool", task.optString("tool")).putExtra("duration_minutes", duration));
             }
-            catch (Exception failure) { notice("暂时无法开始跟踪，请稍后重试"); }
+            catch (Exception failure) {
+                boolean fgsBlocked = Build.VERSION.SDK_INT >= 31
+                        && failure.getClass().getName().endsWith("ForegroundServiceStartNotAllowedException");
+                notice(fgsBlocked
+                        ? "今日后台实况追踪时长已达系统上限，请直接在应用内查看实时进展"
+                        : "暂时无法开始跟踪，请稍后重试");
+            }
         });
     }
     private void cancelDuration() { if (durationDialog != null) durationDialog.dismiss(); }
@@ -4686,10 +4693,11 @@ public final class MainActivity extends Activity {
         if (taskResults != null) { taskResults.dispose(); taskResults = null; }
         if (taskStreamView != null) { taskStreamView.dispose(); taskStreamView = null; }
         if (workspaceActionsCard != null) { workspaceActionsCard.dispose(); workspaceActionsCard = null; }
+        LocalSessionPurge.clearSessionCaches(this);
         // Wait for the cookie store's durable clear before ending this process and its old workers.
         WebSessionCookies.clear(() -> ServerSettings.closeForRestart(this));
     }
-    private void disconnectLocally(String token) { invalidToken = token; try { NativeConnection.invalidate(this, token); } catch (Exception failure) { notice("连接已失效，暂时无法清理本机登录信息"); } TrackingService.requestStop(this, TrackingService.generation); reconcileConnection(); }
+    private void disconnectLocally(String token) { invalidToken = token; try { NativeConnection.invalidate(this, token); } catch (Exception failure) { notice("连接已失效，暂时无法清理本机登录信息"); } LocalSessionPurge.clearSessionCaches(this); TrackingService.requestStop(this, TrackingService.generation); reconcileConnection(); }
     private void logout() {
         if (logoutBusy) return; final String token;
         synchronized (SessionStore.class) {
@@ -4697,14 +4705,14 @@ public final class MainActivity extends Activity {
             try { store.put("logout_pending", true).put("native_ready", false).put("cookie_ready", false); SessionStore.write(this, store); }
             catch (Exception failure) { notice("无法安全保存退出状态，请稍后重试"); return; }
         }
-        NativeConnection.cancel(this); logoutBusy = true; TrackingService.requestStop(this, TrackingService.generation); reconcileConnection();
+        NativeConnection.cancel(this); logoutBusy = true; LocalSessionPurge.clearSessionCaches(this); TrackingService.requestStop(this, TrackingService.generation); reconcileConnection();
         worker.execute(() -> {
             NativeApi.Failure failure = null;
             try { NativeApi.call("DELETE", "/api/native/session", null, token); } catch (NativeApi.Failure error) { if (error.status != 401) failure = error; }
             final NativeApi.Failure error = failure;
             handler.post(() -> {
                 logoutBusy = false; if (isDestroyed()) return; JSONObject current = SessionStore.read(this); if (!token.equals(current.optString("reader_token")) || !current.optBoolean("logout_pending")) return;
-                if (error == null) { try { NativeConnection.finishLogout(this, token); showPage(false); } catch (Exception failureSaving) { notice("已撤销连接，请再点一次完成退出"); } }
+                if (error == null) { try { NativeConnection.finishLogout(this, token); LocalSessionPurge.clearSessionCaches(this); showPage(false); } catch (Exception failureSaving) { notice("已撤销连接，请再点一次完成退出"); } }
                 else if (visible) notice("本机已退出，连接尚未在服务端撤销\n联网后请点「完成退出」");
             });
         });

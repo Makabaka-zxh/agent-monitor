@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import Foundation
 
 enum CollectorMode: String, CaseIterable, Identifiable {
@@ -123,12 +124,33 @@ final class LocalCollector: ObservableObject {
             try process.run()
             if let input { try supplied.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
             try supplied.fileHandleForWriting.close()
-            let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            let timeout = DispatchWorkItem {
+                if process.isRunning {
+                    process.terminate()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 2.0) {
+                        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                    }
+                }
+            }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)
             defer { timeout.cancel() }
-            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let maxBytes = 16 * 1024
+            var data = Data()
+            while true {
+                guard let chunk = try output.fileHandleForReading.read(upToCount: 4096), !chunk.isEmpty else {
+                    break
+                }
+                if data.count + chunk.count > maxBytes {
+                    if process.isRunning {
+                        process.terminate()
+                        kill(process.processIdentifier, SIGKILL)
+                    }
+                    throw MonitorError.invalidResponse
+                }
+                data.append(chunk)
+            }
             process.waitUntilExit()
-            guard process.terminationStatus == 0, data.count <= 16 * 1024 else { throw MonitorError.invalidResponse }
+            guard process.terminationStatus == 0, data.count <= maxBytes else { throw MonitorError.invalidResponse }
             return data
         }.value
     }

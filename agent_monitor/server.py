@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import unicodedata
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,15 +297,20 @@ class Heartbeat(BaseModel):
 class Attempts:
     def __init__(self):
         self.lock = threading.Lock()
-        self.entries = defaultdict(deque)
+        self.global_entries = {}
+        self.entries = OrderedDict()
 
     def check(self, key, limit, window):
         now = time.monotonic()
+        is_global = isinstance(key, tuple) and len(key) == 1
         with self.lock:
-            # Bound memory from clients rotating addresses.
-            if len(self.entries) > 5000:
-                self.entries = defaultdict(deque, {k: v for k, v in self.entries.items() if v and v[-1] > now - 600})
-            queue = self.entries[key]
+            if is_global:
+                queue = self.global_entries.setdefault(key, deque())
+            else:
+                queue = self.entries.pop(key, deque())
+                self.entries[key] = queue
+                while len(self.entries) > 4096:
+                    self.entries.popitem(last=False)
             while queue and queue[0] < now - window:
                 queue.popleft()
             if len(queue) >= limit:
@@ -313,12 +318,14 @@ class Attempts:
             queue.append(now)
 
     def release(self, key):
+        is_global = isinstance(key, tuple) and len(key) == 1
         with self.lock:
-            queue = self.entries.get(key)
+            target = self.global_entries if is_global else self.entries
+            queue = target.get(key)
             if queue:
                 queue.pop()
                 if not queue:
-                    self.entries.pop(key, None)
+                    target.pop(key, None)
 
 
 def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | None = None, allowed_hosts=None,
@@ -480,7 +487,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
 
     @app.middleware("http")
     async def bounds_and_headers(request: Request, call_next):
-        if request.method in {"POST", "PUT", "PATCH"}:
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             max_body = 6 * 1024 * 1024 if request.url.path in {
                 "/api/native/tasks/reply",
                 "/api/native/tasks/start",
@@ -601,15 +608,24 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
         payload: AccountDeleteRequest | None = None,
         session=Depends(authenticated),
     ):
-        if payload is not None and not payload.confirm:
+        if session.get("native_reader_id"):
+            raise HTTPException(403, "请在原生应用「我的」页或直接登录网页后执行注销")
+        if payload is None or not payload.confirm:
             raise HTTPException(400, "请确认永久删除账号")
-        if payload is not None and payload.password:
+        attempts.check((rate_key(request), "account-delete"), 8, 60)
+        if payload.password:
             login_bucket = (rate_key(request), "login")
             attempts.check(login_bucket, 8, 60)
             if not store.verify_password(session["username"], payload.password):
                 raise HTTPException(403, "账号或密码不正确")
             attempts.release(login_bucket)
         result = store.delete_account()
+        replies_svc = getattr(app.state, "task_replies", None)
+        if replies_svc is not None:
+            replies_svc.reset_for_account_delete()
+        actions_svc = getattr(app.state, "workspace_actions", None)
+        if actions_svc is not None:
+            actions_svc.reset_for_account_delete()
         usage.clear_all()
         response.delete_cookie(COOKIE, path="/", httponly=True, secure=secure_cookie, samesite="strict")
         return result
@@ -723,6 +739,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
 
     @app.post("/api/agent/register")
     def register(credentials: Registration, request: Request):
+        same_origin(request)
         attempts.check(("pair-global",), 60, 300)
         attempts.check((rate_key(request), "pair"), 10, 300)
         try:
@@ -732,6 +749,7 @@ def create_app(state_dir: Path | str, *, collect_local=False, public_url: str | 
 
     @app.post("/api/agent/heartbeat")
     def heartbeat(payload: Heartbeat, request: Request):
+        same_origin(request)
         authorization = request.headers.get("authorization", "")
         token = authorization[7:] if authorization.startswith("Bearer ") else ""
         device_id = store.agent_device(token)

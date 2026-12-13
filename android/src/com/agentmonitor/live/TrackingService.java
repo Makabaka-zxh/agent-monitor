@@ -8,7 +8,6 @@ import android.app.Service;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
@@ -21,7 +20,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import org.json.JSONObject;
 import java.util.UUID;
@@ -37,7 +35,20 @@ public final class TrackingService extends Service {
     static final String CHANNEL = "task_tracking_v1";
     private static final long POST_SETTLE_MS = 1000;
     private static volatile TrackingService instance;
+    private static volatile long dispatchedStartAt = 0;
+    private static volatile boolean pendingImmediateStop = false;
     public static volatile String trackedId = "";
+
+    static boolean isOwnTracking(Context context, StatusBarNotification item) {
+        return item != null && item.getId() == NOTIFICATION_ID && item.getTag() == null
+                && context.getPackageName().equals(item.getPackageName()) && item.getUid() == context.getApplicationInfo().uid
+                && item.getNotification() != null && CHANNEL.equals(item.getNotification().getChannelId());
+    }
+
+    static void markStartDispatched() {
+        dispatchedStartAt = SystemClock.elapsedRealtime();
+        pendingImmediateStop = false;
+    }
     public static volatile String trackingMessage = "";
     public static volatile long generation = 0;
     public static volatile long endsAt = 0;
@@ -216,7 +227,7 @@ public final class TrackingService extends Service {
     static void removed(long expectedGeneration, String sessionNonce, String presentationNonce, int reason, long listenerGeneration) {
         TrackingService current = instance;
         if (current != null) current.handler.post(() -> {
-            if (listenerGeneration != TrackingRemovalListener.connectionGeneration) {
+            if (listenerGeneration != NotificationListenerBridge.connectionGeneration()) {
                 if (current.active && current.epoch == generation && current.recovery != null
                         && current.recovery.matches(expectedGeneration, sessionNonce, presentationNonce)) current.endDismissal();
                 return;
@@ -243,8 +254,15 @@ public final class TrackingService extends Service {
         }
         ++generation; trackedId = ""; trackingMessage = ""; endsAt = 0; untilTaskEnd = false;
         MonitorWidgetBridge.clearTracking(context);
-        context.stopService(new Intent(context, TrackingService.class));
-        context.getSystemService(NotificationManager.class).cancel(NOTIFICATION_ID);
+        long startAge = SystemClock.elapsedRealtime() - dispatchedStartAt;
+        if (current == null && dispatchedStartAt > 0 && startAge >= 0 && startAge < 10_000L) {
+            // Avoid stopService() before onStartCommand calls startForeground() on Android 12+.
+            pendingImmediateStop = true;
+        } else if (current != null) {
+            context.stopService(new Intent(context, TrackingService.class));
+        }
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(NOTIFICATION_ID);
         NotificationDiagnostics.write(context, "stopped", false, null, reason);
     }
     @Override public void onCreate() {
@@ -264,8 +282,31 @@ public final class TrackingService extends Service {
         channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         manager.createNotificationChannel(channel);
     }
+    private void enterAndExitForegroundQuietly() {
+        try {
+            Notification quiet = new Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_monitor)
+                    .setContentTitle("Monitor")
+                    .setContentText("任务跟踪已结束")
+                    .setOnlyAlertOnce(true)
+                    .build();
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, quiet, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            else startForeground(NOTIFICATION_ID, quiet);
+        } catch (RuntimeException ignored) { }
+        try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (RuntimeException ignored) { }
+        if (manager != null) {
+            try { manager.cancel(NOTIFICATION_ID); } catch (RuntimeException ignored) { }
+        }
+        stopSelf();
+    }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || !"track".equals(intent.getAction())) { stopSelf(); return START_NOT_STICKY; }
+        dispatchedStartAt = 0;
+        boolean abortNow = pendingImmediateStop;
+        pendingImmediateStop = false;
+        if (abortNow || intent == null || !"track".equals(intent.getAction())) {
+            enterAndExitForegroundQuietly();
+            return START_NOT_STICKY;
+        }
         handler.removeCallbacksAndMessages(null);
         invalidateNotification();
         epoch = ++generation; active = true; confirmingState = true; inFlight = false;
@@ -437,7 +478,7 @@ public final class TrackingService extends Service {
     private boolean currentNotificationVisible() {
         try {
             for (StatusBarNotification item : manager.getActiveNotifications()) {
-                if (!TrackingRemovalListener.isOwnTracking(this, item)) continue;
+                if (!isOwnTracking(this, item)) continue;
                 Bundle extras = item.getNotification().extras;
                 if (extras != null && recovery.matches(extras.getLong(EXTRA_GENERATION, -1),
                         extras.getString(EXTRA_SESSION), extras.getString(EXTRA_PRESENTATION))) return true;
@@ -450,8 +491,7 @@ public final class TrackingService extends Service {
     }
     private boolean listenerReady() {
         try {
-            return Build.VERSION.SDK_INT >= 27 && TrackingRemovalListener.connected
-                    && manager.isNotificationListenerAccessGranted(new ComponentName(this, TrackingRemovalListener.class));
+            return Build.VERSION.SDK_INT >= 27 && NotificationListenerBridge.isReady(this, manager);
         } catch (RuntimeException ignored) { return false; }
     }
     private boolean eligibleToRestore(long now) {
@@ -477,7 +517,7 @@ public final class TrackingService extends Service {
         if (!active || epoch != generation || recovery == null) return;
         long now = SystemClock.elapsedRealtime();
         NotificationRecoveryPolicy.Decision decision = recovery.onRemoved(expectedGeneration, sessionNonce, presentationNonce,
-                reason == NotificationListenerService.REASON_CANCEL_ALL, now, eligibleToRestore(now), UUID.randomUUID().toString());
+                NotificationListenerBridge.isCancelAllReason(reason), now, eligibleToRestore(now), UUID.randomUUID().toString());
         if (decision == NotificationRecoveryPolicy.Decision.END) { endDismissal(); return; }
         if (decision != NotificationRecoveryPolicy.Decision.RESTORE) return;
         deferredNotification = null; handler.removeCallbacks(notificationCheck);

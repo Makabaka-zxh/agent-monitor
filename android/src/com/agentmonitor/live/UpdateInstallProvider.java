@@ -10,10 +10,12 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
+import android.system.Os;
+import android.system.OsConstants;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.UUID;
 
@@ -70,45 +72,82 @@ public final class UpdateInstallProvider extends ContentProvider {
             }
         } catch (IOException | RuntimeException ignored) { }
     }
+    private static final class GrantSnapshot {
+        final File file;
+        final long size;
+        final String sha256;
+        GrantSnapshot(File file, long size, String sha256) {
+            this.file = file;
+            this.size = size;
+            this.sha256 = sha256;
+        }
+    }
     @Override public boolean onCreate() { return true; }
-    private File allowed(Uri uri) throws FileNotFoundException {
-        Context context = getContext();
+    private static synchronized GrantSnapshot snapshotAllowed(Context context, Uri uri) throws FileNotFoundException {
         if (context == null || uri == null) throw new FileNotFoundException("Unavailable");
         SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         long remaining = preferences.getLong("expires", 0) - System.currentTimeMillis();
         String name = preferences.getString("file", "");
+        long expectedSize = preferences.getLong("size", -1);
+        String expectedSha = preferences.getString("sha256", "");
         if (!uri.toString().equals(preferences.getString("uri", "")) || !"content".equals(uri.getScheme())
                 || !AUTHORITY.equals(uri.getAuthority()) || remaining <= 0 || remaining > GRANT_MS
+                || expectedSize <= 0 || expectedSha.isEmpty()
                 || !name.matches("update-[A-Za-z0-9_-]+\\.apk")) throw new FileNotFoundException("Expired or invalid grant");
         try {
             File directory = new File(context.getCacheDir(), "updates").getCanonicalFile();
             File file = new File(directory, name).getCanonicalFile();
-            if (!directory.equals(file.getParentFile()) || !file.isFile() || file.length() != preferences.getLong("size", -1))
+            if (!directory.equals(file.getParentFile()) || !file.isFile() || file.length() != expectedSize)
                 throw new FileNotFoundException("Package unavailable");
-            return file;
+            return new GrantSnapshot(file, expectedSize, expectedSha);
         } catch (IOException invalid) { throw new FileNotFoundException("Package unavailable"); }
     }
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (!"r".equals(mode)) throw new FileNotFoundException("Read only");
-        File file = allowed(uri);
+        final GrantSnapshot grant;
+        final ParcelFileDescriptor pfd;
+        synchronized (UpdateInstallProvider.class) {
+            grant = snapshotAllowed(getContext(), uri);
+            pfd = ParcelFileDescriptor.open(grant.file, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        boolean verified = false;
         try {
+            long statSize = pfd.getStatSize();
+            if (statSize >= 0 && statSize != grant.size) throw new FileNotFoundException("Package size changed");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream input = new FileInputStream(file)) {
-                byte[] buffer = new byte[32768]; int count;
-                while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+            long total = 0;
+            try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pfd.dup())) {
+                byte[] buffer = new byte[32768];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > grant.size) throw new FileNotFoundException("Package grew");
+                    digest.update(buffer, 0, count);
+                }
             }
-            String expected = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("sha256", "");
-            if (!UpdateClient.hex(digest.digest()).equalsIgnoreCase(expected)) throw new FileNotFoundException("Package changed");
-            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
-        } catch (Exception invalid) { throw new FileNotFoundException("Package unavailable"); }
+            if (total != grant.size || !UpdateClient.hex(digest.digest()).equalsIgnoreCase(grant.sha256)) {
+                throw new FileNotFoundException("Package changed");
+            }
+            Os.lseek(pfd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+            verified = true;
+            return pfd;
+        } catch (FileNotFoundException fnf) {
+            throw fnf;
+        } catch (Exception invalid) {
+            throw new FileNotFoundException("Package unavailable");
+        } finally {
+            if (!verified) {
+                try { pfd.close(); } catch (IOException ignored) { }
+            }
+        }
     }
-    @Override public String getType(Uri uri) { try { allowed(uri); return MIME; } catch (FileNotFoundException invalid) { return null; } }
+    @Override public String getType(Uri uri) { try { snapshotAllowed(getContext(), uri); return MIME; } catch (FileNotFoundException invalid) { return null; } }
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         try {
-            File file = allowed(uri);
+            GrantSnapshot grant = snapshotAllowed(getContext(), uri);
             String[] columns = projection == null ? new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE} : projection;
             MatrixCursor cursor = new MatrixCursor(columns, 1); MatrixCursor.RowBuilder row = cursor.newRow();
-            for (String column : columns) row.add(OpenableColumns.DISPLAY_NAME.equals(column) ? "monitor.apk" : OpenableColumns.SIZE.equals(column) ? file.length() : null);
+            for (String column : columns) row.add(OpenableColumns.DISPLAY_NAME.equals(column) ? "monitor.apk" : OpenableColumns.SIZE.equals(column) ? grant.size : null);
             return cursor;
         } catch (FileNotFoundException invalid) { return null; }
     }

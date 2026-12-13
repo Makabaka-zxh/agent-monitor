@@ -1817,6 +1817,13 @@ class LocalReplyExecutor:
             run.cancelled.set()
             return True
 
+    def cancel_all(self) -> None:
+        with self.lock:
+            for run in self.runs.values():
+                if run.state == "running":
+                    run.cancelled.set()
+            self.runs.clear()
+
     def close(self):
         with self.lock:
             self.closed = True

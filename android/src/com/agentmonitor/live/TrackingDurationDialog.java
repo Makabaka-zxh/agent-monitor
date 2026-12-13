@@ -34,7 +34,7 @@ import java.util.Locale;
 public final class TrackingDurationDialog {
     private static final int UNTIL_TASK_END = -1;
     private static final int DEFAULT_MINUTES = 30;
-    private static final int MAX_MINUTES = 23 * 60 + 59;
+    private static final int MAX_MINUTES = TrackingPolicy.MAX_DURATION_MINUTES;
     // NumberPicker can report IDLE before its final 800 ms adjustment animation ends.
     private static final long WHEEL_SETTLE_MS = 900L;
 
@@ -155,7 +155,7 @@ public final class TrackingDurationDialog {
 
             LinearLayout wheels = ui.row();
             wheels.setGravity(Gravity.CENTER);
-            hours = wheel(23, "小时", lastTimedMinutes / 60, numberSize);
+            hours = wheel(MAX_MINUTES / 60, "小时", Math.min(MAX_MINUTES / 60, lastTimedMinutes / 60), numberSize);
             minutes = wheel(59, "分钟", lastTimedMinutes % 60, numberSize);
             wheels.addView(hours, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
             wheels.addView(minutes, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
@@ -378,7 +378,12 @@ public final class TrackingDurationDialog {
             boolean enabled = untilTaskEnd || (idle && validMinutes(value));
             start.setEnabled(enabled);
             start.setAlpha(enabled ? 1f : .42f);
-            validation.setVisibility(!untilTaskEnd && !validMinutes(value) && idle ? View.VISIBLE : View.GONE);
+            if (!untilTaskEnd && !validMinutes(value) && idle) {
+                validation.setText(value <= 0 ? "请选择至少 1 分钟" : "定时追踪单次最长 6 小时");
+                validation.setVisibility(View.VISIBLE);
+            } else {
+                validation.setVisibility(View.GONE);
+            }
             if (!idle) handler.postDelayed(settled, Math.max(60L, Math.min(250L, settleAfter - SystemClock.uptimeMillis())));
         }
 

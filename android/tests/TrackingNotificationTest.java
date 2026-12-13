@@ -489,7 +489,7 @@ public final class TrackingNotificationTest {
         setField(service, "lastConfirmedTask", SystemClock.now);
     }
     private static void selectedDurationIntegration() throws Exception {
-        for (int minutes : new int[]{1, 31, 121, 360, 1439}) {
+        for (int minutes : new int[]{1, 31, 121, 240, 360}) {
             TrackingService service = runningSession("wheel-duration-" + minutes, minutes);
             long start = (Long) field(service, "started"), epoch = TrackingService.generation;
             check(!TrackingService.untilTaskEnd && TrackingService.endsAt == start + minutes * 60000L,

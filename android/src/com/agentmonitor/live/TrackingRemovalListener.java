@@ -11,9 +11,7 @@ public final class TrackingRemovalListener extends NotificationListenerService {
     static volatile long connectionGeneration;
 
     static boolean isOwnTracking(Context context, StatusBarNotification item) {
-        return item != null && item.getId() == TrackingService.NOTIFICATION_ID && item.getTag() == null
-                && context.getPackageName().equals(item.getPackageName()) && item.getUid() == context.getApplicationInfo().uid
-                && item.getNotification() != null && TrackingService.CHANNEL.equals(item.getNotification().getChannelId());
+        return TrackingService.isOwnTracking(context, item);
     }
 
     @Override public void onListenerConnected() { super.onListenerConnected(); ++connectionGeneration; connected = true; }

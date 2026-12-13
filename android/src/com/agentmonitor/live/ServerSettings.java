@@ -29,7 +29,7 @@ public final class ServerSettings {
         SharedPreferences preferences = context.getSharedPreferences("monitor_server_v1", Context.MODE_PRIVATE);
         startupOrigin = prepareOrigin(origin(context), preferences.getBoolean("pending_origin_change", false), new OriginCleanup() {
             public boolean clearSession() {
-                try { SessionStore.write(context, new JSONObject()); return true; }
+                try { SessionStore.write(context, new JSONObject()); LocalSessionPurge.clearSessionCaches(context); return true; }
                 catch (Exception unavailable) { return false; }
             }
             public boolean acknowledge() { return preferences.edit().remove("pending_origin_change").commit(); }

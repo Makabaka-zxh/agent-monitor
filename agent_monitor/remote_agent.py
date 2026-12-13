@@ -340,6 +340,7 @@ class HubClient:
             "/api/agent/results", "/api/agent/results/file", "/api/agent/results/status",
             "/api/agent/streams", "/api/agent/streams/status",
             "/api/agent/replies/poll", "/api/agent/replies/update",
+            "/api/agent/actions/update",
             "/api/agent/controls/request", "/api/agent/controls/poll",
             "/api/agent/controls/resolve", "/api/agent/controls/catalog",
         } and not qr_endpoint:

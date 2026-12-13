@@ -19,6 +19,7 @@ import org.json.JSONObject;
  * Renders file-level +add/-del stats and horizontally scrollable syntax-tinted hunks.
  */
 public final class NativeDiffCard {
+    private static final int MAX_RENDERED_LINES_PER_FILE = 320;
     private final NativeUi ui;
     private final LinearLayout container;
     private final Set<String> expandedPaths = new HashSet<>();
@@ -230,15 +231,29 @@ public final class NativeDiffCard {
             fileGroup.addView(fileHeader, wrap());
 
             if (hasHunks) {
-                final LinearLayout body = buildHunksView(hunks, file.optBoolean("truncated"), greenInk, redInk, addBg, delBg, hunkBg);
-                body.setVisibility(initiallyOpen ? View.VISIBLE : View.GONE);
-                fileGroup.addView(body, wrap());
+                final JSONArray fileHunks = hunks;
+                final boolean fileTrunc = file.optBoolean("truncated");
+                final LinearLayout bodySlot = ui.column();
+                if (initiallyOpen) {
+                    bodySlot.addView(buildHunksView(fileHunks, fileTrunc, greenInk, redInk, addBg, delBg, hunkBg), wrap());
+                    bodySlot.setVisibility(View.VISIBLE);
+                } else {
+                    bodySlot.setVisibility(View.GONE);
+                }
+                fileGroup.addView(bodySlot, wrap());
                 fileHeader.setOnClickListener(v -> {
-                    boolean nextOpen = body.getVisibility() != View.VISIBLE;
-                    if (nextOpen) expandedPaths.add(path); else expandedPaths.remove(path);
-                    body.setVisibility(nextOpen ? View.VISIBLE : View.GONE);
+                    boolean nextOpen = bodySlot.getVisibility() != View.VISIBLE;
+                    if (nextOpen) {
+                        expandedPaths.add(path);
+                        if (bodySlot.getChildCount() == 0) {
+                            bodySlot.addView(buildHunksView(fileHunks, fileTrunc, greenInk, redInk, addBg, delBg, hunkBg), wrap());
+                        }
+                    } else {
+                        expandedPaths.remove(path);
+                    }
+                    bodySlot.setVisibility(nextOpen ? View.VISIBLE : View.GONE);
                     chevron.setName(nextOpen ? "chevron-up" : "chevron-down");
-                    if (nextOpen) ui.reveal(body);
+                    if (nextOpen) ui.reveal(bodySlot);
                 });
             }
             filesBox.addView(fileGroup, fgLp);
@@ -275,7 +290,9 @@ public final class NativeDiffCard {
         LinearLayout codeTable = ui.column();
         codeTable.setPadding(0, ui.dp(4), 0, ui.dp(6));
 
-        for (int h = 0; h < hunks.length(); h++) {
+        int renderedLines = 0;
+        boolean cappedByLineLimit = false;
+        for (int h = 0; h < hunks.length() && !cappedByLineLimit; h++) {
             JSONObject hunk = hunks.optJSONObject(h);
             if (hunk == null) continue;
             String hdr = hunk.optString("header", "").trim();
@@ -293,8 +310,13 @@ public final class NativeDiffCard {
             JSONArray lines = hunk.optJSONArray("lines");
             if (lines == null) continue;
             for (int l = 0; l < lines.length(); l++) {
+                if (renderedLines >= MAX_RENDERED_LINES_PER_FILE) {
+                    cappedByLineLimit = true;
+                    break;
+                }
                 JSONObject line = lines.optJSONObject(l);
                 if (line == null) continue;
+                renderedLines++;
                 String kind = line.optString("kind", "context");
                 String text = line.optString("text", "");
                 int lineNo = "del".equals(kind)
@@ -321,7 +343,7 @@ public final class NativeDiffCard {
                 codeTable.addView(row, wrap());
             }
         }
-        if (fileTruncated) {
+        if (fileTruncated || cappedByLineLimit) {
             TextView more = ui.text("  … 其余行已折叠", 11, false);
             more.setTextColor(ui.muted);
             more.setPadding(ui.dp(8), ui.dp(4), ui.dp(12), ui.dp(2));

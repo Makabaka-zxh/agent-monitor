@@ -209,6 +209,12 @@ def install_workspace_routes(app, access, store, bearer, reader_gate, same_origi
     @app.post("/api/native/account/delete")
     def delete_native_account(request: Request):
         result = perform(request, lambda reader: store.delete_account(in_transaction=True), write=True)
+        replies_svc = getattr(app.state, "task_replies", None)
+        if replies_svc is not None:
+            replies_svc.reset_for_account_delete()
+        actions_svc = getattr(app.state, "workspace_actions", None)
+        if actions_svc is not None:
+            actions_svc.reset_for_account_delete()
         app.state.usage.clear_all()
         store.notify_event("snapshot")
         return result

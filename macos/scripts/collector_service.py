@@ -136,6 +136,20 @@ def mise_node_bins(home: Path) -> list[Path]:
         return []
 
 
+def _safe_captured_path_entry(candidate: Path) -> bool:
+    if not hasattr(os, "getuid"):
+        return True
+    try:
+        if candidate.is_symlink():
+            return False
+        if not candidate.exists():
+            return True
+        info = candidate.stat()
+        return stat.S_ISDIR(info.st_mode) and info.st_uid in (0, os.getuid()) and not (info.st_mode & 0o022)
+    except OSError:
+        return False
+
+
 def captured_environment(home: Path, source: dict[str, str], previous: dict[str, str] | None = None) -> dict[str, str]:
     # An SSH/non-login shell might omit settings; preserve the previous private capture.
     result = {key: value for key, value in (previous or {}).items() if key in CAPTURE_KEYS}
@@ -147,9 +161,13 @@ def captured_environment(home: Path, source: dict[str, str], previous: dict[str,
             if value and key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR") and not value.startswith("/"):
                 value = str(Path(value).expanduser().absolute())
             result[key] = value
-    result["PATH"] = ":".join(map(str, [home / ".local/bin", home / ".cargo/bin", home / ".npm-global/bin",
-        Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin"), Path("/bin"), Path("/usr/sbin"), Path("/sbin"),
-        *mise_node_bins(home)]))
+    candidates = [
+        home / ".local/bin", home / ".cargo/bin", home / ".npm-global/bin",
+        Path("/opt/homebrew/bin"), Path("/usr/local/bin"),
+        Path("/usr/bin"), Path("/bin"), Path("/usr/sbin"), Path("/sbin"),
+        *mise_node_bins(home),
+    ]
+    result["PATH"] = ":".join(str(p) for p in candidates if _safe_captured_path_entry(p))
     return result
 
 

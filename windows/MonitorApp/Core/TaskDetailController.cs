@@ -128,10 +128,13 @@ public sealed class TaskDetailController : IDisposable
     public string LiveActivity { get; private set; } = "";
     public bool HistoryTruncated { get; private set; }
     public DiffSummaryDto? SessionDiff { get; private set; }
+    public const int MaxStreamWindowItems = 500;
+    public const int MaxLoadedStreamDetails = 32;
     public List<StreamItemDto> StreamItems { get; } = [];
     public bool StreamCollapsed { get; set; }
     public HashSet<string> ExpandedStreamIds { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, StreamItemDetailDto> LoadedStreamDetails { get; } = new(StringComparer.Ordinal);
+    private readonly Queue<string> _loadedDetailOrder = new();
     public HashSet<string> LoadingStreamDetailIds { get; } = new(StringComparer.Ordinal);
 
     public DiffSummaryDto? EffectiveDiff =>
@@ -402,6 +405,21 @@ public sealed class TaskDetailController : IDisposable
                             StreamMaxSeq = item.Seq;
                     }
                     StreamItems.Sort((a, b) => a.Seq.CompareTo(b.Seq));
+                    if (StreamItems.Count > MaxStreamWindowItems)
+                    {
+                        var dropCount = StreamItems.Count - MaxStreamWindowItems;
+                        for (var d = 0; d < dropCount; d++)
+                        {
+                            var evictedId = StreamItems[d].Id;
+                            if (!string.IsNullOrEmpty(evictedId))
+                            {
+                                ExpandedStreamIds.Remove(evictedId);
+                                LoadedStreamDetails.Remove(evictedId);
+                            }
+                        }
+                        StreamItems.RemoveRange(0, dropCount);
+                        HistoryTruncated = true;
+                    }
                 }
             }
             Notify();
@@ -427,6 +445,7 @@ public sealed class TaskDetailController : IDisposable
         if (StreamDepth == normalized) return;
         StreamDepth = normalized;
         LoadedStreamDetails.Clear();
+        _loadedDetailOrder.Clear();
         Notify();
         await LoadStreamAsync(forceReset: true);
     }
@@ -442,7 +461,13 @@ public sealed class TaskDetailController : IDisposable
                 _hub.Origin, "/api/native/tasks/stream/item", HttpMethod.Get,
                 token: _token, query: [("task_id", TaskId), ("item_id", itemId)], ct: _cts.Token);
             if (!IsActive) return;
+            while (LoadedStreamDetails.Count >= MaxLoadedStreamDetails && _loadedDetailOrder.Count > 0)
+            {
+                var oldest = _loadedDetailOrder.Dequeue();
+                LoadedStreamDetails.Remove(oldest);
+            }
             LoadedStreamDetails[itemId] = detail;
+            _loadedDetailOrder.Enqueue(itemId);
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
         catch (Exception ex)
@@ -558,32 +583,25 @@ public sealed class TaskDetailController : IDisposable
         List<SessionAnswerPayloadDto>? answers = null)
     {
         if (!IsActive || DecisionSending) return;
-        var fingerprint = SessionControlPolicy.AttentionFingerprint(request);
-        SessionDecisionPayloadDto payload;
-        if (Decisions.TryGetValue(request.Id, out var existing))
+        if (!SessionControlPolicy.IsRequestActionable(request, Controls?.Capabilities, DateTimeOffset.UtcNow))
         {
-            if (existing.Fingerprint != fingerprint)
-            {
-                _hub.Notice = "请求内容已更新，请刷新后重新确认";
-                await RefreshControlsAsync();
-                return;
-            }
-            payload = existing.Payload;
+            _hub.Notice = "该请求已过期或包含异常控制字符，已自动刷新";
+            await RefreshControlsAsync();
+            return;
         }
-        else
+        var (resolvedPayload, fingerprintChanged, updatedVault) =
+            SessionControlPolicy.ResolveDecisionPayload(Decisions, TaskId, request, decision, answers);
+        if (fingerprintChanged || resolvedPayload is null)
         {
-            payload = new SessionDecisionPayloadDto
-            {
-                TaskId = TaskId,
-                RequestId = request.Id,
-                Revision = request.Revision,
-                DecisionId = Guid.NewGuid().ToString("D").ToLowerInvariant(),
-                Decision = decision,
-                Answers = answers ?? []
-            };
-            Decisions[request.Id] = new StoredDecisionEntry { Fingerprint = fingerprint, Payload = payload };
+            _hub.Notice = "请求内容已更新，请刷新后重新确认";
+            await RefreshControlsAsync();
+            return;
+        }
+        if (updatedVault && !string.IsNullOrEmpty(_hub.Origin))
+        {
             DpapiVault.Write(_hub.Origin, _decisionVaultKey, Decisions);
         }
+        var payload = resolvedPayload;
 
         SessionDecisionMemos[request.Id] = (request.Title, DescribeDecision(request, payload));
         DecisionSending = true;

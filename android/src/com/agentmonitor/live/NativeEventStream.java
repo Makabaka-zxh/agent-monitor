@@ -1,7 +1,8 @@
 package com.agentmonitor.live;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
@@ -9,8 +10,12 @@ import org.json.JSONObject;
 /**
  * Foreground-only Server-Sent Events (SSE) wakeup client.
  * Pushes ~150ms state transitions while visible and disconnects immediately on pause.
+ * Enforces strict per-line (16 KB) and per-frame (128 KB) memory caps against stream floods.
  */
 public final class NativeEventStream {
+    static final int MAX_LINE_BYTES = 16 * 1024;
+    static final int MAX_FRAME_DATA_CHARS = 128 * 1024;
+
     public interface Listener {
         void onEvent(String kind, String taskId);
         void onRevoked();
@@ -84,6 +89,30 @@ public final class NativeEventStream {
         }
     }
 
+    /** Reads one UTF-8 line up to {@code maxBytes}, throwing {@link IOException} if exceeded without newline. */
+    static String readBoundedLine(InputStream in, ByteArrayOutputStream lineBuf, int maxBytes) throws IOException {
+        lineBuf.reset();
+        int b;
+        boolean sawByte = false;
+        while ((b = in.read()) != -1) {
+            sawByte = true;
+            if (b == '\n') {
+                break;
+            }
+            if (b == '\r') {
+                continue;
+            }
+            if (lineBuf.size() >= maxBytes) {
+                throw new IOException("SSE line exceeded " + maxBytes + " bytes");
+            }
+            lineBuf.write(b);
+        }
+        if (!sawByte && lineBuf.size() == 0) {
+            return null;
+        }
+        return new String(lineBuf.toByteArray(), StandardCharsets.UTF_8);
+    }
+
     private void runLoop(String token) {
         long backoffMs = 2500L;
         while (stillCurrent(token)) {
@@ -107,12 +136,12 @@ public final class NativeEventStream {
                     connected = false;
                     backoffMs = Math.min(30000L, backoffMs * 2);
                 } else {
-                    try (BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8), 4096)) {
+                    try (InputStream rawIn = new java.io.BufferedInputStream(conn.getInputStream(), 4096)) {
+                        ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(256);
                         String eventType = "";
                         StringBuilder dataBuf = new StringBuilder();
                         String line;
-                        while (stillCurrent(token) && (line = reader.readLine()) != null) {
+                        while (stillCurrent(token) && (line = readBoundedLine(rawIn, lineBuf, MAX_LINE_BYTES)) != null) {
                             if (line.isEmpty()) {
                                 if (!eventType.isEmpty() || dataBuf.length() > 0) {
                                     backoffMs = 2500L;
@@ -129,8 +158,12 @@ public final class NativeEventStream {
                             if (line.startsWith("event:")) {
                                 eventType = line.substring(6).trim();
                             } else if (line.startsWith("data:")) {
+                                String payloadPart = line.substring(5).trim();
+                                if (dataBuf.length() + payloadPart.length() + 1 > MAX_FRAME_DATA_CHARS) {
+                                    throw new IOException("SSE frame data exceeded " + MAX_FRAME_DATA_CHARS + " chars");
+                                }
                                 if (dataBuf.length() > 0) dataBuf.append('\n');
-                                dataBuf.append(line.substring(5).trim());
+                                dataBuf.append(payloadPart);
                             }
                         }
                     }

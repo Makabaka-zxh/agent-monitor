@@ -3,7 +3,7 @@ package com.agentmonitor.live;
 /** Pure policy shared by the foreground service and offline boundary tests. */
 public final class TrackingPolicy {
     public static final int DEFAULT_DURATION_MINUTES = 30;
-    public static final int MAX_DURATION_MINUTES = 23 * 60 + 59;
+    public static final int MAX_DURATION_MINUTES = 6 * 60;
     public static final int UNTIL_TASK_END_MINUTES = -1;
     public static final long UNTIL_TASK_END_MS = -1L;
     public static final long DEFAULT_DURATION_MS = DEFAULT_DURATION_MINUTES * 60 * 1000L;

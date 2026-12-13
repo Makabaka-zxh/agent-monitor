@@ -1070,8 +1070,8 @@ public final class NativeTaskResults {
             NativeApi.Failure failure = null; boolean opened = false;
             try {
                 if (!current()) throw new NativeApi.Failure(0, "下载已取消");
-                try (OutputStream output = activity.getContentResolver().openOutputStream(uri, "wt")) {
-                    if (output == null) throw new NativeApi.Failure(0, "无法写入这个位置"); opened = true;
+                try (OutputStream output = SafeContentUri.openExternalOutput(activity, uri)) {
+                    opened = true;
                     NativeApi.download(selected.path, token, output, selected.size, selected.sha256, () -> !current());
                 }
             } catch (NativeApi.Failure error) { failure = error; }
