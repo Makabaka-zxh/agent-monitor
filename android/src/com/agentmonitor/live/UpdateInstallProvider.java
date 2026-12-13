@@ -10,12 +10,10 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
-import android.system.Os;
-import android.system.OsConstants;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.UUID;
 
@@ -105,40 +103,32 @@ public final class UpdateInstallProvider extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (!"r".equals(mode)) throw new FileNotFoundException("Read only");
         final GrantSnapshot grant;
-        final ParcelFileDescriptor pfd;
+        final FileInputStream opened;
         synchronized (UpdateInstallProvider.class) {
             grant = snapshotAllowed(getContext(), uri);
-            pfd = ParcelFileDescriptor.open(grant.file, ParcelFileDescriptor.MODE_READ_ONLY);
+            opened = new FileInputStream(grant.file);
         }
-        boolean verified = false;
-        try {
-            long statSize = pfd.getStatSize();
-            if (statSize >= 0 && statSize != grant.size) throw new FileNotFoundException("Package size changed");
+        try (FileInputStream owned = opened) {
+            long statSize = owned.getChannel().size();
+            if (statSize >= 0 && statSize != grant.size) throw new FileNotFoundException("Package unavailable");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long total = 0;
-            try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pfd.dup())) {
-                byte[] buffer = new byte[32768];
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    total += count;
-                    if (total > grant.size) throw new FileNotFoundException("Package grew");
-                    digest.update(buffer, 0, count);
-                }
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = owned.read(buffer)) != -1) {
+                total += count;
+                if (total > grant.size) throw new FileNotFoundException("Package unavailable");
+                digest.update(buffer, 0, count);
             }
             if (total != grant.size || !UpdateClient.hex(digest.digest()).equalsIgnoreCase(grant.sha256)) {
-                throw new FileNotFoundException("Package changed");
+                throw new FileNotFoundException("Package unavailable");
             }
-            Os.lseek(pfd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
-            verified = true;
-            return pfd;
+            owned.getChannel().position(0);
+            return ParcelFileDescriptor.dup(owned.getFD());
         } catch (FileNotFoundException fnf) {
             throw fnf;
         } catch (Exception invalid) {
             throw new FileNotFoundException("Package unavailable");
-        } finally {
-            if (!verified) {
-                try { pfd.close(); } catch (IOException ignored) { }
-            }
         }
     }
     @Override public String getType(Uri uri) { try { snapshotAllowed(getContext(), uri); return MIME; } catch (FileNotFoundException invalid) { return null; } }
