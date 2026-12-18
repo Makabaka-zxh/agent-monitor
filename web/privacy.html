@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>Monitor · Privacy Policy / 隐私政策</title>
+  <title>Agent Monitor: AI Code Hub (Monitor) · Privacy Policy / 隐私政策</title>
   <style>
     :root {
       --bg: #f6f8fb; --card: #ffffff; --ink: #111827; --muted: #4b5563;
@@ -47,12 +47,12 @@
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
   </style>
-  <script src="/legal.js" defer></script>
+  <script src="legal.js" defer></script>
 </head>
 <body>
   <div class="wrap">
     <div class="topbar">
-      <a class="brand" href="/">Monitor</a>
+      <a class="brand" href="./">Agent Monitor: AI Code Hub (Monitor)</a>
       <div class="langs" role="group" aria-label="Language">
         <button type="button" data-lang-btn="zh-CN">简体中文</button>
         <button type="button" data-lang-btn="en">English</button>
@@ -64,155 +64,239 @@
 
     <!-- 简体中文 -->
     <article class="card" data-lang-section="zh-CN">
-      <h1>Monitor 隐私政策</h1>
-      <div class="meta">生效与更新日期：2026 年 12 月 10 日 · 适用平台：Android、Windows、macOS 与 Web 工作台</div>
+      <h1>Agent Monitor: AI Code Hub (Monitor) 隐私政策</h1>
+      <div class="meta">生效与更新日期：2026 年 12 月 18 日 · 开发者：Makabaka · 适用平台：Android、Windows、macOS 与 Web 工作台</div>
       <div class="callout">
-        <strong>核心原则：自托管零中心化追踪。</strong> Monitor 是一款开源的自托管 AI 编程代理（Codex、Claude Code、Antigravity）状态同步与远程协作工具。开发者不运营任何收集用户任务数据的中心化云服务器；您的所有数据仅在您的设备与您自行部署的 HTTPS 同步服务之间传输与存储。
+        <strong>核心原则：自托管，开发者不收集数据。</strong> 本政策适用于开发者 <strong>Makabaka</strong> 在 Google Play 发布的 <strong>Agent Monitor: AI Code Hub</strong>（设备上显示名称为 <strong>Monitor</strong>，包名 <code>com.agentmonitor.live</code>）及其桌面端与 Web 工作台。Monitor 是一款开源的自托管 AI 编程代理（Codex、Claude Code、Antigravity）状态同步与远程协作工具。Makabaka 不运营任何中心化服务器，不持有任何用户账号或任务数据；您的数据仅在您的设备与您自行部署的 HTTPS 同步服务之间传输与存储（下文第 3 节列出的、由您主动触发的第三方请求除外）。
       </div>
       <h2>1. 我们处理的数据范围</h2>
+      <p>以下数据仅发送至并保存在<strong>您自己部署的服务器</strong>上，Makabaka 无法访问：</p>
       <ul>
-        <li><strong>自托管账号与配对凭证</strong>：您在自建服务器上创建的用户名、加盐哈希密码（scrypt）、可选头像/昵称，以及用于连接电脑与移动端的随机设备访问令牌。</li>
+        <li><strong>账号凭证</strong>：您在自建服务器上创建的用户名与加盐哈希密码（scrypt）。</li>
+        <li><strong>可选昵称/显示名称与头像</strong>：仅当您主动设置时保存；头像在本机裁剪后上传。</li>
+        <li><strong>设备访问令牌与读取器 ID</strong>：用于连接电脑与移动端的随机设备访问令牌、读取器 ID（reader ID）及设备名称。</li>
+        <li><strong>任务回复、新任务指令与语音转写文本</strong>：您在应用内输入的回复内容、新建任务指令，以及通过语音输入转写得到的文字；可选附带的截图（最多 3 张，上传前在本机自动剥离 EXIF 元数据）。</li>
         <li><strong>编程会话元数据与可选输出流</strong>：已配对电脑上的任务标题、运行状态、工具名称、Token 消耗统计；仅在您主动开启「结果同步」后，才会同步对话流摘要、代码差异与引用交付物。</li>
+        <li><strong>可选 Google 登录关联（OAuth）</strong>：仅当您的自建服务器启用了 Google 登录、且您主动点击「连接 Google 账号」时，您的服务器会通过 Google OAuth 保存所关联 Google 账号的唯一标识与邮箱地址，用于登录验证。您可随时解除关联。</li>
         <li><strong>绝不收集第三方 AI 密钥</strong>：本应用绝不读取、上传或存储您的 OpenAI、Anthropic 或 Google AI 原始 API Key 与登录 Cookie。</li>
       </ul>
       <h2>2. 设备权限用途声明</h2>
       <ul>
-        <li><strong>相机权限（CAMERA）</strong>：仅在您主动点击「扫一扫」扫描电脑配对或登录二维码时实时识别条码，不拍摄、不存储、不上传任何照片或视频。</li>
-        <li><strong>通知与前台数据同步服务（POST_NOTIFICATIONS / FOREGROUND_SERVICE_DATA_SYNC）</strong>：仅在您主动对某个进行中任务开启「实况通知跟踪」或启用官方额度提醒时运行，方便在锁屏或状态栏查看实时进度，任务结束或点击停止后立即退出。</li>
-        <li><strong>相册/图片选择（仅用户主动触发）</strong>：仅在您在回复框中主动附带截图或更换头像时，通过系统图片选择器读取所选单张图片。</li>
+        <li><strong>相机权限（CAMERA）</strong>：仅在您主动点击「扫一扫」扫描电脑配对或登录二维码时在本机实时识别条码，不拍摄、不存储、不上传任何照片或视频。</li>
+        <li><strong>通知与前台数据同步服务（POST_NOTIFICATIONS / FOREGROUND_SERVICE_DATA_SYNC）</strong>：仅在您主动对某个进行中任务开启「实况通知跟踪」或启用额度提醒时运行，方便在锁屏或状态栏查看实时进度，任务结束或点击停止后立即退出。</li>
+        <li><strong>相册/图片选择（仅用户主动触发）</strong>：仅在您在回复框中主动附带截图或更换头像时，通过系统图片选择器读取所选图片。</li>
+        <li><strong>语音输入（仅用户主动触发）</strong>：语音输入由设备的系统语音识别服务完成。Monitor 不录制、不保存、不上传任何音频，只接收识别后的文字；音频由您设备上的系统语音服务提供方按其隐私政策处理。</li>
       </ul>
-      <h2>3. 第三方共享、广告与分析</h2>
-      <p>Monitor <strong>不包含任何广告 SDK、第三方行为分析 SDK 或崩溃遥测上传</strong>。我们不会向任何第三方出售、共享或传输您的个人数据。数据传输全程要求 HTTPS/TLS 加密。</p>
-      <h2>4. 数据保留与账号永久删除</h2>
-      <p>所有同步数据均保存在您自建服务器的 SQLite 数据库与本机系统安全凭据库中。您可随时通过以下任一方式永久注销并清除账号及全部关联数据：</p>
+      <h2>3. 第三方网络请求、广告与分析</h2>
+      <p>Monitor <strong>不包含任何广告 SDK、第三方行为分析 SDK 或崩溃遥测上传</strong>。我们不会向任何第三方出售、共享或传输您的个人数据。数据传输全程要求 HTTPS/TLS 加密。仅在您主动使用以下可选功能时，您的设备会直接连接相应第三方（对方可看到您的 IP 地址等常规网络请求信息）：</p>
       <ul>
-        <li><strong>应用内一键删除</strong>：打开 Monitor（Android / Windows / macOS / Web）→ 进入「我的」页面 → 点击「注销并删除账号」并确认。</li>
-        <li><strong>网页端删除</strong>：访问您服务器上的 <a href="/account-deletion.html">账号与数据删除页面 (/account-deletion.html)</a> 完成一键永久删除。</li>
+        <li><strong>Bing 每日壁纸</strong>：开启后，应用向 <code>https://www.bing.com</code> 发起不带 Cookie、不带账号或设备标识的公开图片请求。</li>
+        <li><strong>GitHub 链接</strong>：点击「帮助与反馈」或开源仓库链接时，会在浏览器中打开 <code>github.com</code> 页面。</li>
+        <li><strong>Google 登录</strong>：仅在您的服务器启用并由您主动关联时，在 Google 页面完成 OAuth 授权。</li>
+        <li><strong>系统语音识别服务</strong>：见上文第 2 节。</li>
       </ul>
-      <h2>5. 开源透明与联系方式</h2>
-      <p>Monitor 遵循 MIT 开源许可证公开全部客户端与服务端源代码。如对隐私保护有任何疑问，可发送邮件至 <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>，或通过项目开源仓库 Issues 联系维护团队。</p>
+      <h2>4. 数据保留与删除</h2>
+      <p>所有同步数据均保存在您自建服务器的 SQLite 数据库中；本机仅在系统私有存储中保存登录凭证与缓存。<strong>退出登录或卸载应用时，本机保存的凭证与缓存数据会被清除</strong>。您可随时通过以下任一方式永久注销并清除账号及全部关联数据：</p>
+      <ul>
+        <li><strong>应用内删除</strong>：打开 Monitor（Android / Windows / macOS / Web）→ 进入「我的」页面 → 点击「注销并删除账号」并确认。</li>
+        <li><strong>您服务器上的网页删除</strong>：在浏览器访问 <code>https://&lt;您的服务器&gt;/account-deletion.html</code>，登录后完成永久删除。</li>
+      </ul>
+      <p>如只想删除部分数据（移除已配对电脑、清除已同步任务记录、移除头像、关闭结果同步），请参阅 <a href="account-deletion.html">账号与数据删除说明</a>。</p>
+      <h2>5. 儿童隐私</h2>
+      <p><strong>本应用不面向 18 岁以下未成年人。</strong>本应用是面向开发者的工具，我们不会有意处理 18 岁以下未成年人的个人信息。</p>
+      <h2>6. 开源透明、政策更新与联系方式</h2>
+      <p>Monitor 遵循 MIT 开源许可证公开全部客户端与服务端源代码。本政策如有更新，将在本页面公布并更新上方日期。如对隐私保护有任何疑问，可发送邮件至 <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>，或通过项目开源仓库 Issues 联系开发者 Makabaka。</p>
       <div class="footer-links">
-        <a href="/account-deletion.html">账号与数据删除 →</a>
-        <a href="/">返回 Monitor 工作台</a>
+        <a href="account-deletion.html">账号与数据删除 →</a>
+        <a href="./">返回 Monitor 工作台</a>
       </div>
     </article>
 
     <!-- English -->
     <article class="card" data-lang-section="en" hidden>
-      <h1>Monitor Privacy Policy</h1>
-      <div class="meta">Last Updated: December 10, 2026 · Platforms: Android, Windows, macOS &amp; Web Workbench</div>
+      <h1>Agent Monitor: AI Code Hub (Monitor) Privacy Policy</h1>
+      <div class="meta">Effective &amp; Last Updated: December 18, 2026 · Developer: Makabaka · Platforms: Android, Windows, macOS &amp; Web Workbench</div>
       <div class="callout">
-        <strong>Core Principle: Self-Hosted, Zero Developer Telemetry.</strong> Monitor is an open-source, self-hosted companion for monitoring and continuing AI coding sessions (Codex, Claude Code, Antigravity). The developer operates no centralized cloud collecting your tasks; all data stays strictly between your devices and the HTTPS sync server you deploy and control.
+        <strong>Core Principle: Self-Hosted, No Developer Data Collection.</strong> This policy covers <strong>Agent Monitor: AI Code Hub</strong> (shown on your device as <strong>Monitor</strong>, package <code>com.agentmonitor.live</code>), published on Google Play by the developer <strong>Makabaka</strong>, together with its desktop and web clients. Monitor is an open-source, self-hosted companion for monitoring and continuing AI coding sessions (Codex, Claude Code, Antigravity). Makabaka operates no centralized server and holds no user accounts or task data. Your data travels only between your devices and the HTTPS sync server you deploy and control, except for the optional third-party requests you trigger yourself, listed in Section 3.
       </div>
-      <h2>1. Data Processed by Your Self-Hosted Instance</h2>
+      <h2>1. Data Processed by Your Self-Hosted Server</h2>
+      <p>The following data is sent to and stored only on <strong>your own server</strong>. Makabaka cannot access it:</p>
       <ul>
-        <li><strong>Account &amp; Pairing Credentials</strong>: Username, salted <code>scrypt</code> password hash, optional display name/avatar, and scoped bearer tokens stored on your own server and OS credential store.</li>
-        <li><strong>Coding Session Metadata &amp; Opt-In Output</strong>: Task titles, execution status, tool type, and local token usage metrics from paired computers. Conversation streams, code diffs, and referenced files sync only when you explicitly enable Output Sync.</li>
-        <li><strong>Zero AI Provider Secrets</strong>: Monitor never reads, uploads, or stores your raw OpenAI, Anthropic, or Google AI API keys or provider session cookies.</li>
+        <li><strong>Account Credentials</strong>: Your username and salted <code>scrypt</code> password hash.</li>
+        <li><strong>Optional Nickname / Display Name &amp; Avatar</strong>: Stored only if you set them. The avatar is cropped on-device before upload.</li>
+        <li><strong>Device Access Tokens &amp; Reader IDs</strong>: Random scoped device access tokens, reader IDs and device names used to connect your computers and mobile devices.</li>
+        <li><strong>Task Replies, New-Task Prompts &amp; Dictated Text</strong>: Replies you write, new-task instructions and text produced by voice dictation, plus optional screenshot attachments (up to 3; EXIF metadata is stripped on-device before upload).</li>
+        <li><strong>Coding Session Metadata &amp; Opt-In Output</strong>: Task titles, execution status, tool type and local token usage metrics from paired computers. Conversation streams, code diffs and referenced files sync only when you explicitly enable Output Sync.</li>
+        <li><strong>Optional Google Sign-In Linking (OAuth)</strong>: Only if your self-hosted server has Google Sign-In enabled and you tap "Connect Google Account". Your server then stores the linked Google account's unique ID and email address through Google OAuth to verify sign-in. You can unlink at any time.</li>
+        <li><strong>No AI Provider Secrets</strong>: Monitor never reads, uploads or stores your raw OpenAI, Anthropic or Google AI API keys or provider session cookies.</li>
       </ul>
       <h2>2. Device Permissions</h2>
       <ul>
-        <li><strong>Camera (<code>CAMERA</code>)</strong>: Used exclusively when you tap "Scan QR" to scan a desktop pairing or sign-in QR code on-device. No photos or videos are captured, stored, or transmitted.</li>
-        <li><strong>Notifications &amp; Foreground Sync (<code>POST_NOTIFICATIONS</code> / <code>FOREGROUND_SERVICE_DATA_SYNC</code>)</strong>: Runs only when you explicitly start Live Tracking on an active coding task or enable quota alerts, stopping immediately once tracking ends.</li>
-        <li><strong>System Photo Picker</strong>: Accessed only when you explicitly attach an image to a task reply or update your profile avatar.</li>
+        <li><strong>Camera (<code>CAMERA</code>)</strong>: Used only when you tap "Scan QR" to scan a desktop pairing or sign-in QR code on-device. No photos or videos are captured, stored or transmitted.</li>
+        <li><strong>Notifications &amp; Foreground Sync (<code>POST_NOTIFICATIONS</code> / <code>FOREGROUND_SERVICE_DATA_SYNC</code>)</strong>: Runs only when you start Live Tracking on an active coding task or enable quota alerts. It stops as soon as tracking ends.</li>
+        <li><strong>System Photo Picker</strong>: Used only when you attach an image to a task reply or change your profile avatar.</li>
+        <li><strong>Voice Input</strong>: Dictation is handled by your device's system speech recognizer. Monitor does not record, store or upload audio and receives only the recognized text. Audio is processed by your device's speech service provider under its own privacy policy.</li>
       </ul>
-      <h2>3. Third-Party Sharing, Ads &amp; Analytics</h2>
-      <p>Monitor contains <strong>zero advertising SDKs, zero third-party analytics trackers, and zero background telemetry</strong>. No user data is sold or shared with third parties. All remote client connections enforce HTTPS/TLS encryption.</p>
-      <h2>4. Data Retention &amp; Permanent Account Deletion</h2>
-      <p>All data resides in your self-hosted server database and local device storage. You can permanently delete your account and all associated data at any time:</p>
+      <h2>3. Third-Party Network Requests, Ads &amp; Analytics</h2>
+      <p>Monitor contains <strong>no advertising SDKs, no third-party analytics trackers and no background telemetry</strong>. No user data is sold or shared with third parties. All client connections use HTTPS/TLS. Your device contacts a third party directly only when you use one of these optional features. That party can see ordinary request information such as your IP address:</p>
       <ul>
-        <li><strong>In-App Deletion</strong>: Open Monitor → go to <strong>Account → Delete Account &amp; Data</strong> and confirm.</li>
-        <li><strong>Web Deletion</strong>: Visit <a href="/account-deletion.html">/account-deletion.html</a> on your server to permanently erase your account, paired computers, task history, and usage records.</li>
+        <li><strong>Bing Daily Wallpaper</strong>: If enabled, the app fetches the public daily image from <code>https://www.bing.com</code> without cookies, account or device identifiers.</li>
+        <li><strong>GitHub Links</strong>: Tapping Help &amp; Feedback or the open-source repository link opens <code>github.com</code> in your browser.</li>
+        <li><strong>Google Sign-In</strong>: Only when your server enables it and you choose to link, OAuth authorization happens on Google's pages.</li>
+        <li><strong>System Speech Recognition</strong>: See Section 2.</li>
       </ul>
-      <h2>5. Open-Source Transparency &amp; Contact</h2>
-      <p>Monitor is open-source software licensed under the MIT License. For privacy inquiries, please contact the maintainers by email at <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a> or via the official open-source repository Issue tracker.</p>
+      <h2>4. Data Retention &amp; Deletion</h2>
+      <p>Synced data is stored in your self-hosted server's SQLite database. The device keeps only sign-in credentials and caches in app-private storage. <strong>These local credentials and caches are cleared when you log out or uninstall the app.</strong> You can permanently delete your account and all associated data at any time:</p>
+      <ul>
+        <li><strong>In-App Deletion</strong>: Open Monitor and go to <strong>Account → Delete Account &amp; Data</strong>, then confirm.</li>
+        <li><strong>Web Deletion on Your Server</strong>: Visit <code>https://&lt;your-server&gt;/account-deletion.html</code>, sign in and confirm permanent deletion.</li>
+      </ul>
+      <p>To delete only some data (remove a paired computer, clear synced task history, remove your avatar or turn off Output Sync), see <a href="account-deletion.html?lang=en">Account &amp; Data Deletion</a>.</p>
+      <h2>5. Children</h2>
+      <p><strong>This app is not directed to children under 18.</strong> It is a developer tool, and we do not knowingly process personal information of anyone under 18.</p>
+      <h2>6. Open Source, Policy Changes &amp; Contact</h2>
+      <p>Monitor is open-source software licensed under the MIT License. If this policy changes, the updated version will be posted on this page with a new date above. For privacy questions, contact the developer Makabaka at <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a> or through the open-source repository's issue tracker.</p>
       <div class="footer-links">
-        <a href="/account-deletion.html?lang=en">Account &amp; Data Deletion →</a>
-        <a href="/">Back to Monitor Workbench</a>
+        <a href="account-deletion.html?lang=en">Account &amp; Data Deletion →</a>
+        <a href="./">Back to Monitor Workbench</a>
       </div>
     </article>
 
     <!-- 繁體中文 -->
     <article class="card" data-lang-section="zh-TW" hidden>
-      <h1>Monitor 隱私權政策</h1>
-      <div class="meta">更新日期：2026 年 12 月 10 日 · 適用平台：Android、Windows、macOS 與 Web 工作台</div>
+      <h1>Agent Monitor: AI Code Hub (Monitor) 隱私權政策</h1>
+      <div class="meta">生效與更新日期：2026 年 12 月 18 日 · 開發者：Makabaka · 適用平台：Android、Windows、macOS 與 Web 工作台</div>
       <div class="callout">
-        <strong>核心原則：自託管架構、零第三方追蹤。</strong> Monitor 為開源的自託管 AI 程式設計代理（Codex、Claude Code、Antigravity）進度同步與遠端協作工具。開發者不營運任何收集使用者資料的中心化雲端伺服器；所有資料僅在您的裝置與您自行部署的 HTTPS 伺服器之間加密傳輸。
+        <strong>核心原則：自託管架構，開發者不收集資料。</strong> 本政策適用於開發者 <strong>Makabaka</strong> 於 Google Play 發布的 <strong>Agent Monitor: AI Code Hub</strong>（裝置上顯示名稱為 <strong>Monitor</strong>，套件名稱 <code>com.agentmonitor.live</code>）及其桌面端與 Web 工作台。Monitor 為開源的自託管 AI 程式設計代理（Codex、Claude Code、Antigravity）進度同步與遠端協作工具。Makabaka 不營運任何中心化伺服器，也不持有任何使用者帳號或任務資料；所有資料僅在您的裝置與您自行部署的 HTTPS 伺服器之間加密傳輸（下文第 3 節所列、由您主動觸發的第三方請求除外）。
       </div>
       <h2>1. 資料處理範圍</h2>
+      <p>以下資料僅傳送並儲存於<strong>您自行部署的伺服器</strong>，Makabaka 無法存取：</p>
       <ul>
-        <li><strong>自建帳號與配對憑證</strong>：您在自建伺服器建立的使用者名稱、加鹽雜湊密碼（scrypt）、選填暱稱/頭像，以及裝置配對存取權杖。</li>
+        <li><strong>帳號憑證</strong>：您在自建伺服器建立的使用者名稱與加鹽雜湊密碼（scrypt）。</li>
+        <li><strong>選填暱稱/顯示名稱與頭像</strong>：僅在您主動設定時儲存；頭像於本機裁切後上傳。</li>
+        <li><strong>裝置存取權杖與讀取器 ID</strong>：用於連接電腦與行動裝置的隨機裝置存取權杖、讀取器 ID（reader ID）及裝置名稱。</li>
+        <li><strong>任務回覆、新任務指令與語音轉寫文字</strong>：您在應用程式內輸入的回覆、新建任務指令，以及透過語音輸入轉寫的文字；選擇附帶的截圖（最多 3 張，上傳前於本機自動移除 EXIF 中繼資料）。</li>
         <li><strong>任務狀態與選用輸出同步</strong>：已配對電腦上的任務標題、執行狀態與 Token 統計；僅在您主動開啟「結果同步」時，才會同步對話流、程式碼差異與交付檔案。</li>
+        <li><strong>選用 Google 登入綁定（OAuth）</strong>：僅當您的自建伺服器啟用 Google 登入，且您主動點擊「連接 Google 帳號」時，您的伺服器會透過 Google OAuth 儲存所綁定 Google 帳號的唯一識別碼與電子郵件地址，用於登入驗證。您可隨時解除綁定。</li>
         <li><strong>絕不擷取 AI 服務金鑰</strong>：Monitor 絕不讀取或上傳您的 OpenAI、Anthropic 或 Google AI API 金鑰與登入憑證。</li>
       </ul>
       <h2>2. 裝置權限用途說明</h2>
       <ul>
-        <li><strong>相機權限（CAMERA）</strong>：僅在您主動開啟「掃一掃」掃描電腦配對或登入 QR Code 時即時辨識條碼，絕不儲存或上傳任何影像。</li>
+        <li><strong>相機權限（CAMERA）</strong>：僅在您主動開啟「掃一掃」掃描電腦配對或登入 QR Code 時於本機即時辨識條碼，絕不儲存或上傳任何影像。</li>
         <li><strong>通知與前景資料同步（POST_NOTIFICATIONS / FOREGROUND_SERVICE_DATA_SYNC）</strong>：僅在您主動對任務開啟「實況通知追蹤」或額度提醒時運作，停止追蹤或任務結束後立即關閉。</li>
+        <li><strong>相簿/圖片選擇（僅使用者主動觸發）</strong>：僅在您於回覆框附帶截圖或更換頭像時，透過系統圖片選擇器讀取所選圖片。</li>
+        <li><strong>語音輸入（僅使用者主動觸發）</strong>：語音輸入由裝置的系統語音辨識服務完成。Monitor 不錄製、不儲存、不上傳任何音訊，只接收辨識後的文字；音訊由您裝置上的系統語音服務提供者依其隱私權政策處理。</li>
       </ul>
-      <h2>3. 無廣告與第三方追蹤</h2>
-      <p>Monitor <strong>不含任何廣告 SDK、第三方分析追蹤器或遙測上傳機制</strong>，亦不會將任何資料出售或分享予第三方。所有遠端連線均強制使用 HTTPS/TLS 加密。</p>
-      <h2>4. 資料保留與帳號永久刪除</h2>
-      <p>您可隨時透過應用程式內「我的 → 註銷並刪除帳號」或造訪伺服器上的 <a href="/account-deletion.html?lang=zh-TW">帳號與資料刪除頁面</a>，一鍵永久清除帳號、已配對裝置、任務歷史與用量記錄。</p>
+      <h2>3. 第三方網路請求、廣告與追蹤</h2>
+      <p>Monitor <strong>不含任何廣告 SDK、第三方分析追蹤器或遙測上傳機制</strong>，亦不會將任何資料出售或分享予第三方。所有遠端連線均強制使用 HTTPS/TLS 加密。僅在您主動使用以下選用功能時，您的裝置會直接連線至相應第三方（對方可看到您的 IP 位址等一般網路請求資訊）：</p>
+      <ul>
+        <li><strong>Bing 每日桌布</strong>：開啟後，應用程式向 <code>https://www.bing.com</code> 發出不帶 Cookie、不帶帳號或裝置識別碼的公開圖片請求。</li>
+        <li><strong>GitHub 連結</strong>：點擊「說明與回饋」或開源儲存庫連結時，會在瀏覽器中開啟 <code>github.com</code> 頁面。</li>
+        <li><strong>Google 登入</strong>：僅在您的伺服器啟用且由您主動綁定時，於 Google 頁面完成 OAuth 授權。</li>
+        <li><strong>系統語音辨識服務</strong>：見上文第 2 節。</li>
+      </ul>
+      <h2>4. 資料保留與刪除</h2>
+      <p>同步資料儲存於您自建伺服器的 SQLite 資料庫；本機僅在系統私有儲存空間保存登入憑證與快取。<strong>登出或解除安裝應用程式時，本機保存的憑證與快取資料會被清除。</strong>您可隨時於應用程式內「我的 → 註銷並刪除帳號」，或在瀏覽器造訪 <code>https://&lt;您的伺服器&gt;/account-deletion.html</code>，永久清除帳號、已配對裝置、任務歷史與用量記錄。</p>
+      <p>如只想刪除部分資料（移除已配對電腦、清除已同步任務記錄、移除頭像、關閉結果同步），請參閱 <a href="account-deletion.html?lang=zh-TW">帳號與資料刪除說明</a>。</p>
+      <h2>5. 兒童隱私</h2>
+      <p><strong>本應用程式不以 18 歲以下未成年人為對象。</strong>本應用程式是供開發者使用的工具，我們不會在知情的情況下處理 18 歲以下未成年人的個人資料。</p>
+      <h2>6. 開源透明、政策更新與聯絡方式</h2>
+      <p>Monitor 依 MIT 開源授權公開全部用戶端與伺服器端原始碼。本政策如有更新，將公布於本頁並更新上方日期。如有隱私相關疑問，請寄信至 <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>，或透過開源儲存庫 Issues 聯絡開發者 Makabaka。</p>
       <div class="footer-links">
-        <a href="/account-deletion.html?lang=zh-TW">帳號與資料刪除 →</a>
-        <a href="/">返回 Monitor 工作台</a>
+        <a href="account-deletion.html?lang=zh-TW">帳號與資料刪除 →</a>
+        <a href="./">返回 Monitor 工作台</a>
       </div>
     </article>
 
     <!-- 日本語 -->
     <article class="card" data-lang-section="ja" hidden>
-      <h1>Monitor プライバシーポリシー</h1>
-      <div class="meta">最終更新日：2026年12月10日 · 対象：Android、Windows、macOS、Web ワークベンチ</div>
+      <h1>Agent Monitor: AI Code Hub (Monitor) プライバシーポリシー</h1>
+      <div class="meta">施行日・最終更新日：2026年12月18日 · 開発者：Makabaka · 対象：Android、Windows、macOS、Web ワークベンチ</div>
       <div class="callout">
-        <strong>基本方針：セルフホスト型・外部テレメトリゼロ。</strong> Monitor は AI コーディングエージェント（Codex、Claude Code、Antigravity）向けのオープンソース・セルフホスト同期ツールです。開発者がユーザーデータを収集する中央クラウドは存在せず、すべてのデータはお客様の端末とご自身で運用する HTTPS サーバー間のみで暗号化通信されます。
+        <strong>基本方針：セルフホスト型・開発者によるデータ収集なし。</strong> 本ポリシーは、開発者 <strong>Makabaka</strong> が Google Play で公開する <strong>Agent Monitor: AI Code Hub</strong>（端末上の表示名は <strong>Monitor</strong>、パッケージ名 <code>com.agentmonitor.live</code>）と、そのデスクトップ版・Web ワークベンチに適用されます。Monitor は AI コーディングエージェント（Codex、Claude Code、Antigravity）向けのオープンソース・セルフホスト同期ツールです。Makabaka は中央サーバーを運用しておらず、ユーザーアカウントやタスクデータを一切保持しません。すべてのデータはお客様の端末とご自身で運用する HTTPS サーバーの間でのみ暗号化通信されます（第3項に記載する、お客様自身が操作した場合の第三者への通信を除きます）。
       </div>
       <h2>1. 取り扱うデータ</h2>
+      <p>以下のデータは<strong>お客様ご自身のサーバー</strong>にのみ送信・保存され、Makabaka はアクセスできません：</p>
       <ul>
-        <li><strong>アカウント・ペアリング認証情報</strong>：セルフホストサーバー上のユーザー名、ソルト付きパスワードハッシュ（scrypt）、任意の表示名・アバター、および端末アクセストークン。</li>
+        <li><strong>アカウント認証情報</strong>：セルフホストサーバー上のユーザー名とソルト付きパスワードハッシュ（scrypt）。</li>
+        <li><strong>任意のニックネーム（表示名）とアバター</strong>：お客様が設定した場合のみ保存されます。アバターは端末内でトリミングしてからアップロードされます。</li>
+        <li><strong>端末アクセストークンとリーダー ID</strong>：PC とモバイル端末を接続するためのランダムな端末アクセストークン、リーダー ID（reader ID）、端末名。</li>
+        <li><strong>タスクへの返信・新規タスク指示・音声入力テキスト</strong>：アプリで入力した返信、新規タスクの指示、音声入力で変換されたテキスト、および任意で添付するスクリーンショット（最大3枚、アップロード前に端末内で EXIF メタデータを削除）。</li>
         <li><strong>セッション状態と任意の出力同期</strong>：接続済み PC のタスク名、実行状態、トークン消費統計。会話ストリームやコード差分は「結果の同期」を有効にした場合のみ同期されます。</li>
+        <li><strong>任意の Google ログイン連携（OAuth）</strong>：セルフホストサーバーで Google ログインが有効になっており、お客様が「Google アカウントを連携」をタップした場合のみ、サーバーが Google OAuth を通じて連携した Google アカウントの固有 ID とメールアドレスをログイン認証のために保存します。連携はいつでも解除できます。</li>
         <li><strong>AI プロバイダ秘密鍵の非取得</strong>：OpenAI・Anthropic・Google 等の API キーや認証 Cookie を読み取り・送信することは一切ありません。</li>
       </ul>
       <h2>2. 端末権限の利用目的</h2>
       <ul>
-        <li><strong>カメラ権限（CAMERA）</strong>：「QRスキャン」を起動して PC のペアリング用 QR コードを読み取る際にのみ使用し、写真や動画の保存・送信は一切行いません。</li>
+        <li><strong>カメラ権限（CAMERA）</strong>：「QRスキャン」を起動して PC のペアリング用またはログイン用 QR コードを端末内で読み取る際にのみ使用し、写真や動画の保存・送信は一切行いません。</li>
         <li><strong>通知およびフォアグラウンド同期（POST_NOTIFICATIONS / FOREGROUND_SERVICE_DATA_SYNC）</strong>：進行中タスクの「ライブ追跡通知」またはクォータ通知を有効にした際のみ動作し、終了後は直ちに停止します。</li>
+        <li><strong>システム写真選択ツール（ユーザー操作時のみ）</strong>：返信にスクリーンショットを添付する場合、またはアバターを変更する場合にのみ、選択した画像を読み込みます。</li>
+        <li><strong>音声入力（ユーザー操作時のみ）</strong>：音声入力は端末のシステム音声認識サービスが処理します。Monitor は音声を録音・保存・送信せず、認識結果のテキストのみを受け取ります。音声は端末の音声サービス提供者が各自のプライバシーポリシーに基づいて処理します。</li>
       </ul>
-      <h2>3. 第三者提供・広告・解析の不使用</h2>
-      <p>Monitor には<strong>広告 SDK、サードパーティ解析 SDK、外部テレメトリ送信は一切含まれません</strong>。すべてのリモート通信は HTTPS/TLS で保護されます。</p>
-      <h2>4. アカウントおよびデータの完全削除</h2>
-      <p>アプリ内の「アカウント → アカウントとデータを完全削除」、またはサーバー上の <a href="/account-deletion.html?lang=ja">アカウント削除ページ</a> から、いつでもアカウントおよび全関連データを即時かつ永久に削除できます。</p>
+      <h2>3. 第三者への通信・広告・解析</h2>
+      <p>Monitor には<strong>広告 SDK、サードパーティ解析 SDK、外部テレメトリ送信は一切含まれません</strong>。お客様のデータを第三者に販売・共有することはありません。すべてのリモート通信は HTTPS/TLS で保護されます。以下の任意機能をお客様が利用した場合に限り、端末が該当する第三者へ直接接続します（接続先には IP アドレスなど通常の通信情報が伝わります）：</p>
+      <ul>
+        <li><strong>Bing 日替わり壁紙</strong>：有効にすると、Cookie やアカウント・端末識別子を含まない公開画像リクエストを <code>https://www.bing.com</code> に送信します。</li>
+        <li><strong>GitHub リンク</strong>：「ヘルプとフィードバック」やオープンソースリポジトリのリンクをタップすると、ブラウザで <code>github.com</code> を開きます。</li>
+        <li><strong>Google ログイン</strong>：サーバーで有効になっており、お客様が連携を選んだ場合のみ、Google のページで OAuth 認可を行います。</li>
+        <li><strong>システム音声認識サービス</strong>：第2項を参照してください。</li>
+      </ul>
+      <h2>4. データの保持と削除</h2>
+      <p>同期データはセルフホストサーバーの SQLite データベースに保存されます。端末にはログイン認証情報とキャッシュのみがアプリ専用領域に保存され、<strong>ログアウトまたはアプリのアンインストール時に消去されます</strong>。アプリ内の「アカウント → アカウントとデータを完全削除」、またはブラウザで <code>https://&lt;お客様のサーバー&gt;/account-deletion.html</code> にアクセスして、いつでもアカウントおよび全関連データを永久に削除できます。</p>
+      <p>データの一部のみを削除したい場合（接続済み PC の削除、同期済みタスク履歴の消去、アバターの削除、結果の同期の無効化）は、<a href="account-deletion.html?lang=ja">アカウントとデータの削除</a>をご覧ください。</p>
+      <h2>5. 未成年者について</h2>
+      <p><strong>本アプリは 18 歳未満の方を対象としていません。</strong>本アプリは開発者向けツールであり、18 歳未満の方の個人情報を故意に取り扱うことはありません。</p>
+      <h2>6. オープンソース・ポリシーの変更・お問い合わせ</h2>
+      <p>Monitor は MIT ライセンスのもとでクライアントとサーバーのソースコードをすべて公開しています。本ポリシーを変更する場合は、本ページに掲載し上記の日付を更新します。プライバシーに関するお問い合わせは、開発者 Makabaka（<a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>）またはオープンソースリポジトリの Issues までご連絡ください。</p>
       <div class="footer-links">
-        <a href="/account-deletion.html?lang=ja">アカウントとデータの削除 →</a>
-        <a href="/">Monitor ワークベンチへ戻る</a>
+        <a href="account-deletion.html?lang=ja">アカウントとデータの削除 →</a>
+        <a href="./">Monitor ワークベンチへ戻る</a>
       </div>
     </article>
 
     <!-- 한국어 -->
     <article class="card" data-lang-section="ko" hidden>
-      <h1>Monitor 개인정보처리방침</h1>
-      <div class="meta">최종 업데이트: 2026년 12월 10일 · 대상 플랫폼: Android, Windows, macOS 및 Web 워크벤치</div>
+      <h1>Agent Monitor: AI Code Hub (Monitor) 개인정보처리방침</h1>
+      <div class="meta">시행일 및 최종 업데이트: 2026년 12월 18일 · 개발자: Makabaka · 대상 플랫폼: Android, Windows, macOS 및 Web 워크벤치</div>
       <div class="callout">
-        <strong>핵심 원칙: 셀프 호스팅 아키텍처 및 외부 추적 제로.</strong> Monitor는 AI 코딩 에이전트(Codex, Claude Code, Antigravity)를 위한 오픈소스 셀프 호스팅 모니터링 및 원격 협업 도구입니다. 개발자는 사용자 데이터를 수집하는 중앙 서버를 운영하지 않으며, 모든 데이터는 사용자의 기기와 직접 배포한 HTTPS 서버 사이에서만 암호화되어 전송됩니다.
+        <strong>핵심 원칙: 셀프 호스팅, 개발자는 데이터를 수집하지 않습니다.</strong> 이 방침은 개발자 <strong>Makabaka</strong>가 Google Play에 게시한 <strong>Agent Monitor: AI Code Hub</strong>(기기에 표시되는 이름 <strong>Monitor</strong>, 패키지 <code>com.agentmonitor.live</code>)와 데스크톱 및 Web 클라이언트에 적용됩니다. Monitor는 AI 코딩 에이전트(Codex, Claude Code, Antigravity)를 위한 오픈소스 셀프 호스팅 모니터링 및 원격 협업 도구입니다. Makabaka는 중앙 서버를 운영하지 않으며 사용자 계정이나 작업 데이터를 보관하지 않습니다. 모든 데이터는 사용자의 기기와 직접 배포한 HTTPS 서버 사이에서만 암호화되어 전송됩니다(아래 3항에 나열된, 사용자가 직접 실행한 제3자 요청은 예외).
       </div>
       <h2>1. 처리되는 데이터 항목</h2>
+      <p>다음 데이터는 <strong>사용자 본인의 서버</strong>로만 전송·저장되며 Makabaka는 접근할 수 없습니다:</p>
       <ul>
-        <li><strong>계정 및 페어링 인증 정보</strong>: 셀프 호스팅 서버에 생성한 사용자 이름, 솔트 해시 비밀번호(scrypt), 선택적 프로필 이름/사진 및 기기 액세스 토큰.</li>
+        <li><strong>계정 인증 정보</strong>: 셀프 호스팅 서버에 생성한 사용자 이름과 솔트 해시 비밀번호(scrypt).</li>
+        <li><strong>선택적 닉네임(표시 이름) 및 프로필 사진</strong>: 사용자가 직접 설정한 경우에만 저장됩니다. 프로필 사진은 기기에서 자른 뒤 업로드됩니다.</li>
+        <li><strong>기기 액세스 토큰 및 리더 ID</strong>: 컴퓨터와 모바일 기기를 연결하는 데 쓰이는 무작위 기기 액세스 토큰, 리더 ID(reader ID) 및 기기 이름.</li>
+        <li><strong>작업 답장, 새 작업 지시 및 음성 입력 텍스트</strong>: 앱에서 입력한 답장, 새 작업 지시, 음성 입력으로 변환된 텍스트, 그리고 선택적으로 첨부하는 스크린샷(최대 3장, 업로드 전 기기에서 EXIF 메타데이터 제거).</li>
         <li><strong>작업 메타데이터 및 선택적 출력 동기화</strong>: 연결된 컴퓨터의 작업 제목, 실행 상태 및 토큰 통계. 대화 스트림과 코드 변경사항은 '결과 동기화'를 켠 경우에만 동기화됩니다.</li>
+        <li><strong>선택적 Google 로그인 연결(OAuth)</strong>: 셀프 호스팅 서버에서 Google 로그인이 활성화되어 있고 사용자가 'Google 계정 연결'을 누른 경우에만, 서버가 Google OAuth를 통해 연결된 Google 계정의 고유 ID와 이메일 주소를 로그인 확인용으로 저장합니다. 연결은 언제든지 해제할 수 있습니다.</li>
         <li><strong>AI API 키 미수집</strong>: OpenAI, Anthropic, Google 등의 원본 API 키나 로그인 쿠키를 절대 읽거나 전송하지 않습니다.</li>
       </ul>
       <h2>2. 기기 권한 안내</h2>
       <ul>
-        <li><strong>카메라 권한(CAMERA)</strong>: 'QR 스캔'을 눌러 컴퓨터 페어링 또는 로그인 QR 코드를 인식할 때만 사용되며, 사진이나 영상을 저장하거나 외부로 전송하지 않습니다.</li>
+        <li><strong>카메라 권한(CAMERA)</strong>: 'QR 스캔'을 눌러 컴퓨터 페어링 또는 로그인 QR 코드를 기기 안에서 인식할 때만 사용되며, 사진이나 영상을 저장하거나 외부로 전송하지 않습니다.</li>
         <li><strong>알림 및 포그라운드 동기화(POST_NOTIFICATIONS / FOREGROUND_SERVICE_DATA_SYNC)</strong>: 사용자가 작업의 '실시간 추적 알림' 또는 한도 알림을 직접 켠 경우에만 실행되며 추적 종료 시 즉시 중지됩니다.</li>
+        <li><strong>시스템 사진 선택기(사용자 실행 시에만)</strong>: 답장에 스크린샷을 첨부하거나 프로필 사진을 바꿀 때만 선택한 이미지를 읽습니다.</li>
+        <li><strong>음성 입력(사용자 실행 시에만)</strong>: 음성 입력은 기기의 시스템 음성 인식 서비스가 처리합니다. Monitor는 오디오를 녹음·저장·전송하지 않으며 인식된 텍스트만 받습니다. 오디오는 기기의 음성 서비스 제공업체가 자체 개인정보처리방침에 따라 처리합니다.</li>
       </ul>
-      <h2>3. 제3자 제공, 광고 및 분석 도구 미사용</h2>
-      <p>Monitor에는 <strong>광고 SDK, 제3자 분석 추적기, 원격 측정 데이터 전송 기능이 전혀 포함되어 있지 않습니다</strong>. 모든 원격 통신은 HTTPS/TLS 암호화를 강제합니다.</p>
-      <h2>4. 계정 및 데이터 영구 삭제</h2>
-      <p>앱 내 '계정 → 계정 및 데이터 영구 삭제' 메뉴 또는 서버의 <a href="/account-deletion.html?lang=ko">계정 삭제 웹페이지</a>를 통해 언제든지 계정과 연결된 모든 데이터를 즉시 영구 삭제할 수 있습니다.</p>
+      <h2>3. 제3자 네트워크 요청, 광고 및 분석</h2>
+      <p>Monitor에는 <strong>광고 SDK, 제3자 분석 추적기, 원격 측정 데이터 전송 기능이 전혀 포함되어 있지 않습니다</strong>. 사용자 데이터를 제3자에게 판매하거나 공유하지 않으며, 모든 원격 통신은 HTTPS/TLS 암호화를 사용합니다. 사용자가 아래 선택 기능을 직접 사용할 때만 기기가 해당 제3자에 직접 연결됩니다(상대방은 IP 주소 등 일반적인 요청 정보를 볼 수 있습니다):</p>
+      <ul>
+        <li><strong>Bing 오늘의 배경화면</strong>: 켜면 쿠키, 계정 또는 기기 식별자 없이 <code>https://www.bing.com</code>에 공개 이미지를 요청합니다.</li>
+        <li><strong>GitHub 링크</strong>: '도움말 및 피드백' 또는 오픈소스 저장소 링크를 누르면 브라우저에서 <code>github.com</code>이 열립니다.</li>
+        <li><strong>Google 로그인</strong>: 서버에서 활성화되어 있고 사용자가 연결을 선택한 경우에만 Google 페이지에서 OAuth 인증을 진행합니다.</li>
+        <li><strong>시스템 음성 인식 서비스</strong>: 2항을 참고하세요.</li>
+      </ul>
+      <h2>4. 데이터 보관 및 삭제</h2>
+      <p>동기화된 데이터는 셀프 호스팅 서버의 SQLite 데이터베이스에 저장됩니다. 기기에는 로그인 인증 정보와 캐시만 앱 전용 저장소에 보관되며, <strong>로그아웃하거나 앱을 삭제하면 지워집니다</strong>. 앱 내 '계정 → 계정 및 데이터 영구 삭제' 메뉴 또는 브라우저에서 <code>https://&lt;사용자 서버&gt;/account-deletion.html</code>을 열어 언제든지 계정과 연결된 모든 데이터를 영구 삭제할 수 있습니다.</p>
+      <p>일부 데이터만 삭제하려면(연결된 컴퓨터 제거, 동기화된 작업 기록 삭제, 프로필 사진 제거, 결과 동기화 끄기) <a href="account-deletion.html?lang=ko">계정 및 데이터 삭제</a> 안내를 참고하세요.</p>
+      <h2>5. 아동 개인정보</h2>
+      <p><strong>이 앱은 18세 미만 아동·청소년을 대상으로 하지 않습니다.</strong> 이 앱은 개발자용 도구이며, 18세 미만의 개인정보를 고의로 처리하지 않습니다.</p>
+      <h2>6. 오픈소스, 방침 변경 및 문의</h2>
+      <p>Monitor는 MIT 라이선스로 클라이언트와 서버 소스 코드를 모두 공개합니다. 이 방침이 변경되면 이 페이지에 게시하고 위의 날짜를 업데이트합니다. 개인정보 관련 문의는 개발자 Makabaka(<a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>) 또는 오픈소스 저장소의 Issues로 연락해 주세요.</p>
       <div class="footer-links">
-        <a href="/account-deletion.html?lang=ko">계정 및 데이터 삭제 →</a>
-        <a href="/">Monitor 워크벤치로 돌아가기</a>
+        <a href="account-deletion.html?lang=ko">계정 및 데이터 삭제 →</a>
+        <a href="./">Monitor 워크벤치로 돌아가기</a>
       </div>
     </article>
   </div>

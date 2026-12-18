@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>Monitor · Account &amp; Data Deletion / 账号与数据删除</title>
+  <title>Agent Monitor: AI Code Hub (Monitor) · Account &amp; Data Deletion / 账号与数据删除</title>
   <style>
     :root {
       --bg: #f6f8fb; --card: #ffffff; --ink: #111827; --muted: #4b5563;
@@ -64,12 +64,12 @@
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
   </style>
-  <script src="/legal.js" defer></script>
+  <script src="legal.js" defer></script>
 </head>
 <body>
   <div class="wrap">
     <div class="topbar">
-      <a class="brand" href="/">Monitor</a>
+      <a class="brand" href="./">Agent Monitor: AI Code Hub (Monitor)</a>
       <div class="langs" role="group" aria-label="Language">
         <button type="button" data-lang-btn="zh-CN">简体中文</button>
         <button type="button" data-lang-btn="en">English</button>
@@ -80,78 +80,156 @@
     </div>
 
     <article class="card" data-lang-section="zh-CN">
-      <h1>账号与关联数据永久删除</h1>
-      <p>根据 Google Play 用户数据政策与自托管数据自主原则，您可以随时在此网页或任意客户端应用内永久注销并清除此服务器上的账号及全部关联数据。</p>
+      <h1>Agent Monitor: AI Code Hub (Monitor) — 账号与数据删除</h1>
+      <p>本页说明开发者 <strong>Makabaka</strong> 在 Google Play 发布的 <strong>Agent Monitor: AI Code Hub</strong>（设备上显示名称为 <strong>Monitor</strong>，包名 <code>com.agentmonitor.live</code>）如何删除账号及关联数据。</p>
+      <h2>重要说明：您的数据存放在哪里</h2>
+      <p data-host-note="zh-CN">Makabaka <strong>不运营任何中心化服务器，也不存储任何用户账号或数据</strong>。您的账号与全部同步数据只保存在<strong>您自己部署的服务器</strong>上。若您正在自己的服务器上打开本页，可在页面下方登录后直接执行永久删除；若在静态说明页查看，请在应用内或您自己的服务器上完成删除。</p>
+      <h2>删除整个账号及全部数据</h2>
+      <ol>
+        <li><strong>应用内删除</strong>：打开 Monitor（Android / Windows / macOS / Web）→ 进入 <strong>「我的」</strong> 页面 → 点击 <strong>「注销并删除账号」</strong> 并确认，即可立即清除服务器数据与本机保存的登录凭证。</li>
+        <li><strong>在您自己的服务器上删除</strong>：在浏览器打开 <code>https://&lt;your-server&gt;/account-deletion.html</code>（将 <code>&lt;your-server&gt;</code> 替换为您的服务器地址），登录后确认永久删除。</li>
+      </ol>
       <h2>删除范围（立即生效、无保留期）</h2>
       <ul>
-        <li><strong>立即永久清除</strong>：账号凭证与个人资料、所有 Web 登录会话、所有移动端/桌面端访问令牌（Native Readers）、已绑定 Google 登录关联、所有已配对电脑记录、全部同步任务状态、对话流缓存、最终结果与本地 Token 用量账本。</li>
+        <li><strong>立即永久清除</strong>：账号凭证与个人资料（昵称、头像）、所有 Web 登录会话、所有移动端/桌面端访问令牌（Native Readers）、已绑定的 Google 登录关联（如有）、所有已配对电脑记录、全部同步任务状态、对话流缓存、最终结果与本地 Token 用量账本。</li>
         <li><strong>不影响您的开发电脑源文件</strong>：删除操作仅清除 Monitor 同步服务中的数据，不会修改或删除您电脑本地磁盘上的任何代码仓库与原始 AI 工具目录。</li>
       </ul>
-      <h2>应用内删除路径</h2>
-      <ol>
-        <li>打开 Monitor（Android / Windows / macOS / Web）并进入底部或侧边栏的 <strong>「我的」</strong> 页面。</li>
-        <li>在底部账号管理区域点击 <strong>「注销并删除账号」</strong> 并确认，即可立即清除服务器数据与本机保存的登录凭证。</li>
-      </ol>
+      <h2>不注销账号删除部分数据</h2>
+      <ul>
+        <li><strong>移除已配对电脑</strong>：「电脑」→ 选择电脑 →「移除电脑」并确认。服务器会删除该电脑的配对记录、访问授权及其全部已同步任务记录（服务器本机采集器无法移除，停止服务即可断开）。</li>
+        <li><strong>清除已同步任务记录</strong>：移除某台电脑即会删除该电脑的全部同步任务记录；关闭「结果同步」会清除服务器上已同步的对话流与最终结果。</li>
+        <li><strong>移除头像</strong>：「我的」→「编辑资料」→「移除头像」。</li>
+        <li><strong>关闭结果同步</strong>：「电脑」→「同步设置」→ 关闭「结果同步」。关闭后服务器会立即清除已同步的输出内容，之后只同步任务状态。</li>
+      </ul>
+      <h2>需要帮助</h2>
+      <p>如需协助，请发送邮件至 <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>。由于 Makabaka 不持有您的数据，我们只能提供操作指导，无法代为删除您服务器上的数据。</p>
+      <div class="footer-links">
+        <a href="privacy.html">隐私政策 →</a>
+        <a href="./">返回 Monitor 工作台</a>
+      </div>
     </article>
 
     <article class="card" data-lang-section="en" hidden>
-      <h1>Permanent Account &amp; Data Deletion</h1>
-      <p>In accordance with Google Play's User Data policy and Monitor's self-hosted privacy architecture, you can permanently delete your Monitor account and all associated server data either directly on this web page or inside the app.</p>
-      <h2>What Gets Deleted Immediately (Zero Retention Period)</h2>
-      <ul>
-        <li><strong>Erased Immediately</strong>: Your account credentials and profile, all active browser sessions, all mobile/desktop native tokens, linked Google identity metadata, all paired computer registrations, synced task histories, conversation stream caches, final deliverables cache, and token usage ledger records on this server.</li>
-        <li><strong>Local Source Code Untouched</strong>: Deleting your Monitor account never alters or deletes source code repositories or local CLI files on your computers.</li>
-      </ul>
-      <h2>In-App Deletion Steps</h2>
+      <h1>Agent Monitor: AI Code Hub (Monitor) — Account &amp; Data Deletion</h1>
+      <p>This page explains how to delete your account and associated data for <strong>Agent Monitor: AI Code Hub</strong> (shown on your device as <strong>Monitor</strong>, package <code>com.agentmonitor.live</code>), published on Google Play by the developer <strong>Makabaka</strong>.</p>
+      <h2>Important: Where Your Data Lives</h2>
+      <p data-host-note="en">Makabaka <strong>operates no centralized server and stores no user accounts or data</strong>. Your account and all synced data live only on <strong>the server you deploy yourself</strong>. If you opened this page on your own server, you can sign in below to permanently delete your account; on a static documentation host, perform deletion in the app or on your own server.</p>
+      <h2>Delete Your Whole Account &amp; All Data</h2>
       <ol>
-        <li>Open Monitor (Android, Windows, macOS, or Web) and navigate to the <strong>Account</strong> tab.</li>
-        <li>Tap <strong>Delete Account &amp; Data</strong> and confirm to immediately wipe server records and local device tokens.</li>
+        <li><strong>In the app</strong>: Open Monitor (Android, Windows, macOS or Web), go to the <strong>Account</strong> tab, tap <strong>Delete Account &amp; Data</strong> and confirm. Server records and local device credentials are wiped immediately.</li>
+        <li><strong>On your own server</strong>: Open <code>https://&lt;your-server&gt;/account-deletion.html</code> in a browser (replace <code>&lt;your-server&gt;</code> with your server address), sign in and confirm permanent deletion.</li>
       </ol>
+      <h2>What Gets Deleted Immediately (No Retention Period)</h2>
+      <ul>
+        <li><strong>Erased immediately</strong>: Your account credentials and profile (nickname, avatar), all browser sessions, all mobile/desktop native tokens, linked Google identity (if any), all paired computer registrations, synced task histories, conversation stream caches, final results and token usage ledger records on your server.</li>
+        <li><strong>Local source code untouched</strong>: Deleting your Monitor account never changes or deletes source code repositories or local CLI files on your computers.</li>
+      </ul>
+      <h2>Delete Specific Data Without Deleting Your Account</h2>
+      <ul>
+        <li><strong>Remove a paired computer</strong>: <strong>Computers</strong> → select the computer → <strong>Remove Computer</strong> and confirm. Your server deletes that computer's registration, its access authorization and all of its synced task records. (The server's own local collector can't be removed. Stop the service to disconnect it.)</li>
+        <li><strong>Clear synced task history</strong>: Removing a computer deletes all synced task records for that computer. Turning off <strong>Output Sync</strong> clears synced conversation streams and final results from your server.</li>
+        <li><strong>Remove your avatar</strong>: <strong>Account</strong> → <strong>Edit Profile</strong> → <strong>Remove Avatar</strong>.</li>
+        <li><strong>Turn off Output Sync</strong>: <strong>Computers</strong> → <strong>Sync Settings</strong> → turn off <strong>Output Sync</strong>. Your server clears the synced output right away and from then on syncs task status only.</li>
+      </ul>
+      <h2>Need Help?</h2>
+      <p>Email <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>. Makabaka holds none of your data, so we can guide you through the steps but cannot delete data on your server for you.</p>
+      <div class="footer-links">
+        <a href="privacy.html?lang=en">Privacy Policy →</a>
+        <a href="./">Back to Monitor Workbench</a>
+      </div>
     </article>
 
     <article class="card" data-lang-section="zh-TW" hidden>
-      <h1>帳號與關聯資料永久刪除</h1>
-      <p>依據 Google Play 使用者資料政策與自託管隱私原則，您可隨時透過本網頁或應用程式內永久註銷並刪除此伺服器上的帳號及所有關聯資料。</p>
+      <h1>Agent Monitor: AI Code Hub (Monitor) — 帳號與資料刪除</h1>
+      <p>本頁說明開發者 <strong>Makabaka</strong> 於 Google Play 發布的 <strong>Agent Monitor: AI Code Hub</strong>（裝置上顯示名稱為 <strong>Monitor</strong>，套件名稱 <code>com.agentmonitor.live</code>）如何刪除帳號及關聯資料。</p>
+      <h2>重要說明：您的資料存放在哪裡</h2>
+      <p data-host-note="zh-TW">Makabaka <strong>不營運任何中心化伺服器，也不儲存任何使用者帳號或資料</strong>。您的帳號與全部同步資料只儲存在<strong>您自行部署的伺服器</strong>上。若您正在自己的伺服器開啟本頁，可於下方登入後直接執行永久刪除；若於靜態說明頁瀏覽，請於應用程式內或您自己的伺服器上完成刪除。</p>
+      <h2>刪除整個帳號及全部資料</h2>
+      <ol>
+        <li><strong>應用程式內刪除</strong>：開啟 Monitor（Android / Windows / macOS / Web）→ 前往 <strong>「我的」</strong> 頁面 → 點擊 <strong>「註銷並刪除帳號」</strong> 並確認，即可立即清除伺服器資料與本機登入憑證。</li>
+        <li><strong>在您自己的伺服器上刪除</strong>：在瀏覽器開啟 <code>https://&lt;your-server&gt;/account-deletion.html</code>（將 <code>&lt;your-server&gt;</code> 替換為您的伺服器位址），登入後確認永久刪除。</li>
+      </ol>
       <h2>立即清除範圍（無保留期）</h2>
       <ul>
-        <li><strong>立即永久刪除</strong>：帳號憑證與個人資料、所有瀏覽器與行動端登入權杖、已配對電腦記錄、所有同步任務狀態、對話流快取、交付檔案快取與 Token 用量帳本。</li>
+        <li><strong>立即永久刪除</strong>：帳號憑證與個人資料（暱稱、頭像）、所有瀏覽器與行動端登入權杖、已綁定的 Google 登入（如有）、已配對電腦記錄、所有同步任務狀態、對話流快取、交付檔案快取與 Token 用量帳本。</li>
         <li><strong>不影響電腦本機原始碼</strong>：此操作僅清除 Monitor 同步伺服器上的資料，不會刪除您電腦硬碟上的任何專案程式碼。</li>
       </ul>
-      <h2>應用程式內刪除步驟</h2>
-      <ol>
-        <li>開啟 Monitor 並前往 <strong>「我的」</strong> 頁面，點擊 <strong>「註銷並刪除帳號」</strong> 並確認即可立即完成清除。</li>
-      </ol>
+      <h2>不註銷帳號刪除部分資料</h2>
+      <ul>
+        <li><strong>移除已配對電腦</strong>：「電腦」→ 選擇電腦 →「移除電腦」並確認。伺服器會刪除該電腦的配對記錄、存取授權及其全部已同步任務記錄（伺服器本機採集器無法移除，停止服務即可中斷連線）。</li>
+        <li><strong>清除已同步任務記錄</strong>：移除某台電腦即會刪除該電腦的全部同步任務記錄；關閉「結果同步」會清除伺服器上已同步的對話流與最終結果。</li>
+        <li><strong>移除頭像</strong>：「我的」→「編輯資料」→「移除頭像」。</li>
+        <li><strong>關閉結果同步</strong>：「電腦」→「同步設定」→ 關閉「結果同步」。關閉後伺服器會立即清除已同步的輸出內容，之後只同步任務狀態。</li>
+      </ul>
+      <h2>需要協助</h2>
+      <p>請寄信至 <a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>。由於 Makabaka 不持有您的資料，我們只能提供操作指引，無法代為刪除您伺服器上的資料。</p>
+      <div class="footer-links">
+        <a href="privacy.html?lang=zh-TW">隱私權政策 →</a>
+        <a href="./">返回 Monitor 工作台</a>
+      </div>
     </article>
 
     <article class="card" data-lang-section="ja" hidden>
-      <h1>アカウントと関連データの完全削除</h1>
-      <p>Google Play のユーザーデータポリシーおよびセルフホスト設計に基づき、本ウェブページまたはアプリ内からいつでもアカウントと全関連データを永久に削除できます。</p>
+      <h1>Agent Monitor: AI Code Hub (Monitor) — アカウントとデータの削除</h1>
+      <p>このページでは、開発者 <strong>Makabaka</strong> が Google Play で公開する <strong>Agent Monitor: AI Code Hub</strong>（端末上の表示名は <strong>Monitor</strong>、パッケージ名 <code>com.agentmonitor.live</code>）のアカウントと関連データの削除方法を説明します。</p>
+      <h2>重要：データの保存場所</h2>
+      <p data-host-note="ja">Makabaka は<strong>中央サーバーを運用しておらず、ユーザーアカウントやデータを一切保存していません</strong>。アカウントと同期データはすべて<strong>お客様ご自身が運用するサーバー</strong>にのみ保存されます。ご自身のサーバーでこのページを開いている場合は、下部からサインインして即時削除を実行できます（静的案内ページからは削除を実行できません）。</p>
+      <h2>アカウント全体と全データの削除</h2>
+      <ol>
+        <li><strong>アプリ内で削除</strong>：Monitor（Android / Windows / macOS / Web）の <strong>「アカウント」</strong> タブを開き、<strong>「アカウントとデータを完全削除」</strong> を選択して確認します。サーバー上のデータと端末のログイン認証情報が即時に消去されます。</li>
+        <li><strong>ご自身のサーバーで削除</strong>：ブラウザで <code>https://&lt;your-server&gt;/account-deletion.html</code>（<code>&lt;your-server&gt;</code> はお客様のサーバーアドレス）を開き、サインインして完全削除を確認します。</li>
+      </ol>
       <h2>即時削除されるデータ（保持期間なし）</h2>
       <ul>
-        <li><strong>即時消去の対象</strong>：アカウント認証情報・プロフィール、全ブラウザセッションおよび端末トークン、接続済み PC 情報、同期タスク履歴、ストリームキャッシュ、トークン使用量台帳が即座に完全消去されます。</li>
+        <li><strong>即時消去の対象</strong>：アカウント認証情報・プロフィール（ニックネーム、アバター）、全ブラウザセッションおよび端末トークン、連携済みの Google ログイン（ある場合）、接続済み PC 情報、同期タスク履歴、ストリームキャッシュ、最終結果、トークン使用量台帳。</li>
         <li><strong>PC 内のソースコードは保護</strong>：PC ローカル上のソースコードや開発ファイルが削除されることはありません。</li>
       </ul>
-      <h2>アプリ内での削除手順</h2>
-      <ol>
-        <li>Monitor アプリの <strong>「アカウント」</strong> タブを開き、<strong>「アカウントとデータを完全削除」</strong> を選択して確認します。</li>
-      </ol>
+      <h2>アカウントを削除せずに一部のデータを削除する</h2>
+      <ul>
+        <li><strong>接続済み PC の削除</strong>：「コンピュータ」→ 対象の PC を選択 →「PCを削除」で確認します。サーバーはその PC の登録情報、アクセス許可、同期済みタスク記録をすべて削除します（サーバー本体のローカル収集機能は削除できません。サービスを停止すると切断されます）。</li>
+        <li><strong>同期済みタスク履歴の消去</strong>：PC を削除すると、その PC の同期タスク記録がすべて削除されます。「結果の同期」をオフにすると、サーバー上の同期済み会話ストリームと最終結果が消去されます。</li>
+        <li><strong>アバターの削除</strong>：「アカウント」→「プロフィール編集」→「アバターを削除」。</li>
+        <li><strong>結果の同期をオフにする</strong>：「コンピュータ」→「同期設定」→「結果の同期」をオフにします。サーバーは同期済みの出力を直ちに消去し、以降はタスクの状態のみを同期します。</li>
+      </ul>
+      <h2>お問い合わせ</h2>
+      <p><a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a> までご連絡ください。Makabaka はお客様のデータを保持していないため、手順のご案内はできますが、お客様のサーバー上のデータを代わりに削除することはできません。</p>
+      <div class="footer-links">
+        <a href="privacy.html?lang=ja">プライバシーポリシー →</a>
+        <a href="./">Monitor ワークベンチへ戻る</a>
+      </div>
     </article>
 
     <article class="card" data-lang-section="ko" hidden>
-      <h1>계정 및 관련 데이터 영구 삭제</h1>
-      <p>Google Play 사용자 데이터 정책에 따라 이 웹페이지 또는 앱 내에서 언제든지 계정과 서버에 저장된 모든 관련 데이터를 즉시 영구 삭제할 수 있습니다.</p>
+      <h1>Agent Monitor: AI Code Hub (Monitor) — 계정 및 데이터 삭제</h1>
+      <p>이 페이지는 개발자 <strong>Makabaka</strong>가 Google Play에 게시한 <strong>Agent Monitor: AI Code Hub</strong>(기기에 표시되는 이름 <strong>Monitor</strong>, 패키지 <code>com.agentmonitor.live</code>)의 계정과 관련 데이터를 삭제하는 방법을 안내합니다.</p>
+      <h2>중요: 데이터가 저장되는 위치</h2>
+      <p data-host-note="ko">Makabaka는 <strong>중앙 서버를 운영하지 않으며 사용자 계정이나 데이터를 전혀 저장하지 않습니다</strong>. 계정과 모든 동기화 데이터는 <strong>사용자가 직접 배포한 서버</strong>에만 저장됩니다. 본인 서버에서 이 페이지를 연 경우 아래에서 로그인하여 즉시 영구 삭제를 실행할 수 있으며, 정적 안내 페이지에서는 앱 또는 본인 서버에서 삭제를 진행해 주세요.</p>
+      <h2>계정 전체 및 모든 데이터 삭제</h2>
+      <ol>
+        <li><strong>앱에서 삭제</strong>: Monitor(Android / Windows / macOS / Web)의 <strong>'계정'</strong> 탭에서 <strong>'계정 및 데이터 영구 삭제'</strong>를 누르고 확인하면 서버 데이터와 기기의 로그인 인증 정보가 즉시 삭제됩니다.</li>
+        <li><strong>본인 서버에서 삭제</strong>: 브라우저에서 <code>https://&lt;your-server&gt;/account-deletion.html</code>(<code>&lt;your-server&gt;</code>를 서버 주소로 바꾸세요)을 열고 로그인한 뒤 영구 삭제를 확인합니다.</li>
+      </ol>
       <h2>즉시 삭제되는 항목 (보관 기간 없음)</h2>
       <ul>
-        <li><strong>즉시 영구 삭제</strong>: 계정 자격 증명 및 프로필, 모든 브라우저 세션 및 기기 토큰, 연결된 컴퓨터 목록, 동기화된 작업 기록, 대화 스트림 캐시 및 토큰 사용량 원장 데이터.</li>
+        <li><strong>즉시 영구 삭제</strong>: 계정 자격 증명 및 프로필(닉네임, 프로필 사진), 모든 브라우저 세션 및 기기 토큰, 연결된 Google 로그인(있는 경우), 연결된 컴퓨터 목록, 동기화된 작업 기록, 대화 스트림 캐시, 최종 결과 및 토큰 사용량 원장 데이터.</li>
         <li><strong>로컬 소스코드 안전 보장</strong>: 컴퓨터 디스크의 로컬 코드 저장소나 파일은 전혀 변경되거나 삭제되지 않습니다.</li>
       </ul>
-      <h2>앱 내 삭제 경로</h2>
-      <ol>
-        <li>Monitor 앱의 <strong>'계정'</strong> 탭에서 <strong>'계정 및 데이터 영구 삭제'</strong>를 누르고 확인하면 즉시 삭제됩니다.</li>
-      </ol>
+      <h2>계정을 삭제하지 않고 일부 데이터 삭제</h2>
+      <ul>
+        <li><strong>연결된 컴퓨터 제거</strong>: '컴퓨터' → 컴퓨터 선택 → '컴퓨터 제거'를 누르고 확인합니다. 서버는 해당 컴퓨터의 등록 정보, 접근 권한 및 동기화된 모든 작업 기록을 삭제합니다(서버 자체의 로컬 수집기는 제거할 수 없으며, 서비스를 중지하면 연결이 끊어집니다).</li>
+        <li><strong>동기화된 작업 기록 삭제</strong>: 컴퓨터를 제거하면 해당 컴퓨터의 동기화된 작업 기록이 모두 삭제됩니다. '결과 동기화'를 끄면 서버에 동기화된 대화 스트림과 최종 결과가 삭제됩니다.</li>
+        <li><strong>프로필 사진 제거</strong>: '계정' → '프로필 편집' → '프로필 사진 제거'.</li>
+        <li><strong>결과 동기화 끄기</strong>: '컴퓨터' → '동기화 설정' → '결과 동기화'를 끕니다. 서버는 동기화된 출력을 즉시 삭제하고 이후에는 작업 상태만 동기화합니다.</li>
+      </ul>
+      <h2>도움이 필요하신가요?</h2>
+      <p><a href="mailto:monitor_support@makabaka.dev">monitor_support@makabaka.dev</a>로 이메일을 보내 주세요. Makabaka는 사용자 데이터를 보관하지 않으므로 절차는 안내해 드릴 수 있지만, 사용자 서버의 데이터를 대신 삭제할 수는 없습니다.</p>
+      <div class="footer-links">
+        <a href="privacy.html?lang=ko">개인정보처리방침 →</a>
+        <a href="./">Monitor 워크벤치로 돌아가기</a>
+      </div>
     </article>
 
-    <!-- Interactive Web Account Deletion Panel -->
+    <!-- Interactive Web Account Deletion Panel (replaced with static notice on GitHub Pages by scripts/build_pages.py) -->
     <section class="card">
       <div id="del-auth-status" style="font-weight:600;font-size:14.5px;"></div>
       <form id="del-login-form" class="field-row" hidden>
@@ -168,8 +246,8 @@
       </div>
       <div id="del-result-msg" class="notice" hidden></div>
       <div class="footer-links">
-        <a href="/privacy.html">Privacy Policy / 隐私政策</a>
-        <a href="/">Monitor Workbench / 返回工作台</a>
+        <a href="privacy.html">Privacy Policy / 隐私政策</a>
+        <a href="./">Monitor Workbench / 返回工作台</a>
       </div>
     </section>
   </div>

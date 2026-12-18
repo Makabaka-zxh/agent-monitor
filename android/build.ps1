@@ -9,14 +9,18 @@ param(
     [switch]$Release,
     [ValidateSet('github', 'google-play')][string]$DistributionChannel = 'github',
     [switch]$Bundle,
+    # Optional path to the official bundletool jar. Falls back to MONITOR_BUNDLETOOL_JAR / BUNDLETOOL_JAR,
+    # then bundletool*.jar next to this script or under ./tools. Without it, a hand-encoded BundleConfig.pb is used.
+    [string]$BundletoolJar = '',
     [AllowEmptyString()][string]$XiaomiAppId = '',
     [ValidateSet('Unconfigured', 'Test', 'Production')][string]$XiaomiCertificateMode = 'Unconfigured'
 )
 $ErrorActionPreference = 'Stop'
 $projectDirectory = $PSScriptRoot
-if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
-    throw 'This build script requires Windows and PowerShell 5.1 or newer.'
-}
+$isWindowsHost = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+$exeSuffix = if ($isWindowsHost) { '.exe' } else { '' }
+$batSuffix = if ($isWindowsHost) { '.bat' } else { '' }
+$cpSep = [System.IO.Path]::PathSeparator
 if ([string]::IsNullOrWhiteSpace($AndroidSdk)) {
     $AndroidSdk = if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_SDK_ROOT)) { $env:ANDROID_SDK_ROOT } else { $env:ANDROID_HOME }
 }
@@ -64,14 +68,23 @@ $buildDirectory = Join-Path $projectDirectory 'build'
 $toolsDirectory = Join-Path $AndroidSdk 'build-tools/36.1.0'
 $platformJar = Join-Path $AndroidSdk 'platforms/android-36.1/android.jar'
 $javaBin = Join-Path $JavaDirectory 'bin'
-foreach ($javaTool in @('javac.exe', 'java.exe', 'jar.exe', 'keytool.exe', 'jarsigner.exe')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $javaBin $javaTool) -PathType Leaf)) { throw 'JavaDirectory / JAVA_HOME must point to a complete Windows JDK.' }
+$javacExe = Join-Path $javaBin ("javac$exeSuffix")
+$javaExe = Join-Path $javaBin ("java$exeSuffix")
+$jarExe = Join-Path $javaBin ("jar$exeSuffix")
+$keytoolExe = Join-Path $javaBin ("keytool$exeSuffix")
+$jarsignerExe = Join-Path $javaBin ("jarsigner$exeSuffix")
+foreach ($javaToolPath in @($javacExe, $javaExe, $jarExe, $keytoolExe, $jarsignerExe)) {
+    if (-not (Test-Path -LiteralPath $javaToolPath -PathType Leaf)) { throw 'JavaDirectory / JAVA_HOME must point to a complete JDK.' }
 }
 $qrLibrary = Join-Path $projectDirectory 'vendor/zxing-3.5.3/core-3.5.3.jar'
 $qrLibraryHash = '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82'
 if (-not (Test-Path -LiteralPath $qrLibrary) -or (Get-FileHash -LiteralPath $qrLibrary -Algorithm SHA256).Hash -ne $qrLibraryHash) { throw 'ZXing 3.5.3 library is missing or its pinned SHA256 differs.' }
 if (-not (Test-Path -LiteralPath $platformJar)) { throw 'Android 36.1 platform is required.' }
-if (-not (Test-Path -LiteralPath (Join-Path $toolsDirectory 'aapt2.exe'))) { throw 'Android Build Tools 36.1.0 is required.' }
+$aapt2Exe = Join-Path $toolsDirectory ("aapt2$exeSuffix")
+$zipalignExe = Join-Path $toolsDirectory ("zipalign$exeSuffix")
+$d8Cmd = Join-Path $toolsDirectory ("d8$batSuffix")
+$apksignerCmd = Join-Path $toolsDirectory ("apksigner$batSuffix")
+if (-not (Test-Path -LiteralPath $aapt2Exe)) { throw 'Android Build Tools 36.1.0 is required.' }
 $env:JAVA_HOME = $JavaDirectory
 function Run-Checked([string]$Executable, [string[]]$Arguments) {
     & $Executable @Arguments
@@ -99,7 +112,7 @@ if (Test-Path -LiteralPath $generatedBuildRoot) {
 foreach ($relative in @('build', 'build/compiled', 'build/generated', 'build/classes', 'build/dex', 'build/policy-tests', 'build/notification-tests')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $projectDirectory $relative) | Out-Null
 }
-Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') @('compile', '--dir', (Join-Path $projectDirectory 'res'), '-o', (Join-Path $buildDirectory 'resources.zip'))
+Run-Checked $aapt2Exe @('compile', '--dir', (Join-Path $projectDirectory 'res'), '-o', (Join-Path $buildDirectory 'resources.zip'))
 $buildInputs = New-MonitorBuildInputs -SourceManifest (Join-Path $projectDirectory 'AndroidManifest.xml') -OutputDirectory (Join-Path $buildDirectory 'generated/xiaomi') -XiaomiAppId $XiaomiAppId -XiaomiCertificateMode $XiaomiCertificateMode -DistributionChannel $DistributionChannel
 if ($Release) { Assert-ReleaseManifest $buildInputs.ManifestPath }
 if ($DistributionChannel -eq 'google-play') {
@@ -113,11 +126,11 @@ if ($DistributionChannel -eq 'google-play') {
 $linkArguments = @('link', '-o', (Join-Path $buildDirectory 'base.apk'), '-I', $platformJar, '--manifest', $buildInputs.ManifestPath, '--java', (Join-Path $buildDirectory 'generated'), '--min-sdk-version', '26', '--target-sdk-version', '36', (Join-Path $buildDirectory 'resources.zip'))
 if ($buildInputs.XiaomiConfigured) {
     $xiaomiResources = Join-Path $buildDirectory 'xiaomi-resources.zip'
-    Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') @('compile', '--dir', $buildInputs.ResourceDirectory, '-o', $xiaomiResources)
+    Run-Checked $aapt2Exe @('compile', '--dir', $buildInputs.ResourceDirectory, '-o', $xiaomiResources)
     $linkArguments += $xiaomiResources
 }
 if (Test-Path -LiteralPath (Join-Path $projectDirectory 'assets')) { $linkArguments += @('-A', (Join-Path $projectDirectory 'assets')) }
-Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') $linkArguments
+Run-Checked $aapt2Exe $linkArguments
 $playExcludedFiles = @(
     'NativeUpdateActivity.java',
     'UpdateInstallProvider.java',
@@ -156,9 +169,9 @@ final class NotificationListenerSettings {
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'src'), (Join-Path $buildDirectory 'generated') -Filter '*.java' -Recurse -File | Where-Object {
     $DistributionChannel -ne 'google-play' -or ($_.DirectoryName.StartsWith((Join-Path $buildDirectory 'generated'), [System.StringComparison]::OrdinalIgnoreCase)) -or ($_.Name -notin $playExcludedFiles)
 } | ForEach-Object { $_.FullName })
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$platformJar;$qrLibrary", '-d', (Join-Path $buildDirectory 'classes')) + $sources)
-Run-Checked (Join-Path $javaBin 'jar.exe') @('cf', (Join-Path $buildDirectory 'classes.jar'), '-C', (Join-Path $buildDirectory 'classes'), '.')
-Run-Checked (Join-Path $toolsDirectory 'd8.bat') @('--lib', $platformJar, '--min-api', '26', '--output', (Join-Path $buildDirectory 'dex'), (Join-Path $buildDirectory 'classes.jar'), $qrLibrary)
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "${platformJar}${cpSep}$qrLibrary", '-d', (Join-Path $buildDirectory 'classes')) + $sources)
+Run-Checked $jarExe @('cf', (Join-Path $buildDirectory 'classes.jar'), '-C', (Join-Path $buildDirectory 'classes'), '.')
+Run-Checked $d8Cmd @('--lib', $platformJar, '--min-api', '26', '--output', (Join-Path $buildDirectory 'dex'), (Join-Path $buildDirectory 'classes.jar'), $qrLibrary)
 if ($DistributionChannel -eq 'google-play') {
     $dexText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $buildDirectory 'dex/classes.dex')))
     foreach ($forbiddenDex in @(
@@ -196,73 +209,112 @@ try {
         $entry.Delete()
     }
 } finally { $archive.Dispose() }
-Run-Checked (Join-Path $javaBin 'jar.exe') @('uf', (Join-Path $buildDirectory 'unsigned.apk'), '-C', (Join-Path $buildDirectory 'dex'), 'classes.dex')
-Run-Checked (Join-Path $toolsDirectory 'zipalign.exe') @('-f', '4', (Join-Path $buildDirectory 'unsigned.apk'), (Join-Path $buildDirectory 'aligned.apk'))
+Run-Checked $jarExe @('uf', (Join-Path $buildDirectory 'unsigned.apk'), '-C', (Join-Path $buildDirectory 'dex'), 'classes.dex')
+Run-Checked $zipalignExe @('-f', '4', (Join-Path $buildDirectory 'unsigned.apk'), (Join-Path $buildDirectory 'aligned.apk'))
 if (-not $externalSigning -and -not (Test-Path -LiteralPath $signingFile)) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $signingFile) | Out-Null
-    Run-Checked (Join-Path $javaBin 'keytool.exe') @('-genkeypair', '-keystore', $signingFile, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=Monitor Local Test,O=Agent Monitor,C=CN')
+    Run-Checked $keytoolExe @('-genkeypair', '-keystore', $signingFile, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=Monitor Local Test,O=Agent Monitor,C=CN')
 }
 $apk = Join-Path $buildDirectory ($(if ($DistributionChannel -eq 'google-play') { 'monitor-google-play.apk' } else { 'monitor-live-test.apk' }))
-Run-Checked (Join-Path $toolsDirectory 'apksigner.bat') (@('sign') + $signingArguments + @('--out', $apk, (Join-Path $buildDirectory 'aligned.apk')))
-Run-Checked (Join-Path $toolsDirectory 'apksigner.bat') @('verify', '--verbose', $apk)
+Run-Checked $apksignerCmd (@('sign') + $signingArguments + @('--out', $apk, (Join-Path $buildDirectory 'aligned.apk')))
+Run-Checked $apksignerCmd @('verify', '--verbose', $apk)
 if ($Bundle) {
     $protoApk = Join-Path $buildDirectory 'base_proto.apk'
     if (Test-Path -LiteralPath $protoApk) { Remove-Item -LiteralPath $protoApk -Force }
     $protoLinkArgs = @('link', '--proto-format', '-o', $protoApk, '-I', $platformJar, '--manifest', $buildInputs.ManifestPath, '--min-sdk-version', '26', '--target-sdk-version', '36', (Join-Path $buildDirectory 'resources.zip'))
     if ($buildInputs.XiaomiConfigured) { $protoLinkArgs += (Join-Path $buildDirectory 'xiaomi-resources.zip') }
     if (Test-Path -LiteralPath (Join-Path $projectDirectory 'assets')) { $protoLinkArgs += @('-A', (Join-Path $projectDirectory 'assets')) }
-    Run-Checked (Join-Path $toolsDirectory 'aapt2.exe') $protoLinkArgs
+    Run-Checked $aapt2Exe $protoLinkArgs
 
     $aab = Join-Path $buildDirectory ($(if ($DistributionChannel -eq 'google-play') { 'monitor-google-play.aab' } else { 'monitor-bundle.aab' }))
     if (Test-Path -LiteralPath $aab) { Remove-Item -LiteralPath $aab -Force }
-    # Spec-compliant android.bundle.BundleConfig protobuf:
-    # bundletool.version="1.17.2"; splits_config=[ABI, SCREEN_DENSITY, LANGUAGE(negate=true)] so all 5 languages remain in base.
-    [byte[]]$bundleConfigBytes = @(
-        0x0A, 0x08, 0x0A, 0x06, 0x31, 0x2E, 0x31, 0x37, 0x2E, 0x32,
-        0x12, 0x10, 0x0A, 0x0E,
-        0x0A, 0x02, 0x08, 0x01,
-        0x0A, 0x02, 0x08, 0x02,
-        0x0A, 0x04, 0x08, 0x03, 0x10, 0x01
-    )
-    $protoArchive = [System.IO.Compression.ZipFile]::OpenRead($protoApk)
-    $aabArchive = [System.IO.Compression.ZipFile]::Open($aab, [System.IO.Compression.ZipArchiveMode]::Create)
-    try {
-        $cfgEntry = $aabArchive.CreateEntry('BundleConfig.pb', [System.IO.Compression.CompressionLevel]::Optimal)
-        $cfgStream = $cfgEntry.Open()
-        try { $cfgStream.Write($bundleConfigBytes, 0, $bundleConfigBytes.Length) }
-        finally { $cfgStream.Dispose() }
+    $dexDirectory = Join-Path $buildDirectory 'dex'
 
-        foreach ($pEntry in $protoArchive.Entries) {
-            $normName = $pEntry.FullName.Replace('\', '/')
-            if ([string]::IsNullOrEmpty($normName) -or $normName.EndsWith('/')) { continue }
-            $destName = if ($normName -eq 'AndroidManifest.xml') { 'base/manifest/AndroidManifest.xml' }
-                        elseif ($normName -eq 'resources.pb') { 'base/resources.pb' }
-                        elseif ($normName.StartsWith('res/') -or $normName.StartsWith('assets/')) { 'base/' + $normName }
-                        else { 'base/root/' + $normName }
-            $outEntry = $aabArchive.CreateEntry($destName, [System.IO.Compression.CompressionLevel]::Optimal)
-            $inS = $pEntry.Open()
-            $outS = $outEntry.Open()
-            try { $inS.CopyTo($outS) }
-            finally { $inS.Dispose(); $outS.Dispose() }
+    # Copies the aapt2 proto-format APK and the DEX files into bundle-module layout
+    # (manifest/, resources.pb, res/, assets/, dex/, root/), prefixed with $Prefix ('' for a module zip, 'base/' inside an AAB).
+    function Write-BundleModuleEntries([System.IO.Compression.ZipArchive]$Target, [string]$Prefix, [string]$ProtoApkPath, [string]$DexPath) {
+        $protoArchive = [System.IO.Compression.ZipFile]::OpenRead($ProtoApkPath)
+        try {
+            foreach ($pEntry in $protoArchive.Entries) {
+                $normName = $pEntry.FullName.Replace('\', '/')
+                if ([string]::IsNullOrEmpty($normName) -or $normName.EndsWith('/')) { continue }
+                $destName = if ($normName -eq 'AndroidManifest.xml') { 'manifest/AndroidManifest.xml' }
+                            elseif ($normName -eq 'resources.pb') { 'resources.pb' }
+                            elseif ($normName.StartsWith('res/') -or $normName.StartsWith('assets/')) { $normName }
+                            else { 'root/' + $normName }
+                $outEntry = $Target.CreateEntry($Prefix + $destName, [System.IO.Compression.CompressionLevel]::Optimal)
+                $inS = $pEntry.Open()
+                $outS = $outEntry.Open()
+                try { $inS.CopyTo($outS) }
+                finally { $inS.Dispose(); $outS.Dispose() }
+            }
+        } finally {
+            $protoArchive.Dispose()
         }
-        foreach ($dexFile in @(Get-ChildItem -LiteralPath (Join-Path $buildDirectory 'dex') -Filter '*.dex' -File | Sort-Object Name)) {
-            $dexEntry = $aabArchive.CreateEntry('base/dex/' + $dexFile.Name, [System.IO.Compression.CompressionLevel]::Optimal)
+        foreach ($dexFile in @(Get-ChildItem -LiteralPath $DexPath -Filter '*.dex' -File | Sort-Object Name)) {
+            $dexEntry = $Target.CreateEntry($Prefix + 'dex/' + $dexFile.Name, [System.IO.Compression.CompressionLevel]::Optimal)
             $dexBytes = [System.IO.File]::ReadAllBytes($dexFile.FullName)
             $dexStream = $dexEntry.Open()
             try { $dexStream.Write($dexBytes, 0, $dexBytes.Length) }
             finally { $dexStream.Dispose() }
         }
-    } finally {
-        $aabArchive.Dispose()
-        $protoArchive.Dispose()
+    }
+
+    # Prefer the official bundletool: -BundletoolJar, then MONITOR_BUNDLETOOL_JAR / BUNDLETOOL_JAR, then a local bundletool*.jar.
+    if ([string]::IsNullOrWhiteSpace($BundletoolJar)) { $BundletoolJar = $env:MONITOR_BUNDLETOOL_JAR }
+    if ([string]::IsNullOrWhiteSpace($BundletoolJar)) { $BundletoolJar = $env:BUNDLETOOL_JAR }
+    if ([string]::IsNullOrWhiteSpace($BundletoolJar)) {
+        $bundletoolCandidates = @(Get-ChildItem -LiteralPath $projectDirectory, (Join-Path $projectDirectory 'tools') -Filter 'bundletool*.jar' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+        if ($bundletoolCandidates.Count -gt 0) { $BundletoolJar = $bundletoolCandidates[0].FullName }
+    }
+    $useBundletool = -not [string]::IsNullOrWhiteSpace($BundletoolJar)
+    if ($useBundletool) {
+        if (-not (Test-Path -LiteralPath $BundletoolJar -PathType Leaf)) { throw "bundletool jar not found: $BundletoolJar" }
+        $BundletoolJar = (Resolve-Path -LiteralPath $BundletoolJar).ProviderPath
+        $moduleZip = Join-Path $buildDirectory 'base-module.zip'
+        $bundleConfigJson = Join-Path $buildDirectory 'BundleConfig.json'
+        if (Test-Path -LiteralPath $moduleZip) { Remove-Item -LiteralPath $moduleZip -Force }
+        $moduleArchive = [System.IO.Compression.ZipFile]::Open($moduleZip, [System.IO.Compression.ZipArchiveMode]::Create)
+        try { Write-BundleModuleEntries $moduleArchive '' $protoApk $dexDirectory }
+        finally { $moduleArchive.Dispose() }
+        # Same splits policy as the fallback: keep all 5 languages in base so in-app language switching works offline.
+        $bundleConfigText = '{"optimizations":{"splitsConfig":{"splitDimension":[{"value":"ABI"},{"value":"SCREEN_DENSITY"},{"value":"LANGUAGE","negate":true}]}}}'
+        [System.IO.File]::WriteAllText($bundleConfigJson, $bundleConfigText, (New-Object System.Text.UTF8Encoding($false)))
+        Run-Checked $javaExe @('-jar', $BundletoolJar, 'build-bundle', "--modules=$moduleZip", "--output=$aab", "--config=$bundleConfigJson")
+        Write-Output "AAB packaged with bundletool build-bundle: $BundletoolJar"
+    } else {
+        Write-Warning 'bundletool not found (-BundletoolJar / MONITOR_BUNDLETOOL_JAR / BUNDLETOOL_JAR); writing the hand-encoded BundleConfig.pb fallback.'
+        # Spec-compliant android.bundle.BundleConfig protobuf:
+        #   field 1 bundletool (0x0A len 8) -> Bundletool.version is FIELD 2 (tag 0x12; field 1 is reserved) = "1.17.2"
+        #   field 2 optimizations (0x12 len 16) -> splits_config (0x0A len 14) -> split_dimension x3:
+        #     ABI (value=1), SCREEN_DENSITY (value=2), LANGUAGE (value=3, negate=true) so all 5 languages remain in base.
+        # Fix 2026-12-18: the version tag was 0x0A (reserved field 1), so bundletool/Play saw an empty bundletool version.
+        [byte[]]$bundleConfigBytes = @(
+            0x0A, 0x08, 0x12, 0x06, 0x31, 0x2E, 0x31, 0x37, 0x2E, 0x32,
+            0x12, 0x10, 0x0A, 0x0E,
+            0x0A, 0x02, 0x08, 0x01,
+            0x0A, 0x02, 0x08, 0x02,
+            0x0A, 0x04, 0x08, 0x03, 0x10, 0x01
+        )
+        $aabArchive = [System.IO.Compression.ZipFile]::Open($aab, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $cfgEntry = $aabArchive.CreateEntry('BundleConfig.pb', [System.IO.Compression.CompressionLevel]::Optimal)
+            $cfgStream = $cfgEntry.Open()
+            try { $cfgStream.Write($bundleConfigBytes, 0, $bundleConfigBytes.Length) }
+            finally { $cfgStream.Dispose() }
+            Write-BundleModuleEntries $aabArchive 'base/' $protoApk $dexDirectory
+        } finally {
+            $aabArchive.Dispose()
+        }
     }
 
     if ($externalSigning) {
-        Run-Checked (Join-Path $javaBin 'jarsigner.exe') @('-keystore', $signingFile, '-storepass:env', 'MONITOR_KEYSTORE_PASSWORD', '-keypass:env', 'MONITOR_KEY_PASSWORD', '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', $aab, $KeyAlias)
+        Run-Checked $jarsignerExe @('-keystore', $signingFile, '-storepass:env', 'MONITOR_KEYSTORE_PASSWORD', '-keypass:env', 'MONITOR_KEY_PASSWORD', '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', $aab, $KeyAlias)
     } else {
-        Run-Checked (Join-Path $javaBin 'jarsigner.exe') @('-keystore', $signingFile, '-storepass', 'android', '-keypass', 'android', '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', $aab, 'androiddebugkey')
+        Run-Checked $jarsignerExe @('-keystore', $signingFile, '-storepass', 'android', '-keypass', 'android', '-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', $aab, 'androiddebugkey')
     }
-    Run-Checked (Join-Path $javaBin 'jarsigner.exe') @('-verify', $aab)
+    Run-Checked $jarsignerExe @('-verify', $aab)
+    if ($useBundletool) { Run-Checked $javaExe @('-jar', $BundletoolJar, 'validate', "--bundle=$aab") }
     $aabCheck = [System.IO.Compression.ZipFile]::OpenRead($aab)
     try {
         foreach ($reqEntry in @('BundleConfig.pb', 'base/manifest/AndroidManifest.xml', 'base/resources.pb', 'base/dex/classes.dex', 'base/assets/fonts/MiSans-Regular.ttf', 'base/res/font/misans_regular.ttf', 'base/res/xml/locales_config.xml')) {
@@ -295,23 +347,23 @@ try {
     if ($wheelFontHash -ne $originalFontHash) { throw 'Native wheel font resource differs from the original MiSans asset.' }
     Write-Output 'Native wheel MiSans: original font resource bytes verified'
 } finally { $archive.Dispose() }
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/TrackingPolicy.java'), (Join-Path $projectDirectory 'tests/TrackingPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.TrackingPolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/PairingGate.java'), (Join-Path $projectDirectory 'tests/PairingGateTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.PairingGateTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/DeviceBrand.java'), (Join-Path $projectDirectory 'tests/DeviceBrandTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.DeviceBrandTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/XiaomiLiveCapabilities.java'), (Join-Path $projectDirectory 'tests/XiaomiLiveCapabilitiesTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$(Join-Path $buildDirectory 'policy-tests');$platformJar", 'com.agentmonitor.live.XiaomiLiveCapabilitiesTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativePairingStage.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/PairingGate.java'), (Join-Path $projectDirectory 'tests/NativeWebPolicyTest.java'), (Join-Path $projectDirectory 'tests/NativePairingStageTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeWebPolicyTest')
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativePairingStageTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/WebLoadPolicy.java'), (Join-Path $projectDirectory 'tests/WebLoadPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.WebLoadPolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeNavigationPolicy.java'), (Join-Path $projectDirectory 'tests/NativeNavigationPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeNavigationPolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NotificationRecoveryPolicy.java'), (Join-Path $projectDirectory 'tests/NotificationRecoveryPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NotificationRecoveryPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/TrackingPolicy.java'), (Join-Path $projectDirectory 'tests/TrackingPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.TrackingPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/PairingGate.java'), (Join-Path $projectDirectory 'tests/PairingGateTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.PairingGateTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/DeviceBrand.java'), (Join-Path $projectDirectory 'tests/DeviceBrandTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.DeviceBrandTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/XiaomiLiveCapabilities.java'), (Join-Path $projectDirectory 'tests/XiaomiLiveCapabilitiesTest.java'))
+Run-Checked $javaExe @('-cp', "$(Join-Path $buildDirectory 'policy-tests')${cpSep}$platformJar", 'com.agentmonitor.live.XiaomiLiveCapabilitiesTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativePairingStage.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/PairingGate.java'), (Join-Path $projectDirectory 'tests/NativeWebPolicyTest.java'), (Join-Path $projectDirectory 'tests/NativePairingStageTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeWebPolicyTest')
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativePairingStageTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/WebLoadPolicy.java'), (Join-Path $projectDirectory 'tests/WebLoadPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.WebLoadPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeNavigationPolicy.java'), (Join-Path $projectDirectory 'tests/NativeNavigationPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeNavigationPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NotificationRecoveryPolicy.java'), (Join-Path $projectDirectory 'tests/NotificationRecoveryPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NotificationRecoveryPolicyTest')
 # Compile the real notification/receiver implementation against offline recording stubs.
 # These classes stay outside build/classes and therefore never enter the APK.
 $notificationTestSources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'tests/notification-stubs') -Filter '*.java' -Recurse -File | ForEach-Object { $_.FullName })
@@ -322,11 +374,11 @@ $notificationTestSources += Join-Path $projectDirectory 'tests/TrackingNotificat
 $notificationTestSources += Join-Path $projectDirectory 'tests/LivePresentationTest.java'
 $notificationTestSources += Join-Path $projectDirectory 'tests/UsageAlertNotificationTest.java'
 $notificationTestSources += Join-Path $projectDirectory 'tests/XiaomiLiveNotificationTest.java'
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'notification-tests')) + $notificationTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.TrackingNotificationTest')
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.LivePresentationTest')
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.UsageAlertNotificationTest')
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.XiaomiLiveNotificationTest')
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'notification-tests')) + $notificationTestSources)
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.TrackingNotificationTest')
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.LivePresentationTest')
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.UsageAlertNotificationTest')
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'notification-tests'), 'com.agentmonitor.live.XiaomiLiveNotificationTest')
 # Private diagnostics use an independent platform double; never package these classes.
 $diagnosticsTestsDirectory = Join-Path $buildDirectory 'diagnostics-tests'
 New-Item -ItemType Directory -Force -Path $diagnosticsTestsDirectory | Out-Null
@@ -335,17 +387,17 @@ foreach ($source in @('NotificationDiagnostics', 'XiaomiOnboarding')) {
     $diagnosticsTestSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$source.java"
     $diagnosticsTestSources += Join-Path $projectDirectory "tests/$($source)Test.java"
 }
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-d', $diagnosticsTestsDirectory) + $diagnosticsTestSources)
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-d', $diagnosticsTestsDirectory) + $diagnosticsTestSources)
 foreach ($test in @('NotificationDiagnosticsTest', 'XiaomiOnboardingTest')) {
-    Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $diagnosticsTestsDirectory, "com.agentmonitor.live.$test")
+    Run-Checked $javaExe @('-cp', $diagnosticsTestsDirectory, "com.agentmonitor.live.$test")
 }
 foreach ($policy in @('NativeUsageFormat', 'UsageAlertPolicy', 'NativeUsagePresentation', 'NativeUsageSelectionPolicy', 'LiveSettingsSections')) {
-    Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-classpath', (Join-Path $buildDirectory 'policy-tests'), '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory "src/com/agentmonitor/live/$policy.java"), (Join-Path $projectDirectory "tests/$($policy)Test.java"))
-    Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), "com.agentmonitor.live.$($policy)Test")
+    Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-classpath', (Join-Path $buildDirectory 'policy-tests'), '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory "src/com/agentmonitor/live/$policy.java"), (Join-Path $projectDirectory "tests/$($policy)Test.java"))
+    Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), "com.agentmonitor.live.$($policy)Test")
 }
 Write-Output "APK: $apk"
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-classpath', $qrLibrary, '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeQrDecoder.java'), (Join-Path $projectDirectory 'tests/NativeQrDecoderTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$(Join-Path $buildDirectory 'policy-tests');$qrLibrary", 'com.agentmonitor.live.NativeQrDecoderTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-classpath', $qrLibrary, '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeQrDecoder.java'), (Join-Path $projectDirectory 'tests/NativeQrDecoderTest.java'))
+Run-Checked $javaExe @('-cp', "$(Join-Path $buildDirectory 'policy-tests')${cpSep}$qrLibrary", 'com.agentmonitor.live.NativeQrDecoderTest')
 Get-FileHash -LiteralPath $apk -Algorithm SHA256 | Select-Object Hash
 
 
@@ -354,35 +406,35 @@ Get-FileHash -LiteralPath $apk -Algorithm SHA256 | Select-Object Hash
 $apiTestsDirectory = Join-Path $buildDirectory 'native-api-tests'
 $connectionTestsDirectory = Join-Path $buildDirectory 'connection-tests'
 New-Item -ItemType Directory -Force -Path $apiTestsDirectory, $connectionTestsDirectory | Out-Null
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', $apiTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeApi.java'), (Join-Path $projectDirectory 'tests/NativeApiRequestTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$apiTestsDirectory;$platformJar", 'com.agentmonitor.live.NativeApiRequestTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', $apiTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeApi.java'), (Join-Path $projectDirectory 'tests/NativeApiRequestTest.java'))
+Run-Checked $javaExe @('-cp', "${apiTestsDirectory}${cpSep}$platformJar", 'com.agentmonitor.live.NativeApiRequestTest')
 # Exercise late result delivery against the production refresh state machine.
 $resultTestsDirectory = Join-Path $buildDirectory 'result-tests'
 New-Item -ItemType Directory -Force -Path $resultTestsDirectory | Out-Null
-$resultTestClasspath = "$(Join-Path $buildDirectory 'classes');$platformJar"
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-classpath', $resultTestClasspath, '-d', $resultTestsDirectory, (Join-Path $projectDirectory 'tests/NativeTaskResultsRefreshTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$resultTestsDirectory;$resultTestClasspath", 'com.agentmonitor.live.NativeTaskResultsRefreshTest')
+$resultTestClasspath = "$(Join-Path $buildDirectory 'classes')${cpSep}$platformJar"
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-classpath', $resultTestClasspath, '-d', $resultTestsDirectory, (Join-Path $projectDirectory 'tests/NativeTaskResultsRefreshTest.java'))
+Run-Checked $javaExe @('-cp', "${resultTestsDirectory}${cpSep}$resultTestClasspath", 'com.agentmonitor.live.NativeTaskResultsRefreshTest')
 # Reply presentation and bounded result previews are pure policies (RC37 overlay tests).
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeReplyPresentationPolicy.java'), (Join-Path $projectDirectory 'tests/NativeReplyPresentationPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeReplyPresentationPolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeResultPreview.java'))
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeReplyPresentationPolicy.java'), (Join-Path $projectDirectory 'tests/NativeReplyPresentationPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeReplyPresentationPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeResultPreview.java'))
 # The test source uses String.repeat; production code above still compiles for Java 8.
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '-classpath', (Join-Path $buildDirectory 'policy-tests'), '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'tests/NativeResultPreviewTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeResultPreviewTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '-classpath', (Join-Path $buildDirectory 'policy-tests'), '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'tests/NativeResultPreviewTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeResultPreviewTest')
 # Isolated recording stubs exercise the production JSON transport without any network.
 $transportTestsDirectory = Join-Path $buildDirectory 'transport-tests'
 New-Item -ItemType Directory -Force -Path $transportTestsDirectory | Out-Null
 $transportTestSources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'tests/transport-stubs') -Filter '*.java' -Recurse -File | ForEach-Object { $_.FullName })
 foreach ($source in @('NativeWebPolicy', 'NativeApi')) { $transportTestSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$source.java" }
 $transportTestSources += Join-Path $projectDirectory 'tests/NativeApiTransportTest.java'
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-d', $transportTestsDirectory) + $transportTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $transportTestsDirectory, 'com.agentmonitor.live.NativeApiTransportTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/TrackingRequestDiagnostics.java'), (Join-Path $projectDirectory 'tests/TrackingRequestDiagnosticsTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.TrackingRequestDiagnosticsTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeScreenPolicy.java'), (Join-Path $projectDirectory 'tests/NativeScreenPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeScreenPolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeScreenPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWorkbenchPolicy.java'), (Join-Path $projectDirectory 'tests/NativeWorkbenchPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeWorkbenchPolicyTest')
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-d', $transportTestsDirectory) + $transportTestSources)
+Run-Checked $javaExe @('-cp', $transportTestsDirectory, 'com.agentmonitor.live.NativeApiTransportTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/TrackingRequestDiagnostics.java'), (Join-Path $projectDirectory 'tests/TrackingRequestDiagnosticsTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.TrackingRequestDiagnosticsTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeScreenPolicy.java'), (Join-Path $projectDirectory 'tests/NativeScreenPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeScreenPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', (Join-Path $buildDirectory 'policy-tests'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeScreenPolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWorkbenchPolicy.java'), (Join-Path $projectDirectory 'tests/NativeWorkbenchPolicyTest.java'))
+Run-Checked $javaExe @('-cp', (Join-Path $buildDirectory 'policy-tests'), 'com.agentmonitor.live.NativeWorkbenchPolicyTest')
 # Local task search uses the real policies/model with synthetic JSON only; no Android or sockets.
 $taskSearchTestsDirectory = Join-Path $buildDirectory 'task-search-tests'
 New-Item -ItemType Directory -Force -Path $taskSearchTestsDirectory | Out-Null
@@ -390,13 +442,13 @@ $taskSearchSources = @()
 foreach ($jsonSource in @('JSONObject', 'JSONArray')) { $taskSearchSources += Join-Path $projectDirectory "tests/notification-stubs/org/json/$jsonSource.java" }
 foreach ($source in @('NativeWebPolicy', 'NativeScreenPolicy', 'NativeWorkbenchPolicy', 'NativeWorkbenchOverview', 'NativeSyncDiagnostics', 'NativeTaskSearchPolicy', 'NativeTaskListModel', 'NativeSearchPresentationPolicy', 'NativeListPresentation', 'NativeErrorPresentation', 'NativeSessionControlPolicy', 'NativeDevPreviewPolicy', 'NativeUsageAdvisorPolicy', 'NativeProjectGroupModel')) { $taskSearchSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$source.java" }
 foreach ($test in @('NativeWorkbenchOverviewTest', 'NativeSyncDiagnosticsTest', 'NativeTaskSearchPolicyTest', 'NativeTaskListModelTest', 'NativeSearchPresentationPolicyTest', 'NativePresentationTest', 'NativeSessionControlPolicyTest', 'NativeDevPreviewPolicyTest', 'NativeUsageAdvisorPolicyTest', 'NativeProjectGroupModelTest')) { $taskSearchSources += Join-Path $projectDirectory "tests/$test.java" }
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-d', $taskSearchTestsDirectory) + $taskSearchSources)
-foreach ($test in @('NativeWorkbenchOverviewTest', 'NativeSyncDiagnosticsTest', 'NativeTaskSearchPolicyTest', 'NativeTaskListModelTest', 'NativeSearchPresentationPolicyTest', 'NativePresentationTest', 'NativeSessionControlPolicyTest', 'NativeDevPreviewPolicyTest', 'NativeUsageAdvisorPolicyTest', 'NativeProjectGroupModelTest')) { Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $taskSearchTestsDirectory, "com.agentmonitor.live.$test") }
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-d', $taskSearchTestsDirectory) + $taskSearchSources)
+foreach ($test in @('NativeWorkbenchOverviewTest', 'NativeSyncDiagnosticsTest', 'NativeTaskSearchPolicyTest', 'NativeTaskListModelTest', 'NativeSearchPresentationPolicyTest', 'NativePresentationTest', 'NativeSessionControlPolicyTest', 'NativeDevPreviewPolicyTest', 'NativeUsageAdvisorPolicyTest', 'NativeProjectGroupModelTest')) { Run-Checked $javaExe @('-cp', $taskSearchTestsDirectory, "com.agentmonitor.live.$test") }
 $connectionTestSources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'tests/connection-stubs') -Filter '*.java' -Recurse -File | ForEach-Object { $_.FullName })
 foreach ($source in @('PairingGate', 'NativeConnection')) { $connectionTestSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$source.java" }
 $connectionTestSources += Join-Path $projectDirectory 'tests/NativeConnectionTest.java'
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-d', $connectionTestsDirectory) + $connectionTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $connectionTestsDirectory, 'com.agentmonitor.live.NativeConnectionTest')
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-d', $connectionTestsDirectory) + $connectionTestSources)
+Run-Checked $javaExe @('-cp', $connectionTestsDirectory, 'com.agentmonitor.live.NativeConnectionTest')
 
 # Content preview uses only synthetic data. Isolated doubles must never enter the APK.
 $previewTestsDirectory = Join-Path $buildDirectory 'live-preview-tests'
@@ -405,24 +457,24 @@ $previewTestSources = @(Get-ChildItem -LiteralPath (Join-Path $projectDirectory 
 foreach ($jsonSource in @('JSONObject', 'JSONArray')) { $previewTestSources += Join-Path $projectDirectory "tests/notification-stubs/org/json/$jsonSource.java" }
 foreach ($previewSource in @('LivePresentation', 'LivePresentationPreferences', 'LivePreviewModel')) { $previewTestSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$previewSource.java" }
 $previewTestSources += Join-Path $projectDirectory 'tests/LivePreviewModelTest.java'
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-d', $previewTestsDirectory) + $previewTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $previewTestsDirectory, 'com.agentmonitor.live.LivePreviewModelTest')
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-d', $previewTestsDirectory) + $previewTestSources)
+Run-Checked $javaExe @('-cp', $previewTestsDirectory, 'com.agentmonitor.live.LivePreviewModelTest')
 
 # Update URL/manifest policy is pure Java; these test classes never enter the APK.
 $updateTestsDirectory = Join-Path $buildDirectory 'update-policy-tests'
 New-Item -ItemType Directory -Force -Path $updateTestsDirectory | Out-Null
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', $updateTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdatePolicy.java'), (Join-Path $projectDirectory 'tests/UpdatePolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $updateTestsDirectory, 'com.agentmonitor.live.UpdatePolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', $updateTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdateRetryPolicy.java'), (Join-Path $projectDirectory 'tests/UpdateRetryPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $updateTestsDirectory, 'com.agentmonitor.live.UpdateRetryPolicyTest')
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', $updateTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdatePolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdateRecoveryPolicy.java'), (Join-Path $projectDirectory 'tests/UpdateRecoveryPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $updateTestsDirectory, 'com.agentmonitor.live.UpdateRecoveryPolicyTest', $updateTestsDirectory)
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', $updateTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdatePolicy.java'), (Join-Path $projectDirectory 'tests/UpdatePolicyTest.java'))
+Run-Checked $javaExe @('-cp', $updateTestsDirectory, 'com.agentmonitor.live.UpdatePolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', $updateTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdateRetryPolicy.java'), (Join-Path $projectDirectory 'tests/UpdateRetryPolicyTest.java'))
+Run-Checked $javaExe @('-cp', $updateTestsDirectory, 'com.agentmonitor.live.UpdateRetryPolicyTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', $updateTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdatePolicy.java'), (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdateRecoveryPolicy.java'), (Join-Path $projectDirectory 'tests/UpdateRecoveryPolicyTest.java'))
+Run-Checked $javaExe @('-cp', $updateTestsDirectory, 'com.agentmonitor.live.UpdateRecoveryPolicyTest', $updateTestsDirectory)
 
 # Origin configuration uses the same pure policy as native navigation.
 $originTestsDirectory = Join-Path $buildDirectory 'server-origin-tests'
 New-Item -ItemType Directory -Force -Path $originTestsDirectory | Out-Null
-Run-Checked (Join-Path $javaBin 'javac.exe') @('-encoding', 'UTF-8', '--release', '8', '-d', $originTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'tests/ServerOriginTest.java'))
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', $originTestsDirectory, 'com.agentmonitor.live.ServerOriginTest')
+Run-Checked $javacExe @('-encoding', 'UTF-8', '--release', '8', '-d', $originTestsDirectory, (Join-Path $projectDirectory 'src/com/agentmonitor/live/NativeWebPolicy.java'), (Join-Path $projectDirectory 'tests/ServerOriginTest.java'))
+Run-Checked $javaExe @('-cp', $originTestsDirectory, 'com.agentmonitor.live.ServerOriginTest')
 
 # Production update I/O runs against an isolated cache Context and socket-free HTTPS fixtures.
 # Only this test directory precedes android.jar; its platform double never enters the APK.
@@ -436,8 +488,8 @@ $updateClientTestSources = @(
     (Join-Path $projectDirectory 'src/com/agentmonitor/live/UpdateClient.java'),
     (Join-Path $projectDirectory 'tests/UpdateClientTest.java')
 )
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', $updateClientTestsDirectory) + $updateClientTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$updateClientTestsDirectory;$platformJar", 'com.agentmonitor.live.UpdateClientTest', $updateClientTestsDirectory)
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', $updateClientTestsDirectory) + $updateClientTestSources)
+Run-Checked $javaExe @('-cp', "${updateClientTestsDirectory}${cpSep}$platformJar", 'com.agentmonitor.live.UpdateClientTest', $updateClientTestsDirectory)
 
 # Exercise the real installer-file cleanup against isolated files and read-only grant doubles.
 # Test platform classes remain outside build/classes and never enter the application APK.
@@ -448,15 +500,15 @@ foreach ($source in @('UpdatePolicy', 'UpdateRecoveryPolicy', 'UpdatePackage', '
     $updateProviderTestSources += Join-Path $projectDirectory "src/com/agentmonitor/live/$source.java"
 }
 $updateProviderTestSources += Join-Path $projectDirectory 'tests/UpdateInstallProviderTest.java'
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', $updateProviderTestsDirectory) + $updateProviderTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$updateProviderTestsDirectory;$platformJar", 'com.agentmonitor.live.UpdateInstallProviderTest', $updateProviderTestsDirectory)
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-classpath', $platformJar, '-d', $updateProviderTestsDirectory) + $updateProviderTestSources)
+Run-Checked $javaExe @('-cp', "${updateProviderTestsDirectory}${cpSep}$platformJar", 'com.agentmonitor.live.UpdateInstallProviderTest', $updateProviderTestsDirectory)
 
 # Startup origin migration cannot reuse unbound credentials on a new server.
 $settingsTestsDirectory = Join-Path $buildDirectory 'server-settings-tests'
 New-Item -ItemType Directory -Force -Path $settingsTestsDirectory | Out-Null
 $settingsSources = @((Join-Path $projectDirectory 'tests/notification-stubs/org/json/JSONObject.java'), (Join-Path $projectDirectory 'tests/notification-stubs/org/json/JSONArray.java'), (Join-Path $projectDirectory 'tests/ServerSettingsPolicyTest.java'))
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$(Join-Path $buildDirectory 'classes');$platformJar", '-d', $settingsTestsDirectory) + $settingsSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$settingsTestsDirectory;$(Join-Path $buildDirectory 'classes');$platformJar", 'com.agentmonitor.live.ServerSettingsPolicyTest')
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$(Join-Path $buildDirectory 'classes')${cpSep}$platformJar", '-d', $settingsTestsDirectory) + $settingsSources)
+Run-Checked $javaExe @('-cp', "${settingsTestsDirectory}${cpSep}$(Join-Path $buildDirectory 'classes')${cpSep}$platformJar", 'com.agentmonitor.live.ServerSettingsPolicyTest')
 
 # Home screen widget auto/fixed policy tests run offline with synthetic JSON fixtures.
 $widgetTestsDirectory = Join-Path $buildDirectory 'widget-policy-tests'
@@ -467,6 +519,6 @@ $widgetTestSources = @(
     (Join-Path $projectDirectory 'tests/MonitorWidgetPolicyTest.java'),
     (Join-Path $projectDirectory 'tests/MonitorI18nAndPlayComplianceTest.java')
 )
-Run-Checked (Join-Path $javaBin 'javac.exe') (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$(Join-Path $buildDirectory 'classes');$platformJar", '-d', $widgetTestsDirectory) + $widgetTestSources)
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$widgetTestsDirectory;$(Join-Path $buildDirectory 'classes');$platformJar", 'com.agentmonitor.live.MonitorWidgetPolicyTest')
-Run-Checked (Join-Path $javaBin 'java.exe') @('-cp', "$widgetTestsDirectory;$(Join-Path $buildDirectory 'classes');$platformJar", 'com.agentmonitor.live.MonitorI18nAndPlayComplianceTest')
+Run-Checked $javacExe (@('-encoding', 'UTF-8', '--release', '8', '-classpath', "$(Join-Path $buildDirectory 'classes')${cpSep}$platformJar", '-d', $widgetTestsDirectory) + $widgetTestSources)
+Run-Checked $javaExe @('-cp', "${widgetTestsDirectory}${cpSep}$(Join-Path $buildDirectory 'classes')${cpSep}$platformJar", 'com.agentmonitor.live.MonitorWidgetPolicyTest')
+Run-Checked $javaExe @('-cp', "${widgetTestsDirectory}${cpSep}$(Join-Path $buildDirectory 'classes')${cpSep}$platformJar", 'com.agentmonitor.live.MonitorI18nAndPlayComplianceTest')
